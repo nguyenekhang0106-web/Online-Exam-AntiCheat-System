@@ -25,12 +25,18 @@
   <div class="page-actions">
     <form method="post" style="margin:0">
       <%@ include file="keys.jspf" %>
-      <button class="<%=draft?"btn-success":published?"btn-danger":"btn"%>" name="action" value="<%=draft?"PUBLISHED":published?"CLOSED":"ARCHIVED"%>"><%=draft?"Công bố đề":published?"Đóng đề":"Lưu trữ đề"%></button>
+      <button <%=detail.blockReason()!=null?"disabled aria-describedby='transition-note'":""%> class="<%=draft?"btn-success":published?"btn-danger":"btn"%>" name="action" value="<%=draft?"PUBLISHED":published?"CLOSED":"ARCHIVED"%>"><%=draft?"Công bố đề":published?"Đóng đề":"Lưu trữ đề"%></button>
     </form>
   </div>
   <% } %>
 </div>
 
+<% if(detail.blockReason()!=null || request.getAttribute("transitionConflict")!=null){ %>
+  <p id="transition-note" class="alert" role="status">
+    <%=detail.blockReason()!=null?escape(detail.blockReason()):"Thao tác chưa được thực hiện. Hãy kiểm tra trạng thái mới nhất của đề bên trên."%>
+    <a href="exams?id=<%=e.get("id")%>">Kiểm tra lại</a>
+  </p>
+<% } %>
 <% if(draft){ %>
 <div class="card">
   <form method="post">

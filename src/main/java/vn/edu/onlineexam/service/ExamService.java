@@ -16,7 +16,7 @@ public final class ExamService {
     private final ExamAssignmentDao assignments=new ExamAssignmentDao();
     public ExamService(JdbcUnitOfWork jdbc){this.jdbc=jdbc;}
     public record Detail(Map<String,Object> exam,List<Map<String,Object>> items,List<Map<String,Object>> choices,
-                         List<Map<String,Object>> schedule,List<Map<String,Object>> courses,List<Map<String,Object>> students){}
+                         List<Map<String,Object>> schedule,List<Map<String,Object>> courses,List<Map<String,Object>> students,String blockReason){}
     public record Config(String title,int duration,int attempts,BigDecimal pass,String instructions,boolean shuffleQuestions,
                          boolean shuffleOptions,String scorePolicy,String resultRelease,String answerRelease,Long policy,String mode,Integer count){
         public Config {
@@ -101,7 +101,7 @@ public final class ExamService {
             var e=owned(c,a,id);long subject=number(e,"subject_id"),actor=a.actor().id();
             boolean teacher="TEACHER".equals(a.role()),draft=teacher && "DRAFT".equals(e.get("status")),published=teacher && "PUBLISHED".equals(e.get("status"));
             return new Detail(e,teacher?questions.items(c,id):List.of(),draft?questions.choices(c,subject,actor,difficulty,bank,topic):List.of(),
-                assignments.schedule(c,id,null),published?assignments.targets(c,subject,actor,Scope.COURSE):List.of(),published?assignments.targets(c,subject,actor,Scope.STUDENT):List.of());
+                assignments.schedule(c,id,null),published?assignments.targets(c,subject,actor,Scope.COURSE):List.of(),published?assignments.targets(c,subject,actor,Scope.STUDENT):List.of(),teacher && (published || "CLOSED".equals(e.get("status")))?exams.transitionBlockReason(c,id):null);
         });
     }
     public long create(Access a,long subject,Config cfg)throws SQLException{
@@ -150,7 +150,7 @@ public final class ExamService {
             if(next.equals("PUBLISHED")){
                 QuestionCatalogDao.lockSubject(c,number(e,"subject_id"),null);
                 validateComposition(c,e,a.actor().id());
-            }else if(exams.ongoing(c,id))throw new IllegalStateException();
+            }else if(exams.transitionBlockReason(c,id)!=null)throw new IllegalStateException();
             exams.transition(c,id,next);
         });
     }

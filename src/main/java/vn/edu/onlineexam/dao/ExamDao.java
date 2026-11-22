@@ -60,11 +60,14 @@ public final class ExamDao extends QuestionCatalogDao {
         if(policy!=null)one(c,"SELECT id FROM proctoring_policies WHERE id=? AND created_by=? FOR UPDATE",policy,owner);
         update(c,"UPDATE exams SET policy_id=? WHERE id=?",policy,exam);
     }
-    public boolean ongoing(Connection c,long exam) throws SQLException {
+    public String transitionBlockReason(Connection c,long exam) throws SQLException {
+        if(exists(c,"SELECT 1 FROM exam_attempts WHERE exam_id=? AND status='IN_PROGRESS' LIMIT 1",exam))
+            return "Đề còn lượt thi đang làm. Hãy kiểm tra lại sau khi các lượt thi kết thúc.";
         return exists(c,"""
-            SELECT 1 FROM exam_attempts WHERE exam_id=? AND status='IN_PROGRESS'
-            UNION ALL SELECT 1 FROM exam_course_assignments WHERE exam_id=? AND UTC_TIMESTAMP(3)>=opens_at AND UTC_TIMESTAMP(3)<closes_at
+            SELECT 1 FROM exam_course_assignments WHERE exam_id=? AND UTC_TIMESTAMP(3)>=opens_at AND UTC_TIMESTAMP(3)<closes_at
+            UNION ALL SELECT 1 FROM exam_public_assignments WHERE exam_id=? AND UTC_TIMESTAMP(3)>=opens_at AND UTC_TIMESTAMP(3)<closes_at
+            UNION ALL SELECT 1 FROM exam_class_assignments WHERE exam_id=? AND UTC_TIMESTAMP(3)>=opens_at AND UTC_TIMESTAMP(3)<closes_at
             UNION ALL SELECT 1 FROM exam_student_assignments WHERE exam_id=? AND UTC_TIMESTAMP(3)>=opens_at AND UTC_TIMESTAMP(3)<closes_at LIMIT 1
-            """,exam,exam,exam);
+            """,exam,exam,exam,exam) ? "Đề có lịch thi đang mở. Hãy xem giờ đóng (UTC) trong mục Phân công thi và kiểm tra lại sau khi lịch kết thúc." : null;
     }
 }

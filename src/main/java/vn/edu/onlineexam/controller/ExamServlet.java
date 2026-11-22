@@ -42,7 +42,14 @@ public final class ExamServlet extends HttpServlet {
                     id=number(r,"id");long stamp=number(r,"stamp");
                     switch(action){
                         case "edit" -> service.edit(access,id,stamp,config(r));
-                        case "PUBLISHED","CLOSED","ARCHIVED" -> service.transition(access,id,stamp,action);
+                        case "PUBLISHED" -> service.transition(access,id,stamp,action);
+                        case "CLOSED","ARCHIVED" -> {
+                            try{service.transition(access,id,stamp,action);}
+                            catch(IllegalStateException conflict){
+                                r.setAttribute("transitionConflict",true);
+                                s.setStatus(HttpServletResponse.SC_CONFLICT);
+                            }
+                        }
                         case "add","revise","remove" -> service.item(access,id,stamp,action,number(r,"version"),
                             action.equals("remove")?0:Integer.parseInt(p(r,"position")),action.equals("remove")?BigDecimal.ZERO:new BigDecimal(p(r,"points")));
                         case "assign","reschedule","cancel" -> service.assign(access,id,stamp,action,Scope.valueOf(p(r,"scope")),number(r,"target"),
@@ -51,7 +58,9 @@ public final class ExamServlet extends HttpServlet {
                         default -> {s.sendError(404);return;}
                     }
                 }
-                s.setStatus(303);s.setHeader("Location",r.getContextPath()+"/teacher/exams?id="+id);return;
+                if(r.getAttribute("transitionConflict")==null){
+                    s.setStatus(303);s.setHeader("Location",r.getContextPath()+"/teacher/exams?id="+id);return;
+                }
             }
             if("STUDENT".equals(access.role())){
                 r.setAttribute("schedule",service.calendar(access));view="schedule";
