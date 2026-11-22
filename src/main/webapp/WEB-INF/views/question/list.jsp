@@ -31,7 +31,7 @@
 <div class="filter-card">
   <form class="filters" id="filters" method="get">
     <label>Tìm kiếm
-      <input <%=banks?"list=\"bank-names\"":questions?"list=\"question-names\"":""%> maxlength="254" name="q" value="<%=h(f.term())%>">
+      <input <%=banks?"list=\"bank-names\"":questions?"list=\"question-names\"":"list=\"topic-names\""%> maxlength="254" name="q" value="<%=h(f.term())%>">
     </label>
     <% if(topics || banks){
        var choices=(List<Map<String,Object>>)request.getAttribute("filterChoices");
@@ -52,6 +52,14 @@
         <% for(String name:names){ %><option value="<%=h(name)%>"></option><% } %>
       </datalist>
     <% } else { %>
+    <datalist id="topic-names">
+      <% for(var opt:choices){
+           if(f.subject()!=0 && f.subject()!=((Number)opt.get("subject_id")).longValue())continue;
+           if(f.topic()!=0 && f.topic()!=((Number)opt.get("id")).longValue())continue; %>
+        <option value="<%=h(opt.get("topic_code"))%>" label="<%=h(opt.get("topic_name"))%>"></option>
+        <option value="<%=h(opt.get("topic_name"))%>" label="<%=h(opt.get("topic_code"))%>"></option>
+      <% } %>
+    </datalist>
     <label>Mã chủ đề
       <select name="topic"><option value="">Tất cả</option>
         <% for(var opt:choices){long topicId=((Number)opt.get("id")).longValue(); %>
@@ -124,7 +132,7 @@
       <tr>
         <td>#<%=h(row.get("id"))%></td>
         <td class="cell-main"><a href="<%=base%>/detail?id=<%=h(row.get("id"))%>"><%=h(row.get("label"))%></a></td>
-        <td><span class="badge badge-purple"><%=h(row.get("subject_code"))%></span> <%=questions?h(row.get("subject_name")):""%></td>
+        <td><span class="badge badge-purple"><%=h(row.get("subject_code"))%></span> <%=(topics || questions)?h(row.get("subject_name")):""%></td>
         <% if(questions){ %><td><%=h(row.get("author_name"))%></td><% } %>
         <td>
           <% Object colVal = row.get(topics?"topic_code":banks?"question_count":"status"); %>

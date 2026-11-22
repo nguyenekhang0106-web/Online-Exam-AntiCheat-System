@@ -3,6 +3,8 @@
   var detail=(Detail)request.getAttribute("detail");
   var row=detail.row();
   boolean draft="DRAFT".equals(row.get("status"));
+  boolean used=Boolean.TRUE.equals(row.get("usedInExam"));
+  boolean editable=draft && !used && !Boolean.TRUE.equals(row.get("hasAttachments"));
   request.setAttribute("pageCrumb", "Chi tiết " + title.toLowerCase(java.util.Locale.ROOT));
 %>
 <!DOCTYPE html>
@@ -32,8 +34,9 @@
     </div>
   </div>
   <div class="page-actions">
-    <% if(manage && (!questions || draft)){ %><a class="btn btn-primary" href="<%=base%>/edit?id=<%=h(row.get("id"))%>">Chỉnh sửa</a><% } %>
-    <% if(questions && manage && !"ARCHIVED".equals(row.get("status"))){ %>
+    <% if(manage && (!questions || editable)){ %><a class="btn btn-primary" href="<%=base%>/edit?id=<%=h(row.get("id"))%>">Chỉnh sửa</a><% } %>
+    <% if(questions && manage && !editable){ %><a class="btn btn-primary" href="<%=base%>/new?copy=<%=h(row.get("id"))%>">Tạo bản nháp để chỉnh sửa</a><% } %>
+    <% if(questions && manage && !used && !"ARCHIVED".equals(row.get("status"))){ %>
     <form method="post" style="display:flex;flex-wrap:wrap;gap:.5rem;margin:0">
       <input type="hidden" name="csrf" value="<%=h(session.getAttribute("csrf"))%>">
       <input type="hidden" name="id" value="<%=h(row.get("id"))%>">
@@ -45,6 +48,9 @@
   </div>
 </div>
 
+<% if(questions && manage && !editable){ %>
+<p class="alert alert-info"><%=used?"Câu hỏi đã được dùng trong đề thi nên không thể sửa hoặc lưu trữ.":draft?"Câu nháp có tệp đính kèm nên không thể sửa trực tiếp.":"Chỉ có thể sửa trực tiếp câu hỏi ở trạng thái nháp."%> Bạn có thể tạo câu hỏi mới từ nội dung và các phương án hiện tại.</p>
+<% } %>
 <% if(request.getAttribute("notice")!=null){ %><p role="status"><%=h(request.getAttribute("notice"))%></p><% } %>
 
 <div class="card">

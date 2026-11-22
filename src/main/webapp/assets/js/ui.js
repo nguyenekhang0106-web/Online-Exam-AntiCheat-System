@@ -30,3 +30,18 @@
         sync();
     }
 })();
+
+for (const parent of document.querySelectorAll("select[data-topic-parent]")) {
+    const subject = parent.form.elements.namedItem("subject");
+    const syncParentChoices = () => {
+        for (const option of parent.querySelectorAll("option[data-subject]")) {
+            const matches = option.dataset.subject === subject.value;
+            option.hidden = !matches;
+            option.disabled = !matches;
+            if (!matches && option.selected) parent.value = "";
+        }
+        parent.disabled = !subject.value;
+    };
+    subject.addEventListener("change", syncParentChoices);
+    syncParentChoices();
+}

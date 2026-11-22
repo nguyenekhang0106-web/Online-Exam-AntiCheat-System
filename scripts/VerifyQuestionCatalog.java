@@ -63,7 +63,8 @@ class VerifyQuestionCatalog {
         check(teacher.send(questions+"/new",q+"&correct=1").statusCode()==400,"single with two correct");
         check(teacher.send(questions+"/new",q.replace("&option=B","")).statusCode()==400,"one option");
         check(teacher.send(questions+"/new",q.replace("&option=B","&option="+marker)).statusCode()==400,"duplicate option");
-        long question=save(teacher,questions+"/new",q);
+        check(teacher.send(questions+"/new",q.replace("&topic="+topic,"&topicCode=NO_SUCH_TOPIC")).statusCode()==400,"unknown topic code");
+        long question=save(teacher,questions+"/new",q.replace("&topic="+topic,"&topicCode=T3"));
         String multi=q.replace("SINGLE_CHOICE","MULTIPLE_CHOICE")+"&correct=1&option=C&option=D";
         long second=save(teacher,questions+"/new",multi);
         race(teacher,questions+"/edit",multi.replace("option=D","option=Revised")+"&id="+second+"&stamp="+stamp(teacher,questions,second));
@@ -121,6 +122,12 @@ class VerifyQuestionCatalog {
         check(teacher.send(banks+"/edit",bankForm+"&id="+bank+"&stamp="+stamp(teacher,banks,bank)).statusCode()==409,"used bank protected");
         save(teacher,questions+"/publish",csrf+"&id="+second+"&stamp="+stamp(teacher,questions,second));
         check(teacher.send(questions+"/edit",multi+"&id="+second+"&stamp="+stamp(teacher,questions,second)).statusCode()==409,"published immutable");
+        var copyForm=teacher.send(questions+"/new?copy="+second,null);
+        check(copyForm.statusCode()==200 && copyForm.body().contains("Revised") && copyForm.body().contains("value=\"T3\""),"published copy prefills options and topic");
+        long copied=save(teacher,questions+"/new",multi.replace("&topic="+topic,"&topicCode=T3"));
+        check(copied!=second && teacher.send(questions+"/detail?id="+copied,null).body().contains("DRAFT"),"independent draft");
+        var refused=teacher.send(questions+"/archive",csrf+"&id="+question+"&stamp="+stamp(teacher,questions,question));
+        check(refused.statusCode()==409 && refused.body().contains("Tạo bản nháp để chỉnh sửa") && !refused.body().contains("/questions/archive\""),"referenced archive renders detail");
         save(teacher,questions+"/archive",csrf+"&id="+second+"&stamp="+stamp(teacher,questions,second));
         auth.logout(ref);
         try{service.detail(access,vn.edu.onlineexam.model.QuestionCatalog.Module.questions,question);throw new AssertionError("revoked reader");}catch(SecurityException expected){}

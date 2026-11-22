@@ -64,6 +64,12 @@ public final class QuestionCatalogServlet extends HttpServlet {
                     case "/new","/edit" -> {
                         if(!manage)throw new SecurityException();
                         if(op.equals("/edit"))r.setAttribute("detail",catalog.detail(a,m,id(r)));
+                        if(m==Module.questions){
+                            r.setAttribute("topicChoices",catalog.questionTopics(a));
+                            if(op.equals("/new") && r.getParameter("copy")!=null)
+                                r.setAttribute("copySource",catalog.detail(a,m,num(r,"copy",0)));
+                        }
+                        if(m==Module.topics)r.setAttribute("parentChoices",catalog.topicFilterChoices(a));
                         r.setAttribute("choices",catalog.choices(a,m));view="form";
                     }
                     default -> {s.setHeader("Allow","POST");s.sendError(405);return;}
@@ -73,11 +79,19 @@ public final class QuestionCatalogServlet extends HttpServlet {
             if(op.equals("/") || op.equals("/detail")){s.setHeader("Allow","GET");s.sendError(405);return;}
             if(!manage)throw new SecurityException();
             long id=op.equals("/new")?0:id(r),stamp=num(r,"stamp",-1);
-            if(op.equals("/publish") || op.equals("/archive"))catalog.transition(a,id,stamp,op.equals("/publish")?"PUBLISHED":"ARCHIVED");
+            if(op.equals("/publish") || op.equals("/archive")){
+                try{catalog.transition(a,id,stamp,op.equals("/publish")?"PUBLISHED":"ARCHIVED");}
+                catch(QuestionBankService.Conflict conflict){
+                    r.setAttribute("detail",catalog.detail(a,m,id));
+                    r.setAttribute("notice",conflict.getMessage());
+                    s.setStatus(409);
+                    r.getRequestDispatcher("/WEB-INF/views/question/detail.jsp").forward(r,s);return;
+                }
+            }
             else id=switch(m){
                 case topics -> {long parent=num(r,"parent",0);yield catalog.topic(a,id,stamp,num(r,"subject",0),parent==0?null:parent,p(r,"code",""),p(r,"name",""),Math.toIntExact(num(r,"order",0)));}
                 case banks -> catalog.bank(a,id,stamp,num(r,"subject",0),p(r,"name",""),p(r,"description",""),p(r,"visibility","PRIVATE"));
-                case questions -> catalog.question(a,id,stamp,draft(r));
+                case questions -> catalog.question(a,id,stamp,draft(r),r.getParameter("topicCode"));
             };
             session.setAttribute("catalogNotice","Đã lưu thay đổi.");s.setStatus(303);s.setHeader("Location",base+"/detail?id="+id);
         }catch(SecurityException e){s.sendError(403);}

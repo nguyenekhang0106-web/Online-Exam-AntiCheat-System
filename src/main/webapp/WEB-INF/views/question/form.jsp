@@ -2,7 +2,8 @@
 <%
   var detail=(Detail)request.getAttribute("detail");
   boolean create=detail==null;
-  Map<String,Object> row=create?Map.of():detail.row();
+  var source=create?(Detail)request.getAttribute("copySource"):detail;
+  Map<String,Object> row=source==null?Map.of():source.row();
   var choices=(List<Map<String,Object>>)request.getAttribute("choices");
   String relation=questions?"bank":"subject";
   String heading=(create?"Tạo":"Sửa")+" "+title.toLowerCase(java.util.Locale.ROOT);
@@ -37,7 +38,7 @@
       <label><%=questions?"Ngân hàng":"Môn học"%> *
         <select required name="<%=relation%>">
           <option value="">Chọn</option>
-          <% for(var o:choices){ %><option value="<%=h(o.get("id"))%>"><%=h(o.get("label"))%></option><% } %>
+          <% for(var o:choices){ %><option value="<%=h(o.get("id"))%>" <%=Objects.equals(o.get("id"),row.get(relation+"_id"))?"selected":""%>><%=h(o.get("label"))%></option><% } %>
         </select>
       </label>
     <% } %>
@@ -51,7 +52,15 @@
     <% if(topics){ %>
       <div class="form-grid-2">
         <label>Mã chủ đề *<input required maxlength="30" name="code" value="<%=h(row.get("topic_code"))%>"></label>
-        <label>ID chủ đề cha (tùy chọn)<input type="number" min="1" name="parent" value="<%=h(row.get("parent_topic_id"))%>"></label>
+        <label>Mã chủ đề cha (tùy chọn)
+          <select name="parent" data-topic-parent>
+            <option value="">Không có chủ đề cha</option>
+            <% for(var parent:(List<Map<String,Object>>)request.getAttribute("parentChoices")){
+                 if(!create && (!Objects.equals(parent.get("subject_id"),row.get("subject_id")) || Objects.equals(parent.get("id"),row.get("id"))))continue; %>
+              <option value="<%=h(parent.get("id"))%>" data-subject="<%=h(parent.get("subject_id"))%>" <%=Objects.equals(parent.get("id"),row.get("parent_topic_id"))?"selected":""%>><%=h(parent.get("topic_code"))%> · <%=h(parent.get("topic_name"))%></option>
+            <% } %>
+          </select>
+        </label>
       </div>
       <label>Thứ tự *<input required type="number" min="0" name="order" value="<%=create?"0":h(row.get("display_order"))%>"></label>
     <% } %>
@@ -68,8 +77,16 @@
 
     <% if(questions){ %>
       <div class="form-grid-2">
-        <label>ID chủ đề (tùy chọn)<input type="number" min="1" name="topic" value="<%=h(row.get("topic_id"))%>"></label>
-        <label>Điểm mặc định *<input required type="number" min="0" max="99999.99" step="0.01" name="points" value="<%=create?"1":h(row.get("default_points"))%>"></label>
+        <label>Mã chủ đề (tùy chọn)
+          <input name="topicCode" maxlength="30" list="question-topic-options" autocomplete="off" value="<%=h(row.get("topic_code"))%>">
+        </label>
+        <datalist id="question-topic-options"></datalist>
+        <template id="question-topic-source">
+          <% for(var topic:(List<Map<String,Object>>)request.getAttribute("topicChoices")){ %>
+            <option data-bank="<%=h(topic.get("bank_id"))%>" value="<%=h(topic.get("topic_code"))%>" label="<%=h(topic.get("topic_name"))%>"></option>
+          <% } %>
+        </template>
+        <label>Điểm mặc định *<input required type="number" min="0" max="99999.99" step="0.01" name="points" value="<%=source==null?"1":h(row.get("default_points"))%>"></label>
       </div>
       <div class="form-grid-2">
         <label>Loại câu
@@ -88,7 +105,7 @@
       <label>Giải thích<textarea name="explanation" rows="3"><%=h(row.get("explanation"))%></textarea></label>
 
       <div id="answers">
-      <% var answers=new ArrayList<Answer>(); if(!create) answers.addAll(detail.options());
+      <% var answers=new ArrayList<Answer>(); if(source!=null) answers.addAll(source.options());
          while(answers.size()<2) answers.add(new Answer("",false));
          for(int i=0;i<answers.size();i++){ var a=answers.get(i); %>
         <fieldset>
@@ -105,6 +122,18 @@
         <button type="button" class="btn btn-soft" id="add">+ Thêm phương án</button>
       </div>
       <script>
+      const bank=document.querySelector('[name="bank"]');
+      const topicInput=document.querySelector('[name="topicCode"]');
+      const topicOptions=document.getElementById('question-topic-options');
+      const allTopics=document.getElementById('question-topic-source').content.querySelectorAll('option');
+      function suggestTopics(){
+          topicOptions.replaceChildren();
+          for(const option of allTopics){
+              if(option.dataset.bank===bank.value)topicOptions.append(option.cloneNode(true));
+          }
+      }
+      bank.addEventListener('change',()=>{topicInput.value='';suggestTopics();});
+      suggestTopics();
       const answers=document.getElementById('answers');
       const template=answers.firstElementChild?.cloneNode(true);
       function numberAnswers(){Array.from(answers.children).forEach((f,i)=>{f.querySelector('legend').textContent='Phương án '+(i+1);f.querySelector('[name=correct]').value=i;f.querySelector('.remove').disabled=answers.children.length<=2;});}

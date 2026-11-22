@@ -78,6 +78,10 @@ public final class QuestionBankService {
         // One consistent snapshot pairs the editor's version token with its content.
         return read(a,c->{
             var row=switch(m){case topics->topics.detail(c,id,a.owner());case banks->banks.detail(c,id,a.owner());case questions->questions.detail(c,id,a.owner());};
+            if(m==Module.questions && a.owner()!=null){
+                row.put("usedInExam",questions.used(c,id));
+                row.put("hasAttachments",questions.attachments(c,n(row,"version_id")));
+            }
             row.put("stamp",QuestionCatalogDao.stamp(c,m,id));
             return new Detail(row,m==Module.questions && a.owner()!=null?questions.options(c,n(row,"version_id")):List.of());
         });
@@ -124,12 +128,20 @@ public final class QuestionBankService {
         }
         if(correct==0 || (d.type().equals("SINGLE_CHOICE") && correct!=1))throw new IllegalArgumentException("Số đáp án đúng không phù hợp loại câu hỏi.");
     }
+    public List<Map<String,Object>> questionTopics(Access a)throws SQLException{
+        allow(a,Module.questions,true);
+        return read(a,c->topics.forBanks(c,a.actor().id()));
+    }
     public long question(Access a,long id,long expected,Draft d)throws SQLException{
+        return question(a,id,expected,d,null);
+    }
+    public long question(Access a,long id,long expected,Draft d,String topicCode)throws SQLException{
         allow(a,Module.questions,true);validate(d);
         return write(a,Module.questions,c->{
             var bank=banks.detail(c,d.bank(),a.owner());long subject=n(bank,"subject_id");subject(c,subject,null);
             banks.lockOwned(c,d.bank(),a.actor().id());
-            if(d.topic()!=0 && n(topics.detail(c,d.topic(),null),"subject_id")!=subject)throw new IllegalArgumentException("Chủ đề phải cùng môn với ngân hàng.");
+            long topic=topicCode==null?d.topic():topicCode.isBlank()?0:topics.byCode(c,subject,topicCode.strip());
+            if(topic!=0 && n(topics.detail(c,topic,null),"subject_id")!=subject)throw new IllegalArgumentException("Chủ đề phải cùng môn với ngân hàng.");
             int number=1;
             if(id!=0){
                 questions.lock(c,id);var row=questions.detail(c,id,a.owner());stamp(c,Module.questions,id,expected);
@@ -137,7 +149,7 @@ public final class QuestionBankService {
                     throw new Conflict("Chỉ sửa câu nháp chưa dùng, trong cùng ngân hàng và chưa có tệp đính kèm.");
                 number=Math.toIntExact(n(row,"version_no")+1);
             }
-            long saved=questions.save(c,id,a.actor().id(),d,number);QuestionCatalogDao.audit(c,Module.questions,a.actor().id(),saved,id==0?"QUESTION_CREATE":"QUESTION_REVISE");return saved;
+            long saved=questions.save(c,id,a.actor().id(),new Draft(d.bank(),topic,d.type(),d.difficulty(),d.content(),d.explanation(),d.points(),d.options()),number);QuestionCatalogDao.audit(c,Module.questions,a.actor().id(),saved,id==0?"QUESTION_CREATE":"QUESTION_REVISE");return saved;
         });
     }
     public void transition(Access a,long id,long expected,String next)throws SQLException{
