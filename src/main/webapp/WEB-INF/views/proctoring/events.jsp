@@ -1,12 +1,60 @@
-<%@ page pageEncoding="UTF-8" contentType="text/html; charset=UTF-8" import="vn.edu.onlineexam.dao.ProctoringEventDao.Page,static vn.edu.onlineexam.util.Html.escape" %>
-<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lịch sử giám sát</title><link rel="stylesheet" href="../../assets/css/app.css"></head>
-<body><main><a href="../account">Tài khoản</a><h1>Lịch sử giám sát</h1>
-<form><label>Lượt thi <input name="attempt" type="number" min="1"></label> <label>Sinh viên <input name="student" type="number" min="1"></label> <label>Loại sự kiện <input name="code" placeholder="HEARTBEAT_TIMEOUT"></label>
-<label>Nguồn <select name="source"><option value="">Tất cả</option><option>BROWSER</option><option>SERVER</option><option>DERIVED</option></select></label>
-<label>Từ UTC <input name="from" placeholder="2026-11-21T00:00:00Z"></label> <label>Đến trước UTC <input name="until" placeholder="2026-11-22T00:00:00Z"></label> <label>Trang <input name="page" type="number" min="1" value="1"></label> <button>Lọc</button></form>
-<% var result=(Page)request.getAttribute("result"); %><p><%=result.count()%> sự kiện phù hợp.</p>
-<% for(var event:result.rows()){ %><article style="overflow-wrap:anywhere"><h2><%=escape(event.get("event_code"))%></h2><p><%=escape(event.get("title"))%> · Lượt #<%=event.get("attempt_id")%> · Sinh viên #<%=event.get("student_id")%></p>
-<p><%=java.util.Map.ofEntries(
+<%@ page pageEncoding="UTF-8" contentType="text/html; charset=UTF-8" import="vn.edu.onlineexam.dao.ProctoringEventDao.Filter,vn.edu.onlineexam.dao.ProctoringEventDao.Page,static vn.edu.onlineexam.util.Html.escape" %>
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lịch sử giám sát | Online Exam</title>
+<link rel="stylesheet" href="<%=request.getContextPath()%>/assets/css/app.css">
+<style>
+.event-filter { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:14px; align-items:end }
+.event-search { grid-column:1/-1 }
+.event-actions,.event-meta { display:flex; flex-wrap:wrap; align-items:center; gap:10px }
+.event-list { display:grid; gap:12px }
+.event-list article { border-inline-start:4px solid var(--primary,#675bd3); overflow-wrap:anywhere }
+.event-list h3 { margin:8px 0 }
+.event-list details { margin-top:12px }
+.event-list summary { cursor:pointer }
+</style></head><body>
+<% request.setAttribute("pageCrumb","Lịch sử giám sát"); %>
+<%@ include file="../layout/app-shell-start.jspf" %>
+<% var f=(Filter)request.getAttribute("filter");
+   var result=(Page)request.getAttribute("result"); %>
+<div class="page-header"><h1>Lịch sử giám sát</h1></div>
+<form class="card event-filter" method="get" id="event-filter">
+<label class="event-search">Tìm theo đề thi hoặc sinh viên
+<input type="search" name="q" list="event-search-options" autocomplete="off" placeholder="Nhập tên đề, mã hoặc họ tên sinh viên" value="<%=escape(f.query()==null?"":f.query())%>"></label>
+<datalist id="event-search-options">
+<% var terms=new java.util.LinkedHashSet<String>();
+   for(var exam:result.exams()) terms.add((String)exam.get("title"));
+   for(var student:result.students()){
+       terms.add((String)student.get("full_name"));
+       terms.add((String)student.get("user_code"));
+   }
+   for(String term:terms){ if(term!=null && !term.isBlank()){ %>
+<option value="<%=escape(term)%>"></option>
+<% }} %></datalist>
+<label>Loại sự kiện<select name="code"><option value="">Tất cả sự kiện</option>
+<% String[][] types={{"TAB_HIDDEN","Ẩn trang thi"},{"WINDOW_BLUR","Rời cửa sổ thi"},{"FULLSCREEN_EXIT","Thoát toàn màn hình"},{"COPY_ATTEMPT","Sao chép"},{"PASTE_ATTEMPT","Dán nội dung"},{"CONNECTION_LOST","Mất kết nối"},{"CONNECTION_RESTORED","Khôi phục kết nối"},{"HEARTBEAT_TIMEOUT","Quá hạn tín hiệu"},{"SESSION_REVOKED","Thu hồi phiên"},{"SESSION_EXPIRED","Hết hạn phiên"},{"SESSION_ACCESS_CHANGED","Thay đổi quyền"},{"CONCURRENT_SESSION_DETECTED","Phiên đồng thời"}};
+for(var t:types){ %><option value="<%=t[0]%>" <%=t[0].equals(f.code())?"selected":""%>><%=t[1]%></option><% } %></select></label>
+<label>Nguồn<select name="source"><option value="">Tất cả nguồn</option>
+<% for(var source:new String[]{"BROWSER","SERVER","DERIVED"}){ %><option <%=source.equals(f.source())?"selected":""%>><%=source%></option><% } %></select></label>
+<label>Từ (UTC)<input type="datetime-local" step="any" name="from" value="<%=f.from()==null?"":f.from()%>"></label>
+<label>Đến trước (UTC)<input type="datetime-local" step="any" name="until" value="<%=f.until()==null?"":f.until()%>"></label>
+<label>ID lượt thi<input type="number" min="1" name="attempt" value="<%=f.attempt()==null?"":f.attempt()%>"></label>
+<label>Mã sinh viên<input type="search" name="studentCode" list="event-student-codes" autocomplete="off" placeholder="Nhập hoặc chọn mã sinh viên" value="<%=escape(f.studentCode()==null?"":f.studentCode())%>"></label>
+<datalist id="event-student-codes">
+<% for(var student:result.students()){ if(student.get("user_code")!=null){ %>
+<option value="<%=escape(student.get("user_code"))%>" label="<%=escape(student.get("full_name"))%>"></option>
+<% }} %></datalist>
+<label>Thứ tự<select name="sort"><option value="newest">Mới nhất</option><option value="oldest" <%=f.oldest()?"selected":""%>>Cũ nhất</option></select></label>
+<% if(f.id()!=null){ %><input type="hidden" name="id" value="<%=f.id()%>"><% } %>
+<input type="hidden" name="size" value="<%=f.size()%>">
+<div class="event-actions"><button class="btn btn-primary">Tìm kiếm</button><a href="events">Xóa bộ lọc</a></div></form>
+<h2><%=result.count()%> sự kiện phù hợp</h2>
+<div class="event-list">
+<% if(result.rows().isEmpty()){ %><div class="empty-state">Chưa có sự kiện trong phạm vi đang xem.</div><% } %>
+<% for(var event:result.rows()){ %><article class="card">
+<div class="event-meta"><span class="badge badge-purple"><%=escape(event.get("event_code"))%></span>
+<span class="badge"><%=escape(event.get("severity"))%></span><span><%=escape(event.get("server_received_at"))%> UTC</span></div>
+<h3><%=escape(event.get("title"))%></h3><p><strong><%=escape(event.get("full_name"))%></strong> · <%=escape(event.get("user_code"))%> · Lượt #<%=event.get("attempt_id")%></p><p><%=java.util.Map.ofEntries(
 java.util.Map.entry("TAB_HIDDEN", "Trang thi chuyển sang trạng thái ẩn."),
 java.util.Map.entry("WINDOW_BLUR", "Cửa sổ thi mất focus trong khi trang còn hiển thị."),
 java.util.Map.entry("FULLSCREEN_EXIT", "Trang thi vừa thoát chế độ toàn màn hình."),
@@ -20,5 +68,12 @@ java.util.Map.entry("SESSION_EXPIRED", "Máy chủ xác nhận phiên đăng nh�
 java.util.Map.entry("CONCURRENT_SESSION_DETECTED", "Hai phiên đăng nhập khác nhau đã liên lạc gần nhau trong cùng lượt thi."),
 java.util.Map.entry("CONNECTION_RESTORED", "SERVER".equals(event.get("source")) ? "Máy chủ đã nhận lại heartbeat của phiên." : "Trình duyệt báo kết nối trở lại.")
 ).getOrDefault(String.valueOf(event.get("event_code")), "Tín hiệu do trình duyệt báo cáo.")%></p>
-<p>Server nhận: <%=escape(event.get("server_received_at"))%> UTC · <%=escape(event.get("severity"))%></p>
-<p>Nguồn: <%=escape(event.get("source"))%> · Thời gian client khai báo (UTC): <%=escape(event.get("client_occurred_at"))%> · <%=java.util.Set.of("true","1").contains(String.valueOf(event.get("reviewed")))?"Đã xem xét":"Chưa xem xét"%></p></article><% } %></main></body></html>
+<details><summary>Chi tiết sự kiện</summary>
+<p>Nguồn ghi nhận: <%=escape(event.get("source"))%> · Thời điểm phía sinh viên (UTC): <%=escape(event.get("client_occurred_at"))%></p>
+<p><%=java.util.Set.of("true","1").contains(String.valueOf(event.get("reviewed")))?"Đã xem xét":"Chưa xem xét"%></p></details></article><% } %></div>
+<nav class="event-actions" aria-label="Trang kết quả">
+<% if(f.page()>1){ %><button form="event-filter" name="page" value="<%=f.page()-1%>">Trang trước</button><% } %>
+<% if(f.page()>1 || result.count()>f.size()){ %>Trang <%=f.page()%><% } %>
+<% if((long)f.page()*f.size()<result.count()){ %><button form="event-filter" name="page" value="<%=f.page()+1%>">Trang sau</button><% } %></nav>
+<%@ include file="../layout/app-shell-end.jspf" %>
+</body></html>

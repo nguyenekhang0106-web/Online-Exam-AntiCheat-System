@@ -30,6 +30,9 @@ public final class ProctoringEventServlet extends HttpServlet {
         if(!value.endsWith("Z"))throw new IllegalArgumentException();
         return LocalDateTime.ofInstant(Instant.parse(value),ZoneOffset.UTC);
     }
+    private static LocalDateTime filterTime(String value){
+        return value==null || value.endsWith("Z") ? time(value) : LocalDateTime.parse(value);
+    }
     @Override protected void doPost(HttpServletRequest r,HttpServletResponse s)throws IOException{
         s.setHeader("Cache-Control","no-store");
         if(!r.getServletPath().startsWith("/student/")){s.sendError(403);return;}
@@ -50,8 +53,9 @@ public final class ProctoringEventServlet extends HttpServlet {
         try{
             String sort=Objects.requireNonNullElse(r.getParameter("sort"),"newest");
             if(!Set.of("oldest","newest").contains(sort))throw new IllegalArgumentException();
-            var f=new Filter(id(r,"id"),id(r,"attempt"),id(r,"student"),blank(r,"code"),blank(r,"source"),time(r.getParameter("from")),time(r.getParameter("until")),
-                    Integer.parseInt(Objects.requireNonNullElse(r.getParameter("page"),"1")),Integer.parseInt(Objects.requireNonNullElse(r.getParameter("size"),"20")),sort.equals("oldest"));
+            var f=new Filter(id(r,"id"),id(r,"attempt"),id(r,"student"),blank(r,"code"),blank(r,"source"),filterTime(blank(r,"from")),filterTime(blank(r,"until")),
+                    Integer.parseInt(Objects.requireNonNullElse(r.getParameter("page"),"1")),Integer.parseInt(Objects.requireNonNullElse(r.getParameter("size"),"20")),sort.equals("oldest"),blank(r,"q"),blank(r,"studentCode"));
+            r.setAttribute("filter",f);
             r.setAttribute("result",service.history(access(r),f));
             r.getRequestDispatcher("/WEB-INF/views/proctoring/events.jsp").forward(r,s);
         }catch(IllegalArgumentException|DateTimeParseException e){s.sendError(400);}catch(SecurityException e){s.sendError(403);}catch(SQLException e){s.sendError(503);}

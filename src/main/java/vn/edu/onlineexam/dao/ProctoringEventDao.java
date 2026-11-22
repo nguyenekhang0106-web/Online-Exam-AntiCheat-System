@@ -5,8 +5,8 @@ import java.time.LocalDateTime;
 import java.util.*;
 
 public final class ProctoringEventDao extends QuestionCatalogDao {
-    public record Filter(Long id,Long attempt,Long student,String code,String source,LocalDateTime from,LocalDateTime until,int page,int size,boolean oldest){}
-    public record Page(long count,List<Map<String,Object>> rows){}
+    public record Filter(Long id,Long attempt,Long student,String code,String source,LocalDateTime from,LocalDateTime until,int page,int size,boolean oldest,String query,String studentCode){}
+    public record Page(long count,List<Map<String,Object>> rows,List<Map<String,Object>> exams,List<Map<String,Object>> students){}
     public Map<String,Object> lock(Connection c,long attempt,long student)throws SQLException{
         return one(c,"""
             SELECT a.status,a.deadline_at,e.policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,
@@ -31,15 +31,28 @@ public final class ProctoringEventDao extends QuestionCatalogDao {
         }
     }
     public Page history(Connection c,long owner,Filter f)throws SQLException{
-        var where=new StringBuilder(" FROM proctoring_events p JOIN exam_attempts a ON a.id=p.attempt_id JOIN exams e ON e.id=a.exam_id WHERE e.created_by=?");
+        var where=new StringBuilder(" FROM proctoring_events p JOIN exam_attempts a ON a.id=p.attempt_id JOIN exams e ON e.id=a.exam_id JOIN users u ON u.id=a.student_id WHERE e.created_by=?");
         var args=new ArrayList<Object>();args.add(owner);
-        Object[] values={f.id,f.attempt,f.student,f.code,f.source,f.from,f.until};
-        String[] clauses={"p.id=?","a.id=?","a.student_id=?","p.event_code=?","p.detail_json->>'$.source'=?","p.server_received_at>=?","p.server_received_at<?"};
+        Object[] values={f.id,f.attempt,f.student,f.code,f.source,f.from,f.until,f.studentCode};
+        String[] clauses={"p.id=?","a.id=?","a.student_id=?","p.event_code=?","p.detail_json->>'$.source'=?","p.server_received_at>=?","p.server_received_at<?","u.user_code=?"};
         for(int i=0;i<values.length;i++)if(values[i]!=null){where.append(" AND ").append(clauses[i]);args.add(values[i]);}
+        if(f.query!=null){
+            where.append(" AND (LOCATE(?,e.title)>0 OR LOCATE(?,u.full_name)>0 OR LOCATE(?,u.user_code)>0)");
+            args.add(f.query);
+            args.add(f.query);
+            args.add(f.query);
+        }
         long count=((Number)one(c,"SELECT COUNT(*) n"+where,args.toArray()).get("n")).longValue();
         args.add(f.size);args.add((f.page-1L)*f.size);
         String sort=f.oldest?" ASC":" DESC";
-        return new Page(count,rows(c,"SELECT p.id,p.attempt_id,a.student_id,e.title,p.event_code,p.severity,p.server_received_at,p.client_occurred_at,p.detail_json->>'$.source' source,"+
-            "EXISTS(SELECT 1 FROM violation_reviews v WHERE v.related_event_id=p.id AND v.attempt_id=a.id) reviewed"+where+" ORDER BY p.server_received_at"+sort+",p.id"+sort+" LIMIT ? OFFSET ?",args.toArray()));
+        var events=rows(c,"SELECT p.id,p.attempt_id,a.student_id,u.full_name,u.user_code,e.title,p.event_code,p.severity,p.server_received_at,p.client_occurred_at,p.detail_json->>'$.source' source,"+
+            "EXISTS(SELECT 1 FROM violation_reviews v WHERE v.related_event_id=p.id AND v.attempt_id=a.id) reviewed"+where+" ORDER BY p.server_received_at"+sort+",p.id"+sort+" LIMIT ? OFFSET ?",args.toArray());
+        var exams=rows(c,"SELECT DISTINCT title FROM exams WHERE created_by=? ORDER BY title",owner);
+        var students=rows(c,"""
+            SELECT DISTINCT u.user_code,u.full_name FROM exams e
+            JOIN exam_attempts a ON a.exam_id=e.id JOIN users u ON u.id=a.student_id
+            WHERE e.created_by=? ORDER BY u.full_name,u.user_code
+            """,owner);
+        return new Page(count,events,exams,students);
     }
 }
