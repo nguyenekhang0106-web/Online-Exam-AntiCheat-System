@@ -42,7 +42,8 @@ foreach ($file in @('web.xml', 'catalina.properties')) {
 "@ | Set-Content -Encoding UTF8 (Join-Path $base 'conf/server.xml')
 Copy-Item $war (Join-Path $base 'webapps/online-exam.war')
 $classpath = (Join-Path $TomcatHome 'bin/bootstrap.jar') + ';' + (Join-Path $TomcatHome 'bin/tomcat-juli.jar')
-$javaArgs = @("-Dcatalina.home=`"$TomcatHome`"", "-Dcatalina.base=`"$base`"",
+$classpath += ";$root/target/online-exam/WEB-INF/lib/*"
+$javaArgs = @('-Djdbc.drivers=com.mysql.cj.jdbc.Driver', "-Dcatalina.home=`"$TomcatHome`"", "-Dcatalina.base=`"$base`"",
     "-Djava.io.tmpdir=`"$base/temp`"", '-cp', "`"$classpath`"", 'org.apache.catalina.startup.Bootstrap', 'start')
 $process = Start-Process -FilePath (Join-Path $env:JAVA_HOME 'bin/java.exe') -ArgumentList $javaArgs `
     -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $base 'logs/stdout.log') `
@@ -58,11 +59,11 @@ try {
         } catch { Start-Sleep -Milliseconds 500 }
     }
     if (!$ready) { throw "Tomcat did not become ready. See $base/logs/stderr.log" }
-    if ($response.Content -notmatch 'Nhóm: Khang, Trung, Cường' -or
-        $response.Content -notmatch 'Nền tảng JSP/Servlet đã hoạt động!') { throw 'JSP output/UTF-8 mismatch' }
-    Write-Output 'PASS /home: HTTP 200, Servlet attribute rendered, UTF-8 intact'
+    if ($response.Content -notmatch 'Hệ thống Thi Trắc Nghiệm' -or
+        $response.Content -notmatch 'Nền tảng tổ chức kiểm tra') { throw 'JSP output/UTF-8 mismatch' }
+    Write-Output 'PASS /home: HTTP 200, landing page rendered, UTF-8 intact'
     $welcome = Invoke-WebRequest "$url/" -UseBasicParsing
-    if ($welcome.StatusCode -ne 200 -or $welcome.Content -notmatch 'Nền tảng JSP/Servlet') { throw 'Welcome mapping failed' }
+    if ($welcome.StatusCode -ne 200 -or $welcome.Content -notmatch 'Nền tảng tổ chức kiểm tra') { throw 'Welcome mapping failed' }
     Write-Output 'PASS /: welcome mapping'
     $css = Invoke-WebRequest "$url/assets/css/app.css" -UseBasicParsing
     if ($css.StatusCode -ne 200 -or $css.Content -notmatch 'font-family') { throw 'CSS failed' }

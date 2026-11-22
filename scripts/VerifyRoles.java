@@ -16,7 +16,8 @@ class VerifyRoles {
     static AcceptAuth login(String email) throws Exception {
         var client = new AcceptAuth();
         var csrf = AcceptAuth.csrf(client.send("login", null).body());
-        check(client.send("login", AcceptAuth.form(email, password, csrf)).statusCode()==302, "login");
+        int status=client.send("login", AcceptAuth.form(email, password, csrf)).statusCode();
+        check(status==302,"login HTTP "+status);
         return client;
     }
     static String ref() { return UUID.randomUUID().toString().replace("-", "").repeat(2); }

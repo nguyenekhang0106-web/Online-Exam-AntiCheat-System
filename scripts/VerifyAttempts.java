@@ -81,6 +81,56 @@ class VerifyAttempts {
         if(!process.waitFor(90,TimeUnit.SECONDS)){process.destroyForcibly();throw new AssertionError("browser timeout");}
         check(process.exitValue()==0,"live browser");
     }
+    static void verifyWarnings(Connection c,AcceptAuth client,AcceptAuth other,AcceptAuth teacher,long id)throws Exception{
+        String route="student/proctoring/events", warnings="student/proctoring/warnings";
+        String form=csrf(client)+"&attempt="+id;
+        var started=scalar(c,"SELECT TIMESTAMPDIFF(MICROSECOND,'2000-01-01',started_at) FROM exam_attempts WHERE id=?",id);
+        sql(c,"UPDATE exam_attempts SET started_at='2000-01-01' WHERE id=?",id);
+        try{
+            check(client.send(route,form+"&code=TAB_HIDDEN&key="+UUID.randomUUID()).statusCode()==201,"old attempt still records event");
+            check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==0,"old attempt excluded");
+        }finally{
+            sql(c,"UPDATE exam_attempts SET started_at=TIMESTAMPADD(MICROSECOND,?,'2000-01-01') WHERE id=?",started,id);
+        }
+        String event=form+"&code=FULLSCREEN_EXIT&key=";
+        for(int i=0;i<2;i++)check(client.send(route,event+UUID.randomUUID()).statusCode()==201,"below warning threshold");
+        check(client.send(route,form+"&code=WINDOW_BLUR&key="+UUID.randomUUID()).statusCode()==201,"blur accepted");
+        check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==0,"no early warning");
+        check(client.send(warnings+"/claim","csrf=wrong&attempt="+id).statusCode()==403,"claim requires CSRF");
+        String third=event+UUID.randomUUID();
+        for(String table:List.of("notifications","proctoring_warnings")){
+            long before=scalar(c,"SELECT COUNT(*) FROM notifications WHERE recipient_id=(SELECT student_id FROM exam_attempts WHERE id=?)",id);
+            sql(c,"CREATE TRIGGER warn_fault BEFORE INSERT ON "+table+" FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'");
+            try{check(client.send(route,third).statusCode()==503,"warning transaction failure");}
+            finally{sql(c,"DROP TRIGGER warn_fault");}
+            check(scalar(c,"SELECT COUNT(*) FROM notifications WHERE recipient_id=(SELECT student_id FROM exam_attempts WHERE id=?)",id)==before,"notification rollback");
+        }
+        try(var pool=Executors.newFixedThreadPool(2)){
+            var race=pool.submit(()->client.send(route,third).statusCode());
+            check(client.send(route,event+UUID.randomUUID()).statusCode()==201 && race.get()==201,"concurrent crossing");
+            check(client.send(route,third).statusCode()==204 && client.send(route,event+UUID.randomUUID()).statusCode()==201,"retry and fifth event");
+            check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE observed_count=3 AND applied_limit=2 AND attempt_id=?",id)==1,"one threshold crossing");
+            var claim=pool.submit(()->client.send(warnings+"/claim",form));
+            var second=client.send(warnings+"/claim",form);
+            var first=claim.get();
+            check(Set.of(first.statusCode(),second.statusCode()).equals(Set.of(200,204)),"atomic claim");
+            sql(c,"UPDATE proctoring_warnings SET claim_until=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE attempt_id=?",id);
+            var recovered=client.send(warnings+"/claim",form);
+            check(recovered.statusCode()==200,"expired claim recoverable");
+            String token=recovered.headers().firstValue("X-Warning-Claim").orElseThrow();
+            check(client.send(warnings+"/ack",form+"&token="+token).statusCode()==204 && client.send(warnings+"/claim",form).statusCode()==204,"ack suppresses replay");
+        }
+        check(other.send(warnings+"/claim",csrf(other)+"&attempt="+id).statusCode()==404,"foreign attempt");
+        check(client.send(route,form+"&code=TAB_HIDDEN&key="+UUID.randomUUID()).statusCode()==201,"independent tab warning");
+        check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==2,"two independent rules");
+        check(client.send(warnings,null).body().contains("FULLSCREEN_EXIT") && teacher.send("teacher/proctoring/warnings",null).body().contains("FULLSCREEN_EXIT"),"warning history");
+
+        String teacherHistory="teacher/proctoring/warnings";
+        sql(c,"UPDATE exams SET created_by=1 WHERE id=(SELECT exam_id FROM exam_attempts WHERE id=?)",id);
+        try{check(teacher.send(teacherHistory,null).body().contains("Chưa có nhắc nhở"),"other teacher cannot read warnings");}
+        finally{sql(c,"UPDATE exams SET created_by=2 WHERE id=(SELECT exam_id FROM exam_attempts WHERE id=?)",id);}
+        System.out.println("PASS warning thresholds, rollback, race, claim recovery, ack, ownership and history");
+    }
     static AcceptAuth selection(Connection c,AcceptAuth teacher,AcceptAuth a,AcceptAuth parallel,AcceptAuth b,long student,long owner)throws Exception{
         String tc="csrf="+AcceptAuth.csrf(teacher.send("teacher/account",null).body());
         for(int i=100;i<150;i++){
@@ -88,8 +138,13 @@ class VerifyAttempts {
             sql(c,"INSERT INTO question_versions(id,question_id,version_no,content,explanation,default_points,created_by) VALUES(?,?,1,?,'KEY-5D',1,2)",i,i,"Source item "+i);
             sql(c,"INSERT INTO question_version_options(question_version_id,option_content,is_correct,display_order) VALUES(?,'A',1,1),(?,'B',0,2)",i,i);
         }
+        sql(c,"INSERT INTO proctoring_policies(id,policy_name,created_by,warn_on_focus_loss,require_fullscreen,detect_paste,max_tab_switches,max_fullscreen_exits,max_parallel_sessions) VALUES(701,'Policy fixture',?,1,1,1,0,0,2)",owner);
+        sql(c,"INSERT INTO proctoring_policies(id,policy_name,created_by,max_tab_switches,max_fullscreen_exits,max_parallel_sessions) VALUES(702,'Other owner',1,1,1,1)");
+        String foreign=tc+"&action=create&subject=1&title=InvalidTemplate&duration=30&attempts=1&pass=50&policy=702";
+        check(teacher.send("teacher/exams",foreign).statusCode()==404,"foreign policy rejected");
+        check(scalar(c,"SELECT COUNT(*) FROM exams WHERE title='InvalidTemplate' AND created_by=?",owner)==0,"foreign policy rollback");
         for(boolean random:List.of(false,true)){
-            String settings="&title=Selection&duration=30&attempts=2&pass=50&shuffleQuestions=on&shuffleOptions=on";
+            String settings="&title=Selection&duration=30&attempts=2&pass=50&shuffleQuestions=on&shuffleOptions=on"+(random?"&policy=701":"");
             long exam=VerifyQuestionCatalog.save(teacher,"teacher/exams",tc+"&action=create&subject=1"+settings);
             sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) SELECT ?,id,1,id FROM question_versions WHERE id BETWEEN 100 AND ?",exam,random?148:138);
             int last=random?149:139;
@@ -101,6 +156,16 @@ class VerifyAttempts {
                 check(teacher.send("teacher/exams",edit+40).statusCode()==400,"mixed weights");
                 sql(c,"UPDATE exam_questions SET points=1 WHERE exam_id=?",exam);
                 VerifyQuestionCatalog.save(teacher,"teacher/exams",edit+40);
+                String custom=VerifyExams.form(teacher,exam,tc)+"&action=customizePolicy&policyName=Policy+fixture+copy&focus=on&fullscreen=on&paste=on&tabs=0&exits=2";
+                check(teacher.send("teacher/exams",custom.replace("tabs=0","tabs=-1")).statusCode()==400,"negative policy limit");
+                check(teacher.send("teacher/exams",custom.replace(tc,"csrf=bad")).statusCode()==403,"policy CSRF");
+                check(a.send("teacher/exams",custom).statusCode()==403,"student cannot configure policies");
+                sql(c,"CREATE TRIGGER policy_audit_fixture BEFORE INSERT ON audit_logs FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'");
+                try{check(teacher.send("teacher/exams",custom).statusCode()==503,"policy audit failure");}
+                finally{sql(c,"DROP TRIGGER policy_audit_fixture");}
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_policies WHERE created_by=? AND policy_name='Policy fixture copy'",owner)==0,"new policy rolled back");
+                VerifyQuestionCatalog.save(teacher,"teacher/exams",custom);
+                check(scalar(c,"SELECT policy_id<>701 FROM exams WHERE id=?",exam)==1,"draft uses a new template");
             }
             VerifyQuestionCatalog.save(teacher,"teacher/exams",VerifyExams.form(teacher,exam,tc)+"&action=PUBLISHED");
             for(long who:List.of(student,4L))sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(?,?,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,?)",exam,who,owner);
@@ -112,6 +177,12 @@ class VerifyAttempts {
                 long who=client==a?student:4L;
                 long id=scalar(c,"SELECT id FROM exam_attempts WHERE student_id="+who+" AND exam_id=?",exam);
                 check(scalar(c,"SELECT COUNT(DISTINCT v.question_id) FROM attempt_questions aq JOIN exam_questions x ON x.id=aq.exam_question_id JOIN question_versions v ON v.id=x.question_version_id WHERE x.exam_id="+exam+" AND v.id BETWEEN 100 AND "+(random?149:139)+" AND aq.attempt_id=?",id)==40,"distinct source members");
+                if(!random && client==b && System.getenv("ONLINE_EXAM_WARNINGS_FROM_UTC")!=null){
+                    check(client.send("student/proctoring/events",csrf(client)+"&attempt="+id+"&code=TAB_HIDDEN&key="+UUID.randomUUID()).statusCode()==409,"disabled signal");
+                    check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==0,"disabled rule has no warning");
+                }
+                if(random && client==b && System.getenv("ONLINE_EXAM_WARNINGS_FROM_UTC")!=null)
+                    verifyWarnings(c,client,a,teacher,id);
                 String page=route+"?action=take&id="+id;
                 var html=client.send(page,null).body();
                 check(html.split("Source item ",-1).length==41 && !html.contains("KEY-5D"),"student sees only assigned questions");
@@ -125,24 +196,34 @@ class VerifyAttempts {
                     long missing=scalar(c,"SELECT MIN(o.id) FROM question_version_options o JOIN exam_questions x ON x.question_version_id=o.question_version_id WHERE x.exam_id="+exam+" AND NOT EXISTS(SELECT 1 FROM attempt_questions aq WHERE aq.attempt_id=? AND aq.exam_question_id=x.id)",id);
                     status(client,save+missing,400);
                     if(client==a){
-                        sql(c,"UPDATE exams SET policy_snapshot_json=JSON_SET(policy_snapshot_json,'$.warn_on_focus_loss',1,'$.detect_paste',1,'$.require_fullscreen',1) WHERE id=?",exam);
+                        check(teacher.send("teacher/exams",VerifyExams.form(teacher,exam,tc)+"&action=edit"+settings.replace("&policy=701","")).statusCode()==409,"published policy edit rejected with live attempt");
+                        sql(c,"UPDATE proctoring_policies SET max_tab_switches=99,warn_on_focus_loss=0 WHERE id=(SELECT policy_id FROM exams WHERE id=?)",exam);
+                        check(scalar(c,"SELECT CAST(policy_snapshot_json->>'$.max_tab_switches' AS UNSIGNED)=0 FROM exams WHERE id=?",exam)==1,"published policy survives template change");
                         long wrong=scalar(c,"SELECT ord.option_id FROM attempt_option_orders ord JOIN question_version_options o ON o.id=ord.option_id WHERE ord.attempt_question_id=? AND o.is_correct=0",qid);
                         browser(id,qid,key,wrong,null,"--paper");
                         if("1".equals(System.getenv("ATTEMPT_BROWSER"))){
                             check(scalar(c,"SELECT COUNT(*) FROM attempt_sessions WHERE attempt_id=?",id)==2,"two profiles, shared tabs");
                             check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=? AND event_code='CONCURRENT_SESSION_DETECTED'",id)==1,"browser overlap recorded once");
+                            String evaluated=teacher.send("teacher/proctoring/events?attempt="+id+"&code=TAB_HIDDEN",null).body();
+                            check(evaluated.contains("vượt giới hạn 0") && evaluated.contains("Policy fixture copy"),"effective policy and threshold in HTTP history");
                             for(String code:List.of("TAB_HIDDEN","WINDOW_BLUR","FULLSCREEN_EXIT","COPY_ATTEMPT","PASTE_ATTEMPT"))
                                 check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE event_code='"+code+"' AND attempt_id=?",id)>0,"browser event "+code);
                         }
                         check(parallel.send("logout",csrf(parallel)).statusCode()==302,"logout during draw");
                         parallel=VerifyRoles.login("student@subject.invalid");
+                        if(System.getenv("ONLINE_EXAM_WARNINGS_FROM_UTC")!=null)
+                            check(parallel.send("student/proctoring/warnings",null).body().contains("TAB_HIDDEN"),"history after fresh login");
                         status(parallel,csrf(parallel)+begin,303);
                         check(pattern.matcher(html).results().map(m->m.group()).toList().equals(pattern.matcher(parallel.send(page,null).body()).results().map(m->m.group()).toList()),"resume same subset after login");
                     }
                 }
+                if(!random && client==b && System.getenv("ONLINE_EXAM_WARNINGS_FROM_UTC")!=null){
+                    check(client.send("student/proctoring/events",csrf(client)+"&attempt="+id+"&code=TAB_HIDDEN&key="+UUID.randomUUID()).statusCode()==409,"disabled signal");
+                    check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==0,"disabled rule has no warning");
+                }
                 if(random && client==b){
                     browser(id,qid,key,0,b,"--slow-submit");
-                    if("1".equals(System.getenv("ATTEMPT_BROWSER")))check(scalar(c,"SELECT status='SUBMITTED' FROM exam_attempts WHERE id=?",id)==1,"browser submit during slow heartbeat");
+                    if("1".equals(System.getenv("ATTEMPT_BROWSER")))check(scalar(c,"SELECT status='SUBMITTED' AND total_score=1 AND max_score=40 FROM exam_attempts WHERE id=?",id)==1,"browser submit during slow heartbeat");
                 }
                 status(client,csrf(client)+"&action=submit&id="+id,303);
                 status(client,csrf(client)+"&action=submit&id="+id,303);
@@ -222,6 +303,13 @@ class VerifyAttempts {
         String query="/proctoring/events?attempt="+id+"&code=CONNECTION_RESTORED&size=1";
         var history=teacher.send("teacher"+query,null);
         check(history.statusCode()==200 && history.body().contains("1 sự kiện") && history.body().contains("BROWSER"),"teacher event history");
+        check(history.body().contains("1 bản ghi cùng mã và nguồn"),"retry counted once");
+        try(var pool=Executors.newFixedThreadPool(2)){
+            var one=pool.submit(()->teacher.send("teacher"+query,null).body());
+            var two=pool.submit(()->teacher.send("teacher"+query,null).body());
+            for(var response:List.of(one.get(),two.get()))check(response.contains("1 bản ghi cùng mã và nguồn"),"repeatable assessment");
+        }
+        check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=?",id)==1,"assessment leaves events immutable");
         VerifyExams.layout("events",history.body());
         check(admin.send("admin"+query,null).body().contains("0 sự kiện"),"admin scope");
         check(teacher.send("teacher"+query+"&page=2",null).body().contains("1 sự kiện") && !teacher.send("teacher"+query+"&page=2",null).body().contains("<article"),"scope count across pages");

@@ -114,9 +114,21 @@ try{ await (async()=>{
         await evaluate("window.dispatchEvent(new Event('focus'));for(let i=0;i<20;i++)window.dispatchEvent(new Event('blur'))");
         await until(()=>accepted.has("WINDOW_BLUR"),"separate visible blur delivered");
         if([...codes.values()].filter(code=>code==="WINDOW_BLUR").length>beforeBlur+1)throw Error("Repeated blur flooded intake");
+        if(process.env.ONLINE_EXAM_WARNINGS_FROM_UTC){
+            await until(()=>evaluate("!document.querySelector('#attempt-warning').hidden && document.querySelector('#attempt-warning').textContent.includes('rời trang thi')"),"visible server warning");
+        }
         if(unexpectedField)throw Error("Unexpected proctoring payload field");
         await call("Runtime.evaluate",{expression:"window.contactTab=window.open(location.href,'_blank');true",userGesture:true});
         await until(()=>evaluate("window.contactTab?.document.querySelector('#contact-status')?.textContent.includes('vừa xác nhận')"),"second tab shared login");
+        if(process.env.ONLINE_EXAM_WARNINGS_FROM_UTC){
+            await pause(8500);
+            if(!await evaluate("document.querySelector('#attempt-warning').textContent.includes('rời trang thi') && window.contactTab.document.querySelector('#attempt-warning').hidden"))throw Error("Warning banner repeated between tabs");
+            for(const width of [390,1280]){
+                await call("Emulation.setDeviceMetricsOverride",{width,height:800,deviceScaleFactor:1,mobile:false});
+                if(!await evaluate("document.querySelector('#attempt-warning').getBoundingClientRect().right<=innerWidth"))throw Error("Warning banner overflow");
+            }
+            console.log("PASS server warning banner across two Edge tabs at 390/1280 px");
+        }
         await evaluate("window.contactTab.close()");
         const peer=spawn(process.execPath,[process.argv[1],"--contact-only"],{stdio:["pipe","inherit","inherit"],windowsHide:true});
         const finished=once(peer,"exit");peer.stdin.end(input);
