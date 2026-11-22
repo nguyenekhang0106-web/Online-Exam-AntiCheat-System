@@ -54,6 +54,18 @@ public final class QuestionBankService {
     private void stamp(Connection c,Module m,long id,long expected)throws SQLException{
         if(id!=0 && QuestionCatalogDao.stamp(c,m,id)!=expected)throw new Conflict("Dữ liệu đã thay đổi. Hãy mở lại trang.");
     }
+    public List<Map<String,Object>> questionFilterChoices(Access a)throws SQLException{
+        allow(a,Module.questions,false);
+        return read(a,c->questions.choices(c,a.owner()));
+    }
+    public List<Map<String,Object>> bankFilterChoices(Access a)throws SQLException{
+        allow(a,Module.banks,false);
+        return read(a,c->banks.choices(c,a.owner()));
+    }
+    public List<Map<String,Object>> topicFilterChoices(Access a)throws SQLException{
+        allow(a,Module.topics,false);
+        return read(a,c->topics.choices(c,a.owner()));
+    }
     public Page list(Access a,Module m,Filter f)throws SQLException{
         allow(a,m,false);value(f.sort(),"id","name");
         if(f.page()<1 || f.size()<1 || f.size()>100 || f.term().length()>254 || f.subject()<0 || f.bank()<0 || f.topic()<0)throw new IllegalArgumentException();

@@ -7,9 +7,14 @@ import vn.edu.onlineexam.model.QuestionCatalog.*;
 public final class TopicDao extends QuestionCatalogDao {
     private static final String SELECT="SELECT t.id,t.subject_id,t.parent_topic_id,t.topic_code,t.topic_name AS label,t.display_order,s.subject_code FROM topics t JOIN subjects s ON s.id=t.subject_id";
     private static final String SCOPE="EXISTS(SELECT 1 FROM course_offerings o WHERE o.subject_id=t.subject_id AND o.teacher_id=?)";
+    public List<Map<String,Object>> choices(Connection c,Long teacher)throws SQLException{
+        String sql="SELECT t.id,t.subject_id,t.topic_code,s.subject_code FROM topics t JOIN subjects s ON s.id=t.subject_id";
+        String order=" ORDER BY s.subject_code,t.topic_code";
+        return teacher==null?rows(c,sql+order):rows(c,sql+" WHERE "+SCOPE+order,teacher);
+    }
     public Page list(Connection c,Filter f,Long teacher)throws SQLException{
         var q=new Search(SELECT);if(teacher!=null)q.and(SCOPE,teacher);
-        if(f.subject()>0)q.and("t.subject_id=?",f.subject());q.term(f.term(),"t.topic_code","t.topic_name");
+        if(f.subject()>0)q.and("t.subject_id=?",f.subject());if(f.topic()>0)q.and("t.id=?",f.topic());q.term(f.term(),"t.topic_code","t.topic_name");
         return q.page(c,f,f.sort().equals("name")?"t.topic_name":"t.id","t.id");
     }
     public Map<String,Object> detail(Connection c,long id,Long teacher)throws SQLException{

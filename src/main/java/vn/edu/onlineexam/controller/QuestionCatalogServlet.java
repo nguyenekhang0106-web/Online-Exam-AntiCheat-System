@@ -50,8 +50,12 @@ public final class QuestionCatalogServlet extends HttpServlet {
                     case "/" -> {
                         String direction=p(r,"direction","ASC");if(!Set.of("ASC","DESC").contains(direction))throw new IllegalArgumentException();
                         var filter=new vn.edu.onlineexam.model.QuestionCatalog.Filter(p(r,"q",""),num(r,"subject",0),num(r,"bank",0),num(r,"topic",0),p(r,"state",""),p(r,"type",""),p(r,"difficulty",""),
-                                p(r,"sort","id"),direction.equals("DESC"),Math.toIntExact(num(r,"page",1)),Math.toIntExact(num(r,"size",20)));
-                        r.setAttribute("result",catalog.list(a,m,filter));view="list";
+                                p(r,"sort","id"),direction.equals("DESC"),Math.toIntExact(num(r,"page",1)),Math.toIntExact(num(r,"size",20)),p(r,"subjectCode","").strip(),p(r,"topicCode","").strip());
+                        r.setAttribute("result",catalog.list(a,m,filter));
+                        if(m==Module.topics)r.setAttribute("filterChoices",catalog.topicFilterChoices(a));
+                        if(m==Module.questions)r.setAttribute("questionChoices",catalog.questionFilterChoices(a));
+                        if(m==Module.banks)r.setAttribute("filterChoices",catalog.bankFilterChoices(a));
+                        view="list";
                     }
                     case "/detail" -> {
                         r.setAttribute("detail",catalog.detail(a,m,id(r)));

@@ -5,11 +5,16 @@ import java.util.*;
 import vn.edu.onlineexam.model.QuestionCatalog.*;
 
 public final class QuestionDao extends QuestionCatalogDao {
-    private static final String META="q.id,q.bank_id,q.topic_id,q.author_id,q.question_type,q.difficulty,q.status,b.subject_id,b.bank_name,s.subject_code";
-    private static final String FROM=" FROM questions q JOIN question_banks b ON b.id=q.bank_id JOIN subjects s ON s.id=b.subject_id";
+    private static final String META="q.id,q.bank_id,q.topic_id,q.author_id,q.question_type,q.difficulty,q.status,b.subject_id,b.bank_name,s.subject_code,s.subject_name,t.topic_code,t.topic_name,u.full_name AS author_name,q.created_at,q.updated_at";
+    private static final String FROM=" FROM questions q JOIN question_banks b ON b.id=q.bank_id JOIN subjects s ON s.id=b.subject_id JOIN users u ON u.id=q.author_id LEFT JOIN topics t ON t.id=q.topic_id";
     private static final String LATEST=" LEFT JOIN question_versions v ON v.id=(SELECT vv.id FROM question_versions vv WHERE vv.question_id=q.id ORDER BY vv.version_no DESC LIMIT 1)";
     private String select(boolean authoring){
         return "SELECT "+META+(authoring?",v.content AS label,v.explanation,v.default_points,v.id AS version_id,v.version_no":",CONCAT('Câu hỏi #',q.id) AS label")+FROM+(authoring?LATEST:"");
+    }
+    public List<Map<String,Object>> choices(Connection c,Long owner)throws SQLException{
+        String sql="SELECT s.subject_code,t.topic_code,b.bank_name,";
+        if(owner==null)return rows(c,sql+"CONCAT('Câu hỏi #',q.id) AS suggestion"+FROM+" ORDER BY s.subject_code,q.id");
+        return rows(c,sql+"LEFT(v.content,200) AS suggestion"+FROM+LATEST+" WHERE b.owner_id=? ORDER BY s.subject_code,q.id",owner);
     }
     public Page list(Connection c,Filter f,Long owner)throws SQLException{
         // The admin projection deliberately excludes the version and option tables.
@@ -18,7 +23,9 @@ public final class QuestionDao extends QuestionCatalogDao {
         if(f.subject()>0)q.and("b.subject_id=?",f.subject());if(f.bank()>0)q.and("q.bank_id=?",f.bank());if(f.topic()>0)q.and("q.topic_id=?",f.topic());
         if(!f.state().isEmpty())q.and("q.status=?",f.state());if(!f.type().isEmpty())q.and("q.question_type=?",f.type());
         if(!f.difficulty().isEmpty())q.and("q.difficulty=?",f.difficulty());
-        if(owner==null)q.term(f.term(),"b.bank_name");else q.term(f.term(),"v.content","b.bank_name");
+        if(!f.subjectCode().isEmpty())q.and("s.subject_code=?",f.subjectCode());
+        if(!f.topicCode().isEmpty())q.and("t.topic_code=?",f.topicCode());
+        if(owner==null)q.term(f.term(),"b.bank_name","CONCAT('Câu hỏi #',q.id)");else q.term(f.term(),"v.content","b.bank_name");
         return q.page(c,f,f.sort().equals("name")?"b.bank_name":"q.id","q.id");
     }
     public Map<String,Object> detail(Connection c,long id,Long owner)throws SQLException{

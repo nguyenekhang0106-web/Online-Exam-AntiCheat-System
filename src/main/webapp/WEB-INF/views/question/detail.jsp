@@ -54,7 +54,7 @@
   <p class="description" style="font-size:1rem;font-weight:500"><%=h(row.get("label"))%></p>
 
   <dl class="detail-grid" style="margin-top:1rem">
-    <div class="detail-item"><dt>Môn học</dt><dd><%=h(row.get("subject_code"))%></dd></div>
+    <div class="detail-item"><dt>Môn học</dt><dd><%=h(row.get("subject_code"))%> <%=questions?h(row.get("subject_name")):""%></dd></div>
     <% if(topics){ %>
       <div class="detail-item"><dt>Mã chủ đề</dt><dd><%=h(row.get("topic_code"))%></dd></div>
       <div class="detail-item"><dt>Thứ tự</dt><dd><%=h(row.get("display_order"))%></dd></div>
@@ -66,7 +66,11 @@
       <div class="detail-item" style="grid-column:1 / -1"><dt>Mô tả</dt><dd class="description"><%=h(row.get("description"))%></dd></div>
     <% } %>
     <% if(questions){ %>
-      <div class="detail-item"><dt>Ngân hàng</dt><dd><a href="<%=base.substring(0,base.lastIndexOf('/'))%>/banks/detail?id=<%=h(row.get("bank_id"))%>"><%=h(row.get("bank_name"))%></a></dd></div>
+      <div class="detail-item"><dt>Chủ đề</dt><dd><%=row.get("topic_id")==null?"Chưa gán":h(row.get("topic_code"))+" · "+h(row.get("topic_name"))%></dd></div>
+      <div class="detail-item"><dt>Tác giả</dt><dd><%=h(row.get("author_name"))%></dd></div>
+      <div class="detail-item"><dt>Ngày tạo (UTC)</dt><dd><%=h(row.get("created_at"))%></dd></div>
+      <div class="detail-item"><dt>Cập nhật (UTC)</dt><dd><%=h(row.get("updated_at"))%></dd></div>
+      <div class="detail-item"><dt>Ngân hàng câu hỏi</dt><dd><a href="<%=base.substring(0,base.lastIndexOf('/'))%>/banks/detail?id=<%=h(row.get("bank_id"))%>"><%=h(row.get("bank_name"))%></a></dd></div>
       <% if(manage){ %>
         <div class="detail-item"><dt>Phiên bản</dt><dd>v<%=h(row.get("version_no"))%></dd></div>
         <div class="detail-item"><dt>Điểm mặc định</dt><dd><%=h(row.get("default_points"))%> điểm</dd></div>

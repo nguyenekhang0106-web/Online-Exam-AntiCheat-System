@@ -7,6 +7,11 @@ import vn.edu.onlineexam.model.QuestionCatalog.*;
 public final class QuestionBankDao extends QuestionCatalogDao {
     private static final String SELECT="SELECT b.id,b.subject_id,b.owner_id,b.bank_name AS label,b.description,b.visibility,s.subject_code,"
             +"(SELECT COUNT(*) FROM questions q WHERE q.bank_id=b.id) AS question_count FROM question_banks b JOIN subjects s ON s.id=b.subject_id";
+    public List<Map<String,Object>> choices(Connection c,Long owner)throws SQLException{
+        String sql="SELECT DISTINCT b.subject_id,s.subject_code,b.bank_name,b.visibility FROM question_banks b JOIN subjects s ON s.id=b.subject_id";
+        String order=" ORDER BY s.subject_code,b.bank_name";
+        return owner==null?rows(c,sql+order):rows(c,sql+" WHERE b.owner_id=?"+order,owner);
+    }
     public Page list(Connection c,Filter f,Long owner)throws SQLException{
         var q=new Search(SELECT);if(owner!=null)q.and("b.owner_id=?",owner);
         if(f.subject()>0)q.and("b.subject_id=?",f.subject());if(!f.state().isEmpty())q.and("b.visibility=?",f.state());
