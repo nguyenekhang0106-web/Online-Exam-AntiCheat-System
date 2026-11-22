@@ -63,6 +63,9 @@ public final class ExamService {
         if(page<1 || term.length()>200 || !Set.of("","DRAFT","PUBLISHED","CLOSED","ARCHIVED").contains(status))throw new IllegalArgumentException();
         return session(a,STAFF,c->exams.list(c,"TEACHER".equals(a.role())?a.actor().id():null,term,status,sort,page));
     }
+    public List<String> titles(Access a,String status)throws SQLException{
+        return session(a,STAFF,c->exams.titles(c,"TEACHER".equals(a.role())?a.actor().id():null,status));
+    }
     public List<Map<String,Object>> subjects(Access a)throws SQLException{return session(a,TEACHER,c->QuestionCatalogDao.subjects(c,null));}
     public List<Map<String,Object>> policies(Access a)throws SQLException{return session(a,TEACHER,c->exams.policies(c,a.actor().id()));}
     public List<Map<String,Object>> calendar(Access a)throws SQLException{return session(a,Set.of("STUDENT"),c->assignments.schedule(c,null,a.actor().id()));}

@@ -62,6 +62,7 @@ public final class ExamServlet extends HttpServlet {
                 int page=p(r,"page").isBlank()?1:Integer.parseInt(p(r,"page"));
                 r.setAttribute("pageNumber",page);
                 r.setAttribute("rows",service.list(access,p(r,"q"),p(r,"status"),p(r,"sort").isEmpty()?"latest":p(r,"sort"),page));
+                r.setAttribute("titleSuggestions",service.titles(access,p(r,"status")));
                 if("TEACHER".equals(access.role()))r.setAttribute("subjects",service.subjects(access));
             }
             if("TEACHER".equals(access.role()))r.setAttribute("policies",service.policies(access));

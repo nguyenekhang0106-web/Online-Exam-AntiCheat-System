@@ -7,8 +7,12 @@ import java.math.BigDecimal;
 public final class ExamDao extends QuestionCatalogDao {
     private static final String STAMP = "(SELECT COALESCE(MAX(a.id),0) FROM audit_logs a WHERE a.target_type='exams' AND a.target_id=e.id)";
     public List<Map<String,Object>> list(Connection c, Long owner, String term, String status, String sort, int page) throws SQLException {
-        String order = switch(sort) {case "title" -> "e.title,e.id"; case "latest" -> "e.id DESC"; default -> throw new IllegalArgumentException();};
+        String order = switch(sort) {case "title" -> "e.title,e.id"; case "latest" -> "e.created_at DESC,e.id DESC"; case "oldest" -> "e.created_at,e.id"; default -> throw new IllegalArgumentException();};
         return rows(c,"SELECT e.id,e.title,e.status,e.max_attempts,s.subject_name FROM exams e JOIN subjects s ON s.id=e.subject_id WHERE (? IS NULL OR e.created_by=?) AND LOCATE(?,e.title)>0 AND (?='' OR e.status=?) ORDER BY "+order+" LIMIT 21 OFFSET ?",owner,owner,term,status,status,(page-1L)*20);
+    }
+    public List<String> titles(Connection c,Long owner,String status)throws SQLException{
+        return rows(c,"SELECT DISTINCT title FROM exams WHERE (? IS NULL OR created_by=?) AND (?='' OR status=?) ORDER BY title",owner,owner,status,status)
+                .stream().map(row->(String)row.get("title")).toList();
     }
     public Map<String,Object> exam(Connection c,long id,boolean lock) throws SQLException {
         // Acquire the shared editing lock before reading the latest committed audit stamp.

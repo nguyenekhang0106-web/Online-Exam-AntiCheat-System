@@ -17,8 +17,13 @@
 <div class="filter-card">
   <form class="filters">
     <label>Tìm theo tên
-      <input name="q" placeholder="Nhập tên đề thi…" value="<%=escape(Objects.toString(request.getParameter("q"),""))%>">
+      <input list="exam-titles" maxlength="200" name="q" placeholder="Nhập tên đề thi…" value="<%=escape(Objects.toString(request.getParameter("q"),""))%>">
     </label>
+    <datalist id="exam-titles">
+      <% for(String suggestion:(List<String>)request.getAttribute("titleSuggestions")){ %>
+        <option value="<%=escape(suggestion)%>"></option>
+      <% } %>
+    </datalist>
     <label>Trạng thái
       <select name="status">
         <% for(String state:List.of("","DRAFT","PUBLISHED","CLOSED","ARCHIVED")){ %><option value="<%=state%>" <%=state.equals(request.getParameter("status"))?"selected":""%>><%=state.isEmpty()?"Tất cả":state%></option><% } %>
@@ -27,6 +32,7 @@
     <label>Sắp xếp
       <select name="sort">
         <option value="latest">Mới nhất</option>
+        <option value="oldest" <%="oldest".equals(request.getParameter("sort"))?"selected":""%>>Cũ nhất</option>
         <option value="title" <%="title".equals(request.getParameter("sort"))?"selected":""%>>Tên đề</option>
       </select>
     </label>
