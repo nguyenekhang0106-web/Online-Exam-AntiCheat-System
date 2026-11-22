@@ -10,7 +10,8 @@ class VerifyExams {
         var directory=java.nio.file.Path.of("target","exam-layout");
         java.nio.file.Files.createDirectories(directory);
         String safe=html.replaceAll("name=\"csrf\" value=\"[^\"]*\"","name=\"csrf\" value=\"\"")
-                .replace("../assets/css/app.css","../online-exam/assets/css/app.css");
+                .replace("href=\"../assets/", "href=\"../online-exam/assets/")
+                .replace("\"/online-exam/assets/", "\"../online-exam/assets/");
         java.nio.file.Files.writeString(directory.resolve(name+".html"),safe);
     }
     static String form(AcceptAuth teacher,long exam,String csrf)throws Exception{

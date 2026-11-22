@@ -145,6 +145,18 @@ public final class ExamService {
             }
         });
     }
+    public void customizePolicy(Access a,long exam,long stamp,String name,boolean focus,int tabs,
+                                boolean fullscreen,int exits,boolean paste)throws SQLException{
+        String label=name.strip();
+        if(label.isEmpty() || label.codePointCount(0,label.length())>150 || tabs<0 || exits<0)
+            throw new IllegalArgumentException();
+        change(a,exam,stamp,"DRAFT","EXAM_POLICY_CREATE",(c,e)->{
+            if(!(e.get("policy_id") instanceof Number base))throw new IllegalStateException();
+            long owner=a.actor().id();
+            long policy=exams.copyPolicy(c,base.longValue(),owner,label,focus,tabs,fullscreen,exits,paste);
+            exams.policy(c,exam,owner,policy);
+        });
+    }
     public void transition(Access a,long id,long stamp,String next)throws SQLException{
         String from=switch(next){case "PUBLISHED"->"DRAFT";case "CLOSED"->"PUBLISHED";case "ARCHIVED"->"CLOSED";default->throw new IllegalArgumentException();};
         change(a,id,stamp,from,"EXAM_"+next,(c,e)->{

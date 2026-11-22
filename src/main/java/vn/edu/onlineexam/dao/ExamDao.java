@@ -54,7 +54,16 @@ public final class ExamDao extends QuestionCatalogDao {
                 instructions,shuffleQuestions,shuffleOptions,scorePolicy,resultRelease,answerRelease,id);
     }
     public List<Map<String,Object>> policies(Connection c,long owner)throws SQLException{
-        return rows(c,"SELECT id,policy_name FROM proctoring_policies WHERE created_by=? ORDER BY policy_name,id",owner);
+        return rows(c,"SELECT id,policy_name,warn_on_focus_loss,require_fullscreen,detect_paste,max_tab_switches,max_fullscreen_exits FROM proctoring_policies WHERE created_by=? ORDER BY policy_name,id",owner);
+    }
+    public long copyPolicy(Connection c,long base,long owner,String name,boolean focus,int tabs,
+                           boolean fullscreen,int exits,boolean paste)throws SQLException{
+        var source=one(c,"SELECT max_parallel_sessions,require_camera FROM proctoring_policies WHERE id=? AND created_by=? FOR UPDATE",base,owner);
+        return insert(c,"""
+            INSERT INTO proctoring_policies(policy_name,created_by,warn_on_focus_loss,max_tab_switches,
+                require_fullscreen,max_fullscreen_exits,detect_paste,max_parallel_sessions,require_camera)
+            VALUES(?,?,?,?,?,?,?,?,?)
+            """,name,owner,focus,tabs,fullscreen,exits,paste,source.get("max_parallel_sessions"),source.get("require_camera"));
     }
     public void policy(Connection c,long exam,long owner,Long policy)throws SQLException{
         if(policy!=null)one(c,"SELECT id FROM proctoring_policies WHERE id=? AND created_by=? FOR UPDATE",policy,owner);

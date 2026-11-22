@@ -50,7 +50,23 @@
     </fieldset>
   </form>
 </div>
-<% } %>
+<% var policyOptions=(List<Map<String,Object>>)request.getAttribute("policies");
+   for(var template:policyOptions){ if(!Objects.equals(e.get("policy_id"),template.get("id")))continue; %>
+<details class="card">
+  <summary>Tùy chỉnh chính sách giám sát</summary>
+  <form method="post" class="stack-form">
+    <%@ include file="keys.jspf" %>
+    <p>Lưu thành mẫu mới cho đề nháp này từ mẫu <strong><%=escape(template.get("policy_name"))%></strong>.</p>
+    <label>Tên mẫu mới<input name="policyName" maxlength="150" required></label>
+    <label><input type="checkbox" name="focus" <%=Set.of("1","true").contains(String.valueOf(template.get("warn_on_focus_loss")))?"checked":""%>> Theo dõi ẩn trang và mất tiêu điểm</label>
+    <label>Số lần ẩn trang tối đa mỗi lượt<input type="number" name="tabs" min="0" max="2147483647" required value="<%=template.get("max_tab_switches")%>"></label>
+    <label><input type="checkbox" name="fullscreen" <%=Set.of("1","true").contains(String.valueOf(template.get("require_fullscreen")))?"checked":""%>> Theo dõi thoát toàn màn hình</label>
+    <label>Số lần thoát toàn màn hình tối đa mỗi lượt<input type="number" name="exits" min="0" max="2147483647" required value="<%=template.get("max_fullscreen_exits")%>"></label>
+    <label><input type="checkbox" name="paste" <%=Set.of("1","true").contains(String.valueOf(template.get("detect_paste")))?"checked":""%>> Ghi nhận thao tác dán</label>
+    <button name="action" value="customizePolicy">Lưu và áp dụng mẫu mới</button>
+  </form>
+</details>
+<% } %><% } %>
 
 <% if(teacher){ BigDecimal total=BigDecimal.ZERO; %>
 <div class="card">
