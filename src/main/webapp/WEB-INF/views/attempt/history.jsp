@@ -6,6 +6,7 @@
 <div class="page-header">
   <div class="page-header-info">
     <h1>Lịch sử lượt thi</h1>
+    <% if("STUDENT".equals(request.getAttribute("roleLabel"))){ %><a href="<%=request.getContextPath()%>/student/proctoring/warnings">Nhắc nhở trong lượt thi</a><% } %>
     <p class="page-subtitle">Theo dõi trạng thái các lượt làm bài và điểm số đã công bố.</p>
   </div>
   <% if("STUDENT".equals(request.getAttribute("roleLabel"))){ %>

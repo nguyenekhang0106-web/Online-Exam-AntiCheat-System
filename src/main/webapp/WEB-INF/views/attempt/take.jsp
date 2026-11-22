@@ -19,6 +19,7 @@
   </div>
 </div>
 
+<p id="attempt-warning" class="card" role="status" hidden data-attempt="<%=p.id()%>"></p>
 <section id="monitor" aria-label="Giám sát trình duyệt" data-focus="<%=p.focus()%>" data-fullscreen="<%=p.fullscreen()%>" data-paste="<%=p.paste()%>">
 <p>Bài thi đang ghi nhận tín hiệu trình duyệt. Thao tác sao chép trong phần câu hỏi được ghi nhận; nội dung clipboard không được thu thập.</p>
 <% if(p.fullscreen()){ %><button type="button" id="enter-fullscreen">Vào toàn màn hình</button> <span id="fullscreen-state"></span><% } %>
@@ -65,6 +66,8 @@
   <input type="hidden" name="id" value="<%=p.id()%>">
   <input type="hidden" name="action" value="timeout">
 </form>
+
+<script src="../assets/js/attempt-warnings.js" defer></script>
 <script src="../assets/js/attempt.js" defer></script>
 <script src="../assets/js/attempt-contact.js" defer></script>
 <script src="../assets/js/browser-proctoring.js" defer></script>

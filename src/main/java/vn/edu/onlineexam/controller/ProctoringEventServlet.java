@@ -17,7 +17,7 @@ import vn.edu.onlineexam.util.ConnectionFactory;
 @WebServlet({"/student/proctoring/events","/teacher/proctoring/events","/admin/proctoring/events"})
 public final class ProctoringEventServlet extends HttpServlet {
     private final ProctoringService service=new ProctoringService(new JdbcUnitOfWork(()->ConnectionFactory.fromEnvironment().open()));
-    private static Access access(HttpServletRequest r){
+    static Access access(HttpServletRequest r){
         return new Access((AuthUser)r.getAttribute("authenticatedUser"),(String)r.getAttribute("roleLabel"),(String)r.getSession(false).getAttribute("sessionRef"));
     }
     private static String blank(HttpServletRequest r,String key){String v=r.getParameter(key);return v==null || v.isBlank()?null:v;}
@@ -58,6 +58,9 @@ public final class ProctoringEventServlet extends HttpServlet {
             r.setAttribute("filter",f);
             r.setAttribute("result",service.history(access(r),f));
             r.getRequestDispatcher("/WEB-INF/views/proctoring/events.jsp").forward(r,s);
-        }catch(IllegalArgumentException|DateTimeParseException e){s.sendError(400);}catch(SecurityException e){s.sendError(403);}catch(SQLException e){s.sendError(503);}
+        }catch(IllegalArgumentException|DateTimeParseException e){s.sendError(400);}catch(SecurityException e){s.sendError(403);}catch(SQLException e){
+            getServletContext().log("Không thể đọc dữ liệu đánh giá giám sát.");
+            s.sendError(503);
+        }
     }
 }

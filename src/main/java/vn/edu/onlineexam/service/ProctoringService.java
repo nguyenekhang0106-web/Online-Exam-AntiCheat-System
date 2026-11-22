@@ -34,13 +34,85 @@ public final class ProctoringService {
             String policy=switch(code){case "WINDOW_BLUR","TAB_HIDDEN"->"focus_policy";case "FULLSCREEN_EXIT"->"fullscreen_policy";case "PASTE_ATTEMPT"->"paste_policy";default->null;};
             if(policy!=null && !Set.of("true","1").contains(String.valueOf(row.get(policy))))throw new IllegalStateException();
             if(dao.full(c,attempt))throw new Limited();
-            dao.append(c,attempt,key,code,occurred);return true;
+            dao.append(c,attempt,key,code,occurred);
+            String limitKey=switch(code){case "TAB_HIDDEN" -> "max_tabs"; case "FULLSCREEN_EXIT" -> "max_exits"; default -> null;};
+            if(limitKey!=null && eligible((LocalDateTime)row.get("started_at"))){
+                long limit;
+                try { limit=Long.parseLong(String.valueOf(row.get(limitKey))); }
+                catch(NumberFormatException missing){ return true; }
+                if(limit>=0) warnings.record(c,attempt,a.actor().id(),code,key,limit);
+            }
+            return true;
+        });
+    }
+    private final ProctoringWarningDao warnings=new ProctoringWarningDao();
+    private static boolean eligible(LocalDateTime started){
+        String cutoff=System.getenv("ONLINE_EXAM_WARNINGS_FROM_UTC");
+        return cutoff!=null && !cutoff.isBlank() && !started.toInstant(ZoneOffset.UTC).isBefore(Instant.parse(cutoff));
+    }
+    public Map<String,Object> delivery(Access access,long attempt,String ack)throws SQLException{
+        return jdbc.transaction(c->{
+            current(c,access,Set.of("STUDENT"));
+            var row=dao.lock(c,attempt,access.actor().id());
+            if(!eligible((LocalDateTime)row.get("started_at")) || !"IN_PROGRESS".equals(row.get("status"))
+                || !new AttemptDao().now(c).isBefore((LocalDateTime)row.get("deadline_at")))return Map.of();
+            if(ack==null)return warnings.claim(c,attempt);
+            warnings.acknowledge(c,attempt,ack);
+            return Map.of();
+        });
+    }
+    public List<Map<String,Object>> warningHistory(Access access,int page)throws SQLException{
+        return jdbc.transaction(c->{
+            current(c,access,Set.of("STUDENT","TEACHER"));
+            return warnings.history(c,access.actor().id(),"TEACHER".equals(access.role()),page);
         });
     }
     public ProctoringEventDao.Page history(Access a,ProctoringEventDao.Filter filter)throws SQLException{
         if(filter.page()<1 || filter.size()<1 || filter.size()>50 || filter.code()!=null && !CODES.contains(filter.code()) && !Set.of("CONCURRENT_SESSION_DETECTED","HEARTBEAT_TIMEOUT","SESSION_REVOKED","SESSION_EXPIRED","SESSION_ACCESS_CHANGED").contains(filter.code())
             || filter.source()!=null && !Set.of("BROWSER","DERIVED","SERVER").contains(filter.source())
             || filter.from()!=null && filter.until()!=null && !filter.from().isBefore(filter.until()))throw new IllegalArgumentException();
-        return jdbc.transaction(c->{current(c,a,Set.of("TEACHER","ADMIN"));return dao.history(c,a.actor().id(),filter);});
+        return jdbc.transaction(c->{
+            c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+            current(c,a,Set.of("TEACHER","ADMIN"));
+            var page=dao.history(c,a.actor().id(),filter);
+            var totals=dao.counts(c,page.rows());
+            for(var row:page.rows()){
+                var signal=new ProctoringEventDao.Signal(((Number)row.get("attempt_id")).longValue(),
+                        (String)row.get("event_code"),(String)row.get("source"));
+                long count=totals.getOrDefault(signal,0L);
+                row.put("observations",count);
+                row.put("assessment",evaluate(signal.code(),signal.source(),row,count));
+            }
+            return page;
+        });
     }
-}
+    static String evaluate(String code,String source,Map<String,Object> policy,long count){
+        if("DERIVED".equals(source) && "HEARTBEAT_TIMEOUT".equals(code))
+            return "Gián đoạn liên lạc suy ra từ heartbeat.";
+        if("SERVER".equals(source)){
+            if("CONCURRENT_SESSION_DETECTED".equals(code))return "Cần xem xét hai phiên do máy chủ ghi nhận.";
+            if(Set.of("SESSION_REVOKED","SESSION_ACCESS_CHANGED","SESSION_EXPIRED","CONNECTION_RESTORED").contains(code))
+                return "Thông tin phiên do máy chủ xác minh.";
+        }
+        if(!"BROWSER".equals(source) || !CODES.contains(code))return "Chưa có quy tắc cho tổ hợp mã và nguồn.";
+        String flag=switch(code){
+            case "WINDOW_BLUR","TAB_HIDDEN" -> "focus_policy";
+            case "FULLSCREEN_EXIT" -> "fullscreen_policy";
+            case "PASTE_ATTEMPT" -> "paste_policy";
+            default -> null;
+        };
+        if(flag!=null && !Set.of("true","1").contains(String.valueOf(policy.get(flag))))
+            return "Snapshot không bật tín hiệu này.";
+        String limitKey=switch(code){
+            case "TAB_HIDDEN" -> "max_tabs";
+            case "FULLSCREEN_EXIT" -> "max_exits";
+            default -> null;
+        };
+        if(limitKey!=null){
+            try{
+                long limit=Long.parseLong(String.valueOf(policy.get(limitKey)));
+                if(limit>=0)return (count>limit?"Cần xem xét · vượt":"Trong")+" giới hạn "+limit+" lần/lượt.";
+            }catch(NumberFormatException ignored){ /* Missing limit in a legacy snapshot. */ }
+        }
+        return "Thông tin trình duyệt báo cáo; không áp dụng ngưỡng.";
+    }}

@@ -17,7 +17,7 @@
 <%@ include file="../layout/app-shell-start.jspf" %>
 <% var f=(Filter)request.getAttribute("filter");
    var result=(Page)request.getAttribute("result"); %>
-<div class="page-header"><h1>Lịch sử giám sát</h1></div>
+<div class="page-header"><h1>Lịch sử giám sát</h1><% if("TEACHER".equals(request.getAttribute("roleLabel"))){ %><a href="warnings">Lịch sử nhắc nhở</a><% } %></div>
 <form class="card event-filter" method="get" id="event-filter">
 <label class="event-search">Tìm theo đề thi hoặc sinh viên
 <input type="search" name="q" list="event-search-options" autocomplete="off" placeholder="Nhập tên đề, mã hoặc họ tên sinh viên" value="<%=escape(f.query()==null?"":f.query())%>"></label>
@@ -68,7 +68,10 @@ java.util.Map.entry("SESSION_EXPIRED", "Máy chủ xác nhận phiên đăng nh�
 java.util.Map.entry("CONCURRENT_SESSION_DETECTED", "Hai phiên đăng nhập khác nhau đã liên lạc gần nhau trong cùng lượt thi."),
 java.util.Map.entry("CONNECTION_RESTORED", "SERVER".equals(event.get("source")) ? "Máy chủ đã nhận lại heartbeat của phiên." : "Trình duyệt báo kết nối trở lại.")
 ).getOrDefault(String.valueOf(event.get("event_code")), "Tín hiệu do trình duyệt báo cáo.")%></p>
+<p><strong>Đánh giá theo lượt:</strong> <%=escape(event.get("assessment"))%></p>
 <details><summary>Chi tiết sự kiện</summary>
+<p>Sự kiện #<%=escape(event.get("id"))%> · <%=escape(event.get("observations"))%> bản ghi cùng mã và nguồn trong lượt.</p>
+<p>Mẫu khi công bố đề: <%=escape(event.get("policy_name"))%></p>
 <p>Nguồn ghi nhận: <%=escape(event.get("source"))%> · Thời điểm phía sinh viên (UTC): <%=escape(event.get("client_occurred_at"))%></p>
 <p><%=java.util.Set.of("true","1").contains(String.valueOf(event.get("reviewed")))?"Đã xem xét":"Chưa xem xét"%></p></details></article><% } %></div>
 <nav class="event-actions" aria-label="Trang kết quả">

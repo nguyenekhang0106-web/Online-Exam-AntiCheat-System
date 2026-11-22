@@ -9,7 +9,7 @@ public final class ProctoringEventDao extends QuestionCatalogDao {
     public record Page(long count,List<Map<String,Object>> rows,List<Map<String,Object>> exams,List<Map<String,Object>> students){}
     public Map<String,Object> lock(Connection c,long attempt,long student)throws SQLException{
         return one(c,"""
-            SELECT a.status,a.deadline_at,e.policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,
+            SELECT a.status,a.started_at,a.deadline_at,e.policy_snapshot_json->>'$.max_tab_switches' max_tabs,e.policy_snapshot_json->>'$.max_fullscreen_exits' max_exits,e.policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,
             e.policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,e.policy_snapshot_json->>'$.detect_paste' paste_policy
             FROM exam_attempts a JOIN exams e ON e.id=a.exam_id WHERE a.id=? AND a.student_id=? FOR UPDATE
             """,attempt,student);
@@ -30,6 +30,17 @@ public final class ProctoringEventDao extends QuestionCatalogDao {
             if(p.executeUpdate()!=1)throw new IllegalStateException();
         }
     }
+    public record Signal(long attempt,String code,String source){}
+    public Map<Signal,Long> counts(Connection c,List<Map<String,Object>> visible)throws SQLException{
+        var attempts=visible.stream().map(row->row.get("attempt_id")).distinct().toList();
+        if(attempts.isEmpty())return Map.of();
+        String placeholders=String.join(",",Collections.nCopies(attempts.size(),"?"));
+        var totals=new HashMap<Signal,Long>();
+        for(var row:rows(c,"SELECT attempt_id,event_code,detail_json->>'$.source' source,COUNT(*) n FROM proctoring_events WHERE attempt_id IN ("+placeholders+") GROUP BY attempt_id,event_code,source",attempts.toArray())){
+            totals.put(new Signal(((Number)row.get("attempt_id")).longValue(),(String)row.get("event_code"),(String)row.get("source")),((Number)row.get("n")).longValue());
+        }
+        return totals;
+    }
     public Page history(Connection c,long owner,Filter f)throws SQLException{
         var where=new StringBuilder(" FROM proctoring_events p JOIN exam_attempts a ON a.id=p.attempt_id JOIN exams e ON e.id=a.exam_id JOIN users u ON u.id=a.student_id WHERE e.created_by=?");
         var args=new ArrayList<Object>();args.add(owner);
@@ -46,6 +57,14 @@ public final class ProctoringEventDao extends QuestionCatalogDao {
         args.add(f.size);args.add((f.page-1L)*f.size);
         String sort=f.oldest?" ASC":" DESC";
         var events=rows(c,"SELECT p.id,p.attempt_id,a.student_id,u.full_name,u.user_code,e.title,p.event_code,p.severity,p.server_received_at,p.client_occurred_at,p.detail_json->>'$.source' source,"+
+            """
+            e.policy_snapshot_json->>'$.policy_name' policy_name,
+            e.policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,
+            e.policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,
+            e.policy_snapshot_json->>'$.detect_paste' paste_policy,
+            e.policy_snapshot_json->>'$.max_tab_switches' max_tabs,
+            e.policy_snapshot_json->>'$.max_fullscreen_exits' max_exits,
+            """+
             "EXISTS(SELECT 1 FROM violation_reviews v WHERE v.related_event_id=p.id AND v.attempt_id=a.id) reviewed"+where+" ORDER BY p.server_received_at"+sort+",p.id"+sort+" LIMIT ? OFFSET ?",args.toArray());
         var exams=rows(c,"SELECT DISTINCT title FROM exams WHERE created_by=? ORDER BY title",owner);
         var students=rows(c,"""

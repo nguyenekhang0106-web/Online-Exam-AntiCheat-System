@@ -70,7 +70,7 @@ public class AuthenticationFilter implements Filter {
             String hash=session==null ? null : (String)session.getAttribute("sessionRef");
             if (hash==null) { res.sendRedirect(req.getContextPath()+"/login"); return; }
             try {
-                var user=auth.current(hash,!path.equals("/student/proctoring/events"));
+                var user=auth.current(hash,!path.startsWith("/student/proctoring/"));
                 if (user==null) { session.invalidate(); res.sendRedirect(req.getContextPath()+"/login"); return; }
                 if (!user.roles().contains(required)) { res.sendError(403); return; }
                 req.setAttribute("roleLabel",required);

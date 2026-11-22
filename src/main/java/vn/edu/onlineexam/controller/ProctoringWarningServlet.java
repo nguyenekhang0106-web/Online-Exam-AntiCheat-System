@@ -1,0 +1,46 @@
+package vn.edu.onlineexam.controller;
+
+import jakarta.servlet.*;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.*;
+import java.io.IOException;
+import java.sql.SQLException;
+import java.util.*;
+import vn.edu.onlineexam.service.*;
+import vn.edu.onlineexam.util.ConnectionFactory;
+
+@WebServlet({"/student/proctoring/warnings","/teacher/proctoring/warnings","/student/proctoring/warnings/claim","/student/proctoring/warnings/ack"})
+public final class ProctoringWarningServlet extends HttpServlet {
+    private final ProctoringService service=new ProctoringService(new JdbcUnitOfWork(()->ConnectionFactory.fromEnvironment().open()));
+    @Override protected void doPost(HttpServletRequest r,HttpServletResponse s)throws IOException {
+        s.setHeader("Cache-Control","no-store");
+        boolean ack=r.getServletPath().endsWith("/ack");
+        if(!ack && !r.getServletPath().endsWith("/claim")){s.sendError(405);return;}
+        try {
+            String token=ack?UUID.fromString(Objects.requireNonNullElse(r.getParameter("token"),"")).toString():null;
+            var row=service.delivery(ProctoringEventServlet.access(r),Long.parseLong(r.getParameter("attempt")),token);
+            if(row.isEmpty()){s.setStatus(204);return;}
+            s.setHeader("X-Warning-Claim",row.get("token").toString());
+            s.setContentType("text/plain;charset=UTF-8");
+            s.getWriter().print(row.get("body"));
+        }catch(IllegalArgumentException ex){s.sendError(400);}
+        catch(SecurityException ex){s.sendError(403);}
+        catch(NoSuchElementException ex){s.sendError(404);}
+        catch(SQLException ex){s.sendError(503);}
+    }
+    @Override protected void doGet(HttpServletRequest r,HttpServletResponse s)throws IOException,ServletException {
+        s.setHeader("Cache-Control","no-store");
+        if(!r.getServletPath().endsWith("/warnings")){s.sendError(405);return;}
+        try {
+            int page=Integer.parseInt(Objects.requireNonNullElse(r.getParameter("page"),"1"));
+            if(page<1)throw new IllegalArgumentException();
+            var rows=service.warningHistory(ProctoringEventServlet.access(r),page);
+            r.setAttribute("warnings",rows.subList(0,Math.min(20,rows.size())));
+            r.setAttribute("more",rows.size()>20);
+            r.setAttribute("pageNumber",page);
+            r.getRequestDispatcher("/WEB-INF/views/proctoring/warnings.jsp").forward(r,s);
+        }catch(IllegalArgumentException ex){s.sendError(400);}
+        catch(SecurityException ex){s.sendError(403);}
+        catch(SQLException ex){s.sendError(503);}
+    }
+}
