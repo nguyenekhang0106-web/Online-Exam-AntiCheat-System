@@ -30,12 +30,23 @@ public final class SubjectDao {
         String where=" FROM subjects s WHERE "+scope(access);
         var args=new ArrayList<Object>();
         if(access!=Scope.ADMIN) args.add(actor);
+        if(!q.status().isEmpty()) { where+=" AND s.status=?"; args.add(q.status()); }
+        var suggestions=new LinkedHashSet<String>();
+        try(var ps=c.prepareStatement("SELECT s.subject_code,s.subject_name"+where+" ORDER BY s.subject_code")){
+            bind(ps,args);
+            try(var r=ps.executeQuery()){
+                while(r.next()){
+                    suggestions.add(r.getString(1));
+                    suggestions.add(r.getString(2));
+                }
+            }
+        }
         if(!q.keyword().isEmpty()) {
             String pattern="%"+q.keyword().replace("!","!!").replace("%","!%").replace("_","!_")+"%";
             where+=" AND (s.subject_code LIKE ? ESCAPE '!' OR s.subject_name LIKE ? ESCAPE '!')";
             args.add(pattern); args.add(pattern);
         }
-        if(!q.status().isEmpty()) { where+=" AND s.status=?"; args.add(q.status()); }
+
         long total;
         try(var ps=c.prepareStatement("SELECT COUNT(*)"+where)) {
             bind(ps,args);
@@ -50,7 +61,7 @@ public final class SubjectDao {
                 try(var r=ps.executeQuery()){while(r.next()) rows.add(row(r));}
             }
         }
-        return new SubjectPage(List.copyOf(rows),total,page,pages,q);
+        return new SubjectPage(List.copyOf(rows),total,page,pages,q,List.copyOf(suggestions));
     }
     public Subject detail(Connection c,Scope access,long actor,long id,boolean lock) throws SQLException {
         String sql="SELECT "+COLUMNS+" FROM subjects s WHERE s.id=? AND "+scope(access)+(lock?" FOR UPDATE":"");

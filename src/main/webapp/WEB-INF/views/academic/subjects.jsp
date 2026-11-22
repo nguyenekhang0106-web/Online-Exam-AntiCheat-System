@@ -31,8 +31,11 @@
 <div class="filter-card">
   <form id="filters" method="get" class="filters">
     <label>Mã hoặc tên môn
-      <input name="q" maxlength="200" placeholder="Ví dụ: WEB101…" value="<%=Html.escape(q.keyword())%>">
+      <input list="subject-suggestions" name="q" maxlength="200" placeholder="Ví dụ: WEB101…" value="<%=Html.escape(q.keyword())%>">
     </label>
+    <datalist id="subject-suggestions">
+      <% for(String suggestion:d.suggestions()){ %><option value="<%=Html.escape(suggestion)%>"></option><% } %>
+    </datalist>
     <label>Trạng thái
       <select name="status">
         <option value="">Tất cả</option>
