@@ -20,7 +20,38 @@
   boolean student="STUDENT".equals(request.getAttribute("roleLabel"));
   if(history.isEmpty()){ %>
   <div class="empty-state">Chưa có lượt thi.</div>
-<% } else { %>
+<% } else if(!student){
+   var exams=new LinkedHashMap<Object,List<Map<String,Object>>>();
+   for(var attempt:history) exams.computeIfAbsent(attempt.get("exam_id"), key->new ArrayList<>()).add(attempt); %>
+<div class="attempt-list">
+<% for(var entry:exams.entrySet()){
+   var attempts=entry.getValue();
+   var examId=entry.getKey();
+   var title=attempts.get(0).get("title");
+   long count=attempts.stream().map(row->row.get("student_id")).distinct().count(); %>
+  <article>
+    <h2><%=escape(title)%></h2>
+    <p class="cell-sub"><%=count%> sinh viên · <%=attempts.size()%> lượt thi</p>
+    <button class="btn btn-primary btn-sm" type="button" data-history-dialog="exam-<%=examId%>" aria-haspopup="dialog">Xem danh sách sinh viên</button>
+    <dialog class="history-dialog" id="exam-<%=examId%>" aria-labelledby="exam-title-<%=examId%>">
+      <header><h2 id="exam-title-<%=examId%>"><%=escape(title)%></h2><form method="dialog"><button class="btn" autofocus>Đóng</button></form></header>
+      <div class="history-scroll" tabindex="0" aria-label="Danh sách lượt thi">
+        <table><thead><tr><th>Sinh viên</th><th>Lớp hành chính hiện tại</th><th>Lượt thi</th><th>Thời gian (UTC)</th><th>Điểm và kết quả</th></tr></thead>
+        <tbody><% for(var a:attempts){ %><tr>
+          <td><strong><%=escape(a.get("full_name"))%></strong><small><%=escape(a.get("user_code"))%></small><small><%=escape(a.get("email"))%></small></td>
+          <td><%=escape(Objects.requireNonNullElse(a.get("current_classes"),"Chưa có lớp"))%></td>
+          <td>Lượt <%=a.get("attempt_no")%><small><%=escape(a.get("status"))%></small></td>
+          <td>Bắt đầu: <%=escape(a.get("started_at"))%><small>Nộp: <%=escape(Objects.requireNonNullElse(a.get("submitted_at"),"Chưa nộp"))%></small></td>
+          <td><% if(a.get("score")!=null){ %><strong><%=a.get("score")%> / <%=a.get("maximum")%></strong>
+            <small><%=a.get("percentage")%>% · <%=Set.of("true","1").contains(a.get("passed").toString())?"Đạt":"Chưa đạt"%></small>
+            <% if("1".equals(a.get("chosen").toString())){ %><small>Kết quả được chọn</small><% } %>
+          <% } else { %>Chưa có điểm được phép hiển thị.<% } %></td>
+        </tr><% } %></tbody></table>
+      </div>
+    </dialog>
+  </article>
+<% } %>
+</div><% } else { %>
 <div class="attempt-list">
 <% for(var a:history){ %>
   <article>
@@ -34,7 +65,7 @@
     </div>
     <h2 style="font-size:1.05rem;margin-bottom:.35rem"><%=escape(a.get("title"))%></h2>
     <p class="cell-sub" style="margin-bottom:.65rem">
-      Lượt <%=a.get("attempt_no")%> · <%=escape(a.get("status"))%><% if(!student){ %> · Sinh viên #<%=a.get("student_id")%><% } %>
+      Lượt <%=a.get("attempt_no")%> · <%=escape(a.get("status"))%><% if(!student){ %> · <%=escape(a.get("full_name"))%><% } %>
     </p>
     <% if(a.get("score")!=null){ %>
       <p style="font-size:.95rem;font-weight:600;margin-bottom:0">
@@ -45,11 +76,33 @@
     <% } else { %>
       <p class="cell-sub" style="margin-bottom:0">Chưa có điểm được phép hiển thị.</p>
     <% } %>
+    <button type="button" class="btn btn-sm" data-history-dialog="attempt-<%=a.get("id")%>" aria-haspopup="dialog">Xem chi tiết lượt thi</button>
+    <dialog class="history-dialog" id="attempt-<%=a.get("id")%>" aria-labelledby="attempt-title-<%=a.get("id")%>">
+      <header><h2 id="attempt-title-<%=a.get("id")%>"><%=escape(a.get("title"))%> · Lượt <%=a.get("attempt_no")%></h2><form method="dialog"><button class="btn" autofocus>Đóng</button></form></header>
+      <dl class="detail-grid">
+        <div><dt>Họ tên sinh viên</dt><dd><%=escape(a.get("full_name"))%></dd></div>
+        <div><dt>Mã sinh viên</dt><dd><%=escape(a.get("user_code"))%></dd></div>
+        <div><dt>Email</dt><dd><%=escape(a.get("email"))%></dd></div>
+        <div><dt>Lớp hành chính hiện tại</dt><dd><%=escape(Objects.requireNonNullElse(a.get("current_classes"),"Chưa có lớp"))%></dd></div>
+        <div><dt>Bắt đầu (UTC)</dt><dd><%=escape(a.get("started_at"))%></dd></div>
+        <div><dt>Nộp bài (UTC)</dt><dd><%=escape(Objects.requireNonNullElse(a.get("submitted_at"),"Chưa nộp"))%></dd></div>
+        <div><dt>Điểm đạt được</dt><dd>
+          <% if(a.get("score")!=null){ %>
+            <%=escape(a.get("score"))%> / <%=escape(a.get("maximum"))%> (<%=escape(a.get("percentage"))%>%)
+          <% } else { %>Chưa có điểm được phép hiển thị.<% } %>
+        </dd></div>
+      </dl>
+    </dialog>
   </article>
 <% } %>
 </div>
 <% } %>
 
 <%@ include file="../layout/app-shell-end.jspf" %>
+<script>
+for (const button of document.querySelectorAll("[data-history-dialog]")) {
+  button.addEventListener("click", () => document.getElementById(button.dataset.historyDialog).showModal());
+}
+</script>
 </body>
 </html>

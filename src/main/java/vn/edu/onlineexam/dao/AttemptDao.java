@@ -159,7 +159,7 @@ public final class AttemptDao extends QuestionCatalogDao {
         // Exam ownership is a verifiable duty even for an account with several roles.
         String scope=switch(role){case "ADMIN","TEACHER"->"e.created_by=?";case "STUDENT"->"a.student_id=?";default->throw new SecurityException();};
         String sql="""
-            WITH scored AS (SELECT a.id,a.exam_id,a.student_id,a.attempt_no,a.status,a.deadline_at,e.title,a.total_score,a.max_score,a.percentage,a.passed,
+            WITH scored AS (SELECT a.id,a.exam_id,a.student_id,a.attempt_no,a.status,a.deadline_at,a.started_at,a.submitted_at,e.title,a.total_score,a.max_score,a.percentage,a.passed,
             (a.graded_at IS NOT NULL AND a.status IN ('SUBMITTED','AUTO_SUBMITTED')) eligible,
             """+release+"""
              visible,ROW_NUMBER() OVER(PARTITION BY e.id,a.student_id ORDER BY (a.graded_at IS NOT NULL AND a.status IN ('SUBMITTED','AUTO_SUBMITTED')) DESC,
@@ -167,9 +167,14 @@ public final class AttemptDao extends QuestionCatalogDao {
              CASE WHEN e.attempt_score_policy='LATEST' THEN a.attempt_no END DESC,a.attempt_no) ranking
              FROM exam_attempts a JOIN exams e ON e.id=a.exam_id WHERE
             """+scope+"""
-            ) SELECT id,student_id,attempt_no,status,deadline_at,title,IF(visible AND eligible,total_score,NULL) score,
+            ) SELECT scored.id,scored.exam_id,student_id,attempt_no,scored.status,deadline_at,started_at,submitted_at,title,
+            u.full_name,u.user_code,u.email,
+            (SELECT GROUP_CONCAT(CONCAT(k.class_code,' · ',k.class_name) ORDER BY k.class_code SEPARATOR ', ')
+             FROM class_students cs JOIN classes k ON k.id=cs.class_id
+             WHERE cs.student_id=scored.student_id AND cs.status='ACTIVE') AS current_classes,
+            IF(visible AND eligible,total_score,NULL) score,
             IF(visible AND eligible,max_score,NULL) maximum,IF(visible AND eligible,percentage,NULL) percentage,
-            IF(visible AND eligible,passed,NULL) passed,IF(visible AND eligible AND ranking=1,1,0) chosen FROM scored ORDER BY id DESC
+            IF(visible AND eligible,passed,NULL) passed,IF(visible AND eligible AND ranking=1,1,0) chosen FROM scored JOIN users u ON u.id=scored.student_id ORDER BY scored.id DESC
             """;
         return rows(c,sql,actor);
     }
