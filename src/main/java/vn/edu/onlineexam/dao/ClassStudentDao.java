@@ -10,17 +10,20 @@ import vn.edu.onlineexam.model.SubjectPage.Scope;
 public final class ClassStudentDao {
     public ClassDirectory<Member> list(Connection c,long id,Scope scope,long actor,Query q) throws SQLException {
         var args=new ArrayList<Object>();args.add(id);
-        String sql="SELECT cs.student_id,u.user_code,u.full_name,cs.status,cs.joined_at,cs.left_at FROM class_students cs "
+        String where=" FROM class_students cs "
                 +"JOIN classes k ON k.id=cs.class_id JOIN users u ON u.id=cs.student_id WHERE cs.class_id=? AND "+SchoolClassDao.scope(scope,actor,args);
-        if(scope==Scope.STUDENT){sql+=" AND cs.student_id=?";args.add(actor);}
+        if(scope==Scope.STUDENT){where+=" AND cs.student_id=?";args.add(actor);}
+        if(!q.status().isEmpty()){where+=" AND cs.status=?";args.add(q.status());}
+        var suggestions=SchoolClassDao.suggestions(c,"SELECT u.user_code,u.full_name"+where+" ORDER BY u.full_name",args);
+        String sql="SELECT cs.student_id,u.user_code,u.full_name,cs.status,cs.joined_at,cs.left_at"+where;
         if(!q.term().isEmpty()){sql+=" AND (u.user_code LIKE ? ESCAPE '!' OR u.full_name LIKE ? ESCAPE '!')";args.add(q.pattern());args.add(q.pattern());}
-        if(!q.status().isEmpty()){sql+=" AND cs.status=?";args.add(q.status());}
+        
         sql+=" ORDER BY u.full_name "+(q.descending()?"DESC":"ASC")+",cs.student_id LIMIT ? OFFSET ?";
         args.add(q.size()+1);args.add(q.offset());
         var rows=new ArrayList<Member>();
         try(var p=c.prepareStatement(sql)){SchoolClassDao.bind(p,args);try(var r=p.executeQuery()){while(r.next())
             rows.add(new Member(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getObject(5,LocalDateTime.class),r.getObject(6,LocalDateTime.class)));}}
-        return ClassDirectory.of(rows,q);
+        return ClassDirectory.of(rows,q,suggestions);
     }
     /** Snapshot the interval before leave/rejoin replaces its timestamps. Rolled back on a rejected change. */
     public void auditChange(Connection c,long actor,long id,long student,String action) throws SQLException {

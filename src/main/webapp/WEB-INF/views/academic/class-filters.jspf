@@ -2,8 +2,11 @@
 <form class="filters" method="get" id="filters">
   <% if(k!=null){ %><input type="hidden" name="id" value="<%=k.getId()%>"><% } %>
   <label><%=k==null?"Mã hoặc tên lớp":"Mã hoặc tên sinh viên"%>
-    <input name="q" maxlength="200" value="<%=Html.escape(q.term())%>">
+    <input list="class-search-options" name="q" maxlength="200" value="<%=Html.escape(q.term())%>">
   </label>
+  <datalist id="class-search-options">
+    <% for(String suggestion:d.suggestions()){ %><option value="<%=Html.escape(suggestion)%>"></option><% } %>
+  </datalist>
   <label>Trạng thái
     <select name="status">
       <option value="">Tất cả</option>

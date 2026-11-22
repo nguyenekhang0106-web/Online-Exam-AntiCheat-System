@@ -57,9 +57,17 @@
   <% if(admin && active){ %>
   <form class="filters" method="post" action="membership" style="margin-bottom:1rem;padding-bottom:1rem;border-bottom:1px solid var(--border-subtle)">
     <%@ include file="class-token.jspf" %>
-    <label>ID tài khoản sinh viên
-      <input required type="number" min="1" name="student" placeholder="Nhập ID sinh viên">
+    <label>Mã sinh viên
+      <input id="student-code" autocomplete="off" value="<%=Html.escape(java.util.Objects.toString(request.getAttribute("submittedCode"),""))%>" <%=request.getAttribute("joinError")!=null?"aria-invalid=\"true\" aria-describedby=\"student-code-error\" autofocus":""%> required list="eligible-students" maxlength="30" name="studentCode" placeholder="Nhập mã hoặc tên để chọn sinh viên">
     </label>
+    <% if(request.getAttribute("joinError")!=null){ %>
+      <p id="student-code-error" class="alert alert-danger" role="alert"><%=Html.escape(request.getAttribute("joinError"))%></p>
+    <% } %>
+    <datalist id="eligible-students">
+      <% for(var candidate:((java.util.Map<String,String>)request.getAttribute("candidates")).entrySet()){ %>
+        <option value="<%=Html.escape(candidate.getKey())%>" label="<%=Html.escape(candidate.getValue())%>"></option>
+      <% } %>
+    </datalist>
     <button class="btn-primary" name="action" value="join">+ Thêm thành viên</button>
   </form>
   <% } %>

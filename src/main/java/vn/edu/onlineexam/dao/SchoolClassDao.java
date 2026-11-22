@@ -9,7 +9,7 @@ import vn.edu.onlineexam.model.SubjectPage.Scope;
 import vn.edu.onlineexam.model.bean.academic.SchoolClass;
 
 public final class SchoolClassDao {
-    private static final String FIELDS="SELECT k.id,k.class_code,k.class_name,k.academic_year,k.status,k.created_at,k.updated_at FROM classes k WHERE ";
+    private static final String FIELDS="SELECT k.id,k.class_code,k.class_name,k.academic_year,k.status,k.created_at,k.updated_at";
     static String scope(Scope scope,long actor,List<Object> args) {
         if(scope==Scope.ADMIN) return "1=1";
         args.add(actor);
@@ -19,24 +19,38 @@ public final class SchoolClassDao {
     static void bind(PreparedStatement ps,List<?> args) throws SQLException {
         for(int i=0;i<args.size();i++) ps.setObject(i+1,args.get(i));
     }
+    static List<String> suggestions(Connection c,String sql,List<Object> args)throws SQLException{
+        var values=new LinkedHashSet<String>();
+        try(var p=c.prepareStatement(sql)){
+            bind(p,args);
+            try(var r=p.executeQuery()){while(r.next()){
+                if(r.getString(1)!=null)values.add(r.getString(1));
+                values.add(r.getString(2));
+            }}
+        }
+        return List.copyOf(values);
+    }
     private SchoolClass row(ResultSet r) throws SQLException {
         return new SchoolClass(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),
                 r.getObject(6,LocalDateTime.class),r.getObject(7,LocalDateTime.class));
     }
     public ClassDirectory<SchoolClass> list(Connection c,Scope scope,long actor,Query q) throws SQLException {
         var args=new ArrayList<Object>();
-        String sql=FIELDS+scope(scope,actor,args);
+        String where=" FROM classes k WHERE "+scope(scope,actor,args);
+        if(!q.status().isEmpty()){where+=" AND k.status=?";args.add(q.status());}
+        var suggestions=suggestions(c,"SELECT k.class_code,k.class_name"+where+" ORDER BY k.class_code",args);
+        String sql=FIELDS+where;
         if(!q.term().isEmpty()){sql+=" AND (k.class_code LIKE ? ESCAPE '!' OR k.class_name LIKE ? ESCAPE '!')";args.add(q.pattern());args.add(q.pattern());}
-        if(!q.status().isEmpty()){sql+=" AND k.status=?";args.add(q.status());}
+        
         sql+=" ORDER BY k.class_code "+(q.descending()?"DESC":"ASC")+",k.id LIMIT ? OFFSET ?";
         args.add(q.size()+1);args.add(q.offset());
         var rows=new ArrayList<SchoolClass>();
         try(var p=c.prepareStatement(sql)){bind(p,args);try(var r=p.executeQuery()){while(r.next())rows.add(row(r));}}
-        return ClassDirectory.of(rows,q);
+        return ClassDirectory.of(rows,q,suggestions);
     }
     public SchoolClass get(Connection c,long id,Scope scope,long actor,boolean lock) throws SQLException {
         var args=new ArrayList<Object>();args.add(id);
-        String sql=FIELDS+"k.id=? AND "+scope(scope,actor,args)+(lock?" FOR UPDATE":"");
+        String sql=FIELDS+" FROM classes k WHERE k.id=? AND "+scope(scope,actor,args)+(lock?" FOR UPDATE":"");
         try(var p=c.prepareStatement(sql)){bind(p,args);try(var r=p.executeQuery()){if(!r.next())throw new NoSuchElementException();return row(r);}}
     }
     public long insert(Connection c,String code,String name,String year) throws SQLException {

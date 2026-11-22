@@ -36,10 +36,18 @@ public final class SchoolClassServlet extends HttpServlet {
             if(path.endsWith("/new")){UserManagementService.requireAdmin(actor);view(req,res,"form");return;}
             if(!path.endsWith("/detail") && !path.endsWith("/edit")){res.setHeader("Allow","POST");res.sendError(405);return;}
             long id=Long.parseLong(req.getParameter("id"));
-            req.setAttribute("schoolClass",service.detail(actor,role,id));
+            var schoolClass=service.detail(actor,role,id);req.setAttribute("schoolClass",schoolClass);
             if(path.endsWith("/edit")){view(req,res,"form");return;}
+            if(role==Scope.ADMIN && "ACTIVE".equals(schoolClass.getStatus()))req.setAttribute("candidates",service.candidates(actor,id));
             req.setAttribute("result",service.roster(actor,role,id,query(req)));
             var session=req.getSession(false);
+            String errorKey="classJoinError:"+id;
+            var joinError=(String[])session.getAttribute(errorKey);
+            if(joinError!=null){
+                req.setAttribute("joinError",joinError[0]);
+                req.setAttribute("submittedCode",joinError[1]);
+                session.removeAttribute(errorKey);
+            }
             req.setAttribute("notice",session.getAttribute("classNotice"));session.removeAttribute("classNotice");
             view(req,res,"detail");
         }catch(SecurityException e){res.sendError(403);}
@@ -62,6 +70,17 @@ public final class SchoolClassServlet extends HttpServlet {
             LocalDateTime version=create?null:LocalDateTime.parse(Objects.requireNonNullElse(req.getParameter("version"),""));
             if(create || path.endsWith("/edit"))id=service.save(actor,ref,id,version,req.getParameter("code"),req.getParameter("name"),req.getParameter("year"));
             else if(path.endsWith("/archive"))service.archive(actor,ref,id,version);
+            else if("join".equals(req.getParameter("action")) && req.getParameter("studentCode")!=null){
+                String code=req.getParameter("studentCode");
+                try{service.joinByCode(actor,ref,id,version,code);}
+                catch(IllegalArgumentException | ClassManagementService.Conflict e){
+                    session.setAttribute("classJoinError:"+id,new String[]{e.getMessage(),code.length()<=30?code:""});
+                    session.removeAttribute("classNotice");
+                    res.setStatus(303);
+                    res.setHeader("Location",req.getContextPath()+"/admin/classes/detail?id="+id+"#student-code");
+                    return;
+                }
+            }
             else service.membership(actor,ref,id,version,Long.parseLong(req.getParameter("student")),Objects.requireNonNullElse(req.getParameter("action"),""));
             session.setAttribute("classNotice","Đã lưu thay đổi.");
             res.setStatus(303);res.setHeader("Location",req.getContextPath()+"/admin/classes/detail?id="+id);

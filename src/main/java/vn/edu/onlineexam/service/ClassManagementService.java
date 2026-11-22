@@ -35,6 +35,9 @@ public final class ClassManagementService {
     public ClassDirectory<Member> roster(AuthUser actor,Scope role,long id,Query q) throws SQLException {
         allow(actor,role);checkId(id);validate(q,true);return jdbc.read(c->members.list(c,id,role,actor.id(),q));
     }
+    public Map<String,String> candidates(AuthUser actor,long id)throws SQLException{
+        allow(actor,Scope.ADMIN);return jdbc.read(c->students.classCandidates(c,id));
+    }
     private String field(String raw,int limit,boolean required){
         String s=raw==null?"":raw.strip();
         if((required && s.isEmpty()) || s.codePointCount(0,s.length())>limit || s.chars().anyMatch(Character::isISOControl))
@@ -63,8 +66,8 @@ public final class ClassManagementService {
         if(id!=null)checkId(id);
         return write(actor,ref,c->{
             long target;
-            if(id==null)target=classes.insert(c,code,name,year);
-            else{target=id;lock(c,id,actor,version);classes.update(c,id,code,name,year);}
+            if(id==null){if(year!=null)AcademicYear.validate(year);target=classes.insert(c,code,name,year);}
+            else{target=id;var current=lock(c,id,actor,version);if(year!=null && !year.equals(current.getAcademicYear()))AcademicYear.validate(year);classes.update(c,id,code,name,year);}
             classes.audit(c,actor.id(),target,id==null?"CLASS_CREATE":"CLASS_UPDATE",null);return target;
         });
     }
@@ -75,9 +78,18 @@ public final class ClassManagementService {
         });
     }
     public void membership(AuthUser actor,String ref,long id,LocalDateTime version,long student,String action) throws SQLException {
-        allow(actor,Scope.ADMIN);checkId(id);checkId(student);
+        checkId(student);
+        membership(actor,ref,id,version,student,null,action);
+    }
+    public void joinByCode(AuthUser actor,String ref,long id,LocalDateTime version,String code)throws SQLException{
+        if(code==null || code.isBlank() || code.strip().length()>30)throw new IllegalArgumentException("Mã sinh viên không hợp lệ.");
+        membership(actor,ref,id,version,0,code.strip(),"join");
+    }
+    private void membership(AuthUser actor,String ref,long id,LocalDateTime version,long studentId,String code,String action)throws SQLException{
+        allow(actor,Scope.ADMIN);checkId(id);
         if(!Set.of("join","leave","rejoin").contains(action))throw new IllegalArgumentException("Thao tác không hợp lệ.");
         write(actor,ref,c->{
+            long student=code==null?studentId:students.studentByCode(c,code);
             if(users.lockStatus(c,student)==null)throw new NoSuchElementException();
             var k=lock(c,id,actor,version);
             if(!action.equals("leave") && (!k.getStatus().equals("ACTIVE") || !students.eligibleStudent(c,student)))

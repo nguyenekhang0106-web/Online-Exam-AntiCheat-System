@@ -33,7 +33,9 @@
         <input name="code" required maxlength="30" placeholder="CNTT2026A" value="<%=k==null?"":Html.escape(k.getClassCode())%>">
       </label>
       <label>Năm học
-        <input name="year" maxlength="9" placeholder="2026-2027" value="<%=k==null || k.getAcademicYear()==null?"":Html.escape(k.getAcademicYear())%>">
+        <select name="year"><option value="">Chưa chọn</option>
+          <% for(String y:vn.edu.onlineexam.model.AcademicYear.options(k==null?null:k.getAcademicYear())){ %><option value="<%=Html.escape(y)%>" <%=k!=null && y.equals(k.getAcademicYear())?"selected":""%>><%=Html.escape(y)%></option><% } %>
+        </select>
       </label>
     </div>
     <label>Tên lớp *
