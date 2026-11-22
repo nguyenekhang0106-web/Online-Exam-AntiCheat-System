@@ -416,3 +416,70 @@ Các file 7B gồm AttemptDao.java, AttemptService.java, ProctoringService.java,
 Trong lần chạy đầu của ca nộp từ Edge, MySQL vẫn báo IN_PROGRESS sau khi trình duyệt rời trang xác nhận. Form POST kế thừa query action=confirm từ URL và xung đột với action=submit. Các form trong start.jsp, take.jsp và confirm.jsp nay gửi trực tiếp về attempts. Test nộp cuối yêu cầu Edge tải đúng tiêu đề lịch sử, sau đó đọc trạng thái SUBMITTED và điểm từ MySQL.
 
 **7C COMPLETED · 22/11/2026.** Sau khi sửa đích POST, bộ nghiệm thu chạy hết với exit code 0 trên MySQL 9.6 cô lập (13367), Tomcat 10.1 (18085) và Edge headless. MySQL xác nhận SUBMITTED và điểm 1/40 cho fixture đã chọn đúng một câu. Hồi quy thu hồi quyền, nộp bài đồng thời và cả 10 phép đo chiều rộng đều đạt.
+
+### 7E.1 · Proctoring Policy & Signal Evaluation (module 7 Giám sát và review)
+
+**Phạm vi.** Giảng viên chọn mẫu của mình trên đề nháp tại `/teacher/exams`. ExamService kiểm tra quyền sở hữu đề thi, quyền sở hữu mẫu, trạng thái nháp và phiên bản, rồi ghi audit trong transaction thay đổi đề. Khi công bố, ExamDao sao chép mẫu từ `proctoring_policies` vào `exams.policy_snapshot_json`. Mỗi lượt tham chiếu đề qua `exam_attempts.exam_id`. V5 không có bản sao policy độc lập cho lượt. Tính ổn định dựa trên quy tắc bất biến của đề đã publish qua ứng dụng. Chỉnh trực tiếp JSON trong DB sẽ phá vỡ bảo đảm này.
+
+**Đánh giá tại thời điểm tra cứu.** Trang `/teacher/proctoring/events` (ADMIN vẫn theo chủ sở hữu đề) kiểm tra session và role. ProctoringEventDao đọc snapshot và nhóm các event đã lưu theo attempt, mã, nguồn, chỉ cho các lượt xuất hiện trên trang hiện tại. Cùng một transaction REPEATABLE READ cho danh sách và tổng số. Bộ lọc ngày và phân trang giới hạn các dòng hiển thị; tổng số quan sát là của toàn lượt. Mỗi dòng hiển thị ID nguồn, tên mẫu, số bản ghi, đánh giá và tình trạng review riêng. Dữ liệu gốc, severity, điểm và trạng thái lượt không bị cập nhật.
+
+| Tín hiệu | Nguồn và cách đánh giá |
+|---|---|
+| TAB_HIDDEN | BROWSER; khi bật warn_on_focus_loss, so số lần báo ẩn trang với max_tab_switches trong snapshot. Chỉ đánh dấu cần xem xét khi vượt giá trị tối đa đã cấu hình. Số lần ẩn trang không chứng minh ý định hay số lần mở tab khác. |
+| WINDOW_BLUR | BROWSER; cùng cờ theo dõi nhưng không cộng vào bộ đếm ẩn trang. |
+| FULLSCREEN_EXIT | BROWSER; require_fullscreen và max_fullscreen_exits, cùng quy tắc vượt giới hạn. |
+| COPY_ATTEMPT / PASTE_ATTEMPT | BROWSER; paste dùng detect_paste. Copy không có cờ riêng. Không tính điểm hoặc ngưỡng. |
+| CONNECTION_LOST / RESTORED | Khai báo BROWSER; riêng RESTORED cũng có nguồn SERVER khi nhận lại liên lạc. Không cộng các mã thành số lần mất mạng. |
+| HEARTBEAT_TIMEOUT | DERIVED từ việc chưa nhận heartbeat; không xác minh nguyên nhân. |
+| CONCURRENT_SESSION_DETECTED | SERVER quan sát hai phiên; chuyển thông tin cho giảng viên xem xét. Không suy ra số phiên từ số event. |
+| SESSION_REVOKED / EXPIRED / ACCESS_CHANGED | Dữ kiện phiên từ SERVER. Không có mã SESSION_ANOMALY tổng quát trong contract hiện tại. |
+
+Snapshot thiếu cờ hoặc thiếu giới hạn không kích hoạt một ngưỡng mặc định. Việc tính lại là phép đọc từ các hàng nguồn; unique (attempt_id, client_event_id) xử lý retry client. Hai GET đồng thời không tạo kết quả ghi trùng. Không tự ghép các mã gần nhau theo timestamp. Hàm đánh giá chỉ chạy khi tra cứu, độc lập với heartbeat, autosave và submit.
+
+**Giới hạn schema và quyết định tiếp theo.** V6 dành violation_reviews cho quyết định có reviewer_id; severity thuộc bản ghi gốc. Chưa có nơi lưu kết quả đánh giá tổng hợp có phiên bản, quan hệ nhiều sự kiện nguồn và khóa chống phát lại cảnh báo. Giai đoạn này không cần migration để hiển thị đánh giá. V9 đã dành cho phân công thi. Nếu cần lưu đánh giá lịch sử trước 7E.2, đề xuất V10 (chưa tạo): bảng kết quả khóa duy nhất theo lượt, quy tắc/phiên bản và event vượt ngưỡng; bảng liên kết có khóa ghép kết quả/event cùng lượt. Nếu muốn thay đổi chính sách giữa các lượt cùng đề, cần phê duyệt thêm snapshot bất biến khi cấp lượt và cách xử lý lượt cũ. Cần duyệt quy tắc tương quan, ngưỡng đồng thời, đối tượng nhận và tần suất nhắc trước 7E.2, quyền reviewer và quy trình ra quyết định trước 7E.3.
+**Cấu hình thực tế.** Tại chi tiết đề nháp, lưu một mẫu thuộc giảng viên trước, rồi mở “Tùy chỉnh chính sách giám sát”. Giảng viên có thể lưu một mẫu mới với tên, cờ focus/fullscreen/paste và hai giá trị tối đa không âm. Các trường camera và số phiên tối đa kế thừa từ mẫu nền. Nếu chưa có mẫu nền, hệ thống chỉ cho chọn các mẫu sẵn có; việc tự cấp giá trị bắt buộc cho max_parallel_sessions chưa thuộc chính sách đã duyệt. Giao dịch khóa đề, kiểm tra stamp/owner, sao chép mẫu thuộc giảng viên, gắn mẫu mới vào đề và ghi EXAM_POLICY_CREATE. Các đề khác vẫn tham chiếu mẫu cũ.
+
+**Các file của 7E.1**
+
+- DAO: ExamDao.java, ProctoringEventDao.java. Service: ExamService.java, ProctoringService.java.
+- Servlet: ExamServlet.java (POST cấu hình đề), ProctoringEventServlet.java (xử lý lỗi đọc đánh giá).
+- JSP: exam/detail.jsp, proctoring/events.jsp.
+- Test: scripts/VerifyPolicyEvaluation.java, VerifyAttempts.java, VerifyExams.java, VerifyRoles.java và smoke-test.ps1. Smoke runner nạp Connector/J khi khởi động Tomcat cô lập; fixture layout ánh xạ đường dẫn assets của WAR khi mở trang đã lưu trong Edge.
+**7E.1 COMPLETED · 22/11/2026 · đánh giá chỉ đọc theo snapshot đề.**
+
+| Nghiệm thu | Kết quả thực tế |
+|---|---|
+| Maven và evaluator | PASS clean package (release 21); VerifyPolicyEvaluation kiểm tra cờ tắt, snapshot cũ, nguồn sai, nhiều blur, ngưỡng bằng giới hạn và vượt giới hạn, các tín hiệu kết nối/phiên. |
+| Chính sách trên MySQL 9.6 cô lập và Tomcat 10.1 | PASS mẫu ngoài phạm vi bị từ chối; giới hạn âm, CSRF, role STUDENT bị từ chối; copy mẫu trên đề nháp thành công; lỗi audit rollback mẫu mới; sửa đề đã publish sau cấp lượt bị chặn; thay đổi mẫu nền không làm đổi ngưỡng dùng trong lịch sử HTTP. |
+| Đánh giá và quyền đọc | PASS retry cùng key, hai POST đồng thời, hai GET đồng thời, đếm toàn lượt sau khi lọc, RBAC, phạm vi chủ sở hữu, từ chối severity từ client, lỗi ghi và rollback. |
+| Hồi quy thi | PASS FIXED và RANDOM 40/50 với hai sinh viên, start/resume, autosave, submit, auto-submit, rollback cấp lượt/chấm điểm, chính sách kết quả, timeout heartbeat, khôi phục, hai profile và năm detector. |
+| Hồi quy form confirm 7C | PASS Edge lưu đáp án, mở xác nhận, bấm nộp trong khi heartbeat bị giữ chậm. Ngay sau thao tác trình duyệt MySQL xác nhận SUBMITTED, total_score=1 và max_score=40. |
+| Bố cục | PASS 10/10 phép đo ở 390 và 1280 px trên Edge headless, gồm trang lịch sử sự kiện. |
+| Ngoài phạm vi | NOT RUN benchmark tải production, lưu cảnh báo bền vững, thông báo tự động và review/xử phạt. |
+
+Runner sử dụng instance MySQL riêng trên 127.0.0.1:13367, kiểm tra datadir trước khi tạo schema thử rỗng, Tomcat cổng 18085. Bộ thử tạo fixture trong schema thử và chạy V9 phân công đã có để tương thích các truy vấn lịch thi. Không có migration mới cho 7E.1. Hai lần kiểm tra ban đầu gặp lỗi nạp JDBC trong Tomcat thử và ánh xạ CSS khi đo HTML offline; lần nghiệm thu cuối chạy hết với exit code 0.
+### 7E.2 — Cảnh báo sinh viên theo chính sách giám sát (PARTIAL, chờ phê duyệt)
+
+7E.1 đánh giá tín hiệu ở server. Ngưỡng trong snapshot là số lần tối đa cho phép. Đề xuất cảnh báo lần đầu khi số lần hợp lệ **lớn hơn** giới hạn. Ví dụ giới hạn 2 thì cảnh báo ở lần 3. Chỉ áp dụng cho TAB_HIDDEN và FULLSCREEN_EXIT có theo dõi và có giới hạn rõ ràng. WINDOW_BLUR không cộng thêm vào TAB_HIDDEN. Cờ theo dõi dán thiếu ngưỡng, heartbeat và mất kết nối chưa có chính sách phát cảnh báo. Đề xuất áp dụng cho lượt mới sau khi kích hoạt để sinh viên đang thi không bất ngờ nhận cảnh báo từ sự kiện cũ.
+
+**Khoảng trống lưu trữ.** V6 chống trùng sự kiện gửi lại theo lượt và client_event_id. violation_reviews lưu quyết định của người đánh giá. V7 notifications lưu người nhận, nội dung, thời điểm tạo và đọc. Hiện thiếu liên kết có ràng buộc tới lượt, quy tắc, sự kiện gây vượt ngưỡng, giá trị ngưỡng và trạng thái cấp quyền hiển thị. V9 đã dành cho phân công thi.
+
+**Đề xuất V10, chờ duyệt.** Thêm một bảng proctoring_warnings, với khóa duy nhất (attempt_id, rule_code), FK tới lượt và sự kiện kích hoạt, số lần ghi nhận, giới hạn đã áp dụng, notification_id duy nhất tham chiếu notifications và thời điểm cấp quyền hiển thị. Dùng người nhận và thời điểm tạo ở notifications. Kiểm tra sự kiện thuộc đúng lượt. Bảng bắt đầu trống, không cần backfill hoặc thay đổi bản ghi hiện tại.
+
+**Luồng đề xuất.** Server tuần tự hóa xử lý theo lượt, ghi nhận sự kiện hợp lệ, dùng snapshot để đếm và lưu cảnh báo cùng notification trong một transaction. Retry phải kiểm tra khóa nghiệp vụ. Lỗi giữa hai lần ghi phải rollback cả hai. Việc này độc lập với autosave, submit và chấm điểm. Sinh viên có thể nhận cảnh báo qua POST /student/proctoring/warnings/claim với CSRF và kiểm tra sở hữu lượt đang làm. Cập nhật có điều kiện để chỉ một tab nhận quyền hiển thị. Nếu tab đóng sau khi server cấp quyền nhưng trước khi render, banner có thể bị bỏ lỡ; lịch sử vẫn cho đọc lại. Thời điểm cấp quyền không chứng minh sinh viên đã thấy. Banner dự kiến nhắc hành vi cụ thể và cho tiếp tục làm bài. Giảng viên xem lịch sử qua GET /teacher/proctoring/warnings, chỉ trong đề phụ trách, truy vấn chỉ đọc. Hai URL này là đề xuất.
+
+**Điều kiện nghiệm thu.** Chờ duyệt chính sách, V10 và cách xử lý banner bị bỏ lỡ. Chưa chạy kiểm thử tạo/hiển thị cảnh báo, retry hai tab, rollback ghi notification, hoặc phân quyền hai URL mới. Trước 7E.3 cần ổn định định danh cảnh báo và đường dẫn về sự kiện nguồn để người đánh giá đối chiếu.
+
+**Hồi quy thực chạy ngày 22/11/2026 — PASS.** Maven Wrapper clean package tạo WAR. VerifyPolicyEvaluation kiểm tra cờ, giới hạn, snapshot cũ và nguồn tín hiệu. Bộ .local/verify7c-run.ps1 dùng MySQL 9.6 cô lập, Tomcat 10.1 và Edge. Đã qua tiếp nhận sự kiện, lịch sử có kiểm tra quyền, retry đồng thời, rollback, heartbeat hai tab, mất kết nối, autosave, reload, submit, deadline và chấm điểm FIXED/RANDOM_PER_ATTEMPT. Các trang start, confirm, take, history và events qua kiểm tra bố cục ở 390 và 1280 px. Kết quả này thuộc luồng hiện có; toàn bộ luồng cảnh báo 7E.2 vẫn NOT RUN.
+
+### 7E.2 — Triển khai sau phê duyệt ngày 22/11/2026
+
+Quyết định đã duyệt thay thế đề xuất ở mục trước. V10 thêm proctoring_warnings; không backfill. Khi triển khai, sau khi database đích đã được duyệt và có V10, đặt biến môi trường tiến trình Tomcat `ONLINE_EXAM_WARNINGS_FROM_UTC` bằng thời điểm kích hoạt UTC theo ISO-8601 (kết thúc bằng Z). Giữ nguyên mốc này qua các lần restart và giữa các instance. Bỏ trống biến để tắt phát cảnh báo mới. Mốc chỉ được đặt trong tiến trình test cho lần nghiệm thu này.
+
+Khi nhận sự kiện BROWSER mới, Service kiểm tra snapshot và thời điểm bắt đầu lượt trong cùng transaction đang giữ khóa lượt. Chỉ TAB_HIDDEN và FULLSCREEN_EXIT có giới hạn hợp lệ mới được đếm riêng. Khi vượt giới hạn, ghi notification và warning tham chiếu sự kiện; khóa UNIQUE (attempt_id, rule_code) bảo vệ tính duy nhất. Retry sự kiện đã ghi trả về trước bước phát cảnh báo.
+
+Sinh viên nhận banner nhắc số lần và giới hạn trên trang làm bài. POST /student/proctoring/warnings/claim cấp lease 30 giây; POST /student/proctoring/warnings/ack chỉ xác nhận lease hiện hành sau khi banner được đưa lên giao diện. Claim không cập nhật notifications.read_at. Nếu mất liên lạc trước ack, server có thể giao lại sau khi lease hết hạn. Trong trường hợp trình duyệt đã hiện banner nhưng ack bị mất, lần giao lại có thể nhắc lại; bảo đảm đúng một bản ghi, chỉ một lease hiệu lực tại một thời điểm. GET /student/proctoring/warnings hiển thị lịch sử cá nhân. GET /teacher/proctoring/warnings giới hạn theo exams.created_by. Mỗi trang lịch sử tối đa 20 cảnh báo.
+
+Các thành phần tạo/sửa cho 7E.2 gồm V10, ProctoringEventDao, ProctoringWarningDao, ProctoringService, AuthenticationFilter, ProctoringEventServlet, ProctoringWarningServlet, proctoring/warnings.jsp, proctoring/events.jsp, attempt/history.jsp, attempt/take.jsp, attempt-warnings.js, VerifyAttempts.java và verify-attempt-browser.mjs. Runner test cục bộ .local/verify7c-run.ps1 sắp migration theo số để V10 chạy sau V9.
+
+**Trạng thái cuối 7E.2 — COMPLETED trên môi trường test cô lập.** Maven Wrapper clean package PASS (WAR). VerifyAttempts chạy qua HTTP trên Tomcat 10.1, MySQL 9.6 riêng tại cổng 13367 và Edge headless. PASS cho giới hạn 2 ở lần 3, lần 4/5, hai quy tắc độc lập, blur, quy tắc tắt, cutoff, snapshot công bố, sự kiện retry, tạo đồng thời, rollback khi mỗi bảng lỗi, CSRF, claim đồng thời, lease hết hạn, ack, quyền sở hữu, giáo viên ngoài phạm vi và lịch sử sau đăng nhập lại. Phép thử phục hồi chủ động làm lease hết hạn trong fixture. PASS banner hai tab ở 390/1280 px, heartbeat hai profile, năm detector, autosave/offline/retry, form xác nhận nộp, deadline và chấm điểm FIXED/RANDOM 40/50. Một lần chạy trung gian bị HTTP 429 do fixture đăng nhập thừa; tái sử dụng lần đăng nhập hồi quy sẵn có, toàn bộ suite cuối exit 0. NOT RUN trên online_exam_dev; chưa benchmark độ trễ dưới tải. Đầu vào sẵn có cho 7E.3 là ID warning, sự kiện nguồn, snapshot và số lần khi vượt ngưỡng.
