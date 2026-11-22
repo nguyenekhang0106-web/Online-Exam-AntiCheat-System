@@ -25,6 +25,12 @@ public final class AttemptDao extends QuestionCatalogDao {
             JOIN exams e ON e.id=a.exam_id AND e.subject_id=o.subject_id
             WHERE a.exam_id=? AND n.student_id=? AND n.status='ENROLLED' AND o.status='ACTIVE' FOR UPDATE
             """,exam,student));
+        personal.addAll(rows(c,"""
+            SELECT a.id grant_id,a.opens_at,a.closes_at,a.max_attempts_override,'CLASS' scope FROM exam_class_assignments a
+            JOIN classes cl ON cl.id=a.class_id JOIN class_students cs ON cs.class_id=cl.id
+            WHERE a.exam_id=? AND cs.student_id=? AND cs.status='ACTIVE' AND cl.status='ACTIVE' FOR UPDATE
+            """,exam,student));
+        personal.addAll(rows(c,"SELECT id grant_id,opens_at,closes_at,max_attempts_override,'PUBLIC' scope FROM exam_public_assignments WHERE exam_id=? FOR UPDATE",exam));
         return personal;
     }
     public List<Map<String,Object>> previous(Connection c,long exam,long student)throws SQLException{
@@ -153,6 +159,8 @@ public final class AttemptDao extends QuestionCatalogDao {
             (e.result_release_mode='IMMEDIATE' OR (e.result_release_mode='AFTER_CLOSE'
              AND NOT EXISTS(SELECT 1 FROM exam_student_assignments p WHERE p.exam_id=e.id AND p.student_id=a.student_id AND p.closes_at>UTC_TIMESTAMP(3))
              AND NOT EXISTS(SELECT 1 FROM exam_course_assignments p JOIN course_enrollments n ON n.offering_id=p.offering_id WHERE p.exam_id=e.id AND n.student_id=a.student_id AND n.status='ENROLLED' AND p.closes_at>UTC_TIMESTAMP(3))
+             AND NOT EXISTS(SELECT 1 FROM exam_public_assignments p WHERE p.exam_id=e.id AND p.closes_at>UTC_TIMESTAMP(3))
+             AND NOT EXISTS(SELECT 1 FROM exam_class_assignments p JOIN class_students cs ON cs.class_id=p.class_id JOIN classes cl ON cl.id=p.class_id WHERE p.exam_id=e.id AND cs.student_id=a.student_id AND cs.status='ACTIVE' AND cl.status='ACTIVE' AND p.closes_at>UTC_TIMESTAMP(3))
              AND NOT EXISTS(SELECT 1 FROM exam_attempts t WHERE t.exam_id=e.id AND t.student_id=a.student_id AND t.status='IN_PROGRESS')))
             """:"TRUE";
         // V1–V7 have no separate administrative assignment for reviewing an attempt.

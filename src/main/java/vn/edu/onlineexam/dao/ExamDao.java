@@ -23,7 +23,7 @@ public final class ExamDao extends QuestionCatalogDao {
         update(c,"INSERT INTO audit_logs(actor_user_id,target_type,target_id,action_code) VALUES(?,'exams',?,?)",actor,exam,action);
     }
     public boolean used(Connection c,long exam) throws SQLException {
-        return exists(c,"SELECT 1 FROM exam_course_assignments WHERE exam_id=? UNION ALL SELECT 1 FROM exam_student_assignments WHERE exam_id=? UNION ALL SELECT 1 FROM exam_attempts WHERE exam_id=? LIMIT 1",exam,exam,exam);
+        return exists(c,"SELECT 1 FROM exam_course_assignments WHERE exam_id=? UNION ALL SELECT 1 FROM exam_student_assignments WHERE exam_id=? UNION ALL SELECT 1 FROM exam_public_assignments WHERE exam_id=? UNION ALL SELECT 1 FROM exam_class_assignments WHERE exam_id=? UNION ALL SELECT 1 FROM exam_attempts WHERE exam_id=? LIMIT 1",exam,exam,exam,exam,exam);
     }
     public long create(Connection c,long subject,long owner,String title,int duration,int attempts,BigDecimal pass) throws SQLException {
         return insert(c,"INSERT INTO exams(subject_id,created_by,title,duration_minutes,max_attempts,pass_percentage) VALUES(?,?,?,?,?,?)",subject,owner,title,duration,attempts,pass);

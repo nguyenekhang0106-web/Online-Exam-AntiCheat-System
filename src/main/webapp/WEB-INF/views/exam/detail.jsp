@@ -125,36 +125,41 @@
 </div>
 <% } %>
 
-<div class="card">
+<div class="card exam-assignment">
   <div class="card-header">
     <h2 class="card-title">Phân công thi</h2>
   </div>
   <%@ include file="calendar.jspf" %>
 
   <% if(published){ %>
-  <div class="form-grid-2" style="margin-top:1rem">
-    <% for(var scope:List.of("COURSE","STUDENT")){ var targets=scope.equals("COURSE")?detail.courses():detail.students(); %>
-    <form method="post">
-      <fieldset>
-        <legend><%=scope.equals("COURSE")?"Phân công lớp học phần":"Phân công cá nhân"%></legend>
+  <div class="assignment-editor">
+    <h3>Thiết lập lịch theo đối tượng</h3>
+    <p class="assignment-note">Nếu một sinh viên có nhiều lịch cùng hiệu lực cho đề này, hệ thống sẽ chặn bắt đầu lượt thi mới.</p>
+    <% for(var scope:List.of("COURSE","STUDENT","CLASS","PUBLIC")){ var targets=Map.of("COURSE",detail.courses(),"CLASS",detail.classes(),"STUDENT",detail.students()).get(scope); %>
+    <details class="assignment-panel" name="assignment-audience" <%=scope.equals("COURSE")?"open":""%>>
+      <summary><%=Map.of("COURSE","Lớp học phần","STUDENT","Cá nhân","CLASS","Lớp hành chính","PUBLIC","Thi công khai").get(scope)%></summary>
+      <form method="post">
         <%@ include file="keys.jspf" %>
         <input type="hidden" name="scope" value="<%=scope%>">
-        <div class="stack-form">
-          <label>Đối tượng
+        <div class="assignment-fields">
+          <% if(scope.equals("PUBLIC")){ %><p class="assignment-target">Mọi sinh viên có tài khoản đang hoạt động đều có thể tham gia.</p>
+          <input type="hidden" name="target" value="<%=e.get("id")%>">
+          <% } else { %><label class="assignment-target">Đối tượng
             <select name="target" required>
               <% for(var target:targets){ %><option value="<%=target.get("id")%>"><%=escape(target.get("label"))%> (#<%=target.get("id")%>)</option><% } %>
             </select>
           </label>
+          <% } %>
           <label>Mở (UTC) <input name="opens" type="datetime-local" required></label>
           <label>Đóng (UTC) <input name="closes" type="datetime-local" required></label>
-          <label>Ghi đè số lượt <input type="number" min="1" max="32767" name="limit" placeholder="Bỏ trống nếu theo đề"></label>
+          <label>Số lượt tối đa <input type="number" min="1" max="32767" name="limit" placeholder="Bỏ trống nếu theo đề"></label>
           <div class="form-actions">
             <button class="btn-primary btn-sm" name="action" value="assign">Tạo lịch</button>
             <button class="btn btn-sm" name="action" value="reschedule">Cập nhật lịch</button>
           </div>
         </div>
-      </fieldset>
-    </form>
+      </form>
+    </details>
     <% } %>
   </div>
 

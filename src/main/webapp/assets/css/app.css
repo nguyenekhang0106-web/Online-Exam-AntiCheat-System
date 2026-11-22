@@ -1426,3 +1426,38 @@ form.answer > fieldset > legend {
     display: none;
   }
 }
+
+.history-dialog {
+  width: min(68rem, 94vw);
+  max-height: 86vh;
+  margin: auto;
+  box-sizing: border-box;
+  padding: 1.25rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.history-dialog::backdrop { background: rgba(22, 32, 54, .48); }
+.history-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+.history-dialog h2, .history-dialog form { margin: 0; }
+.history-scroll { overflow: auto; max-height: 62vh; }
+.history-scroll table { width: 100%; min-width: 48rem; border-collapse: collapse; }
+.history-scroll th, .history-scroll td { text-align: left; padding: .75rem; vertical-align: top; border-bottom: 1px solid var(--border-subtle); }
+.history-scroll th { position: sticky; top: 0; background: var(--bg-subtle, white); }
+.history-scroll small { display: block; margin-top: .25rem; }
+
+.schedule-conflict { margin: 0 0 .8rem; padding: .65rem .85rem; border-left: 3px solid #b45309; background: #fffbeb; color: #78350f; overflow-wrap: anywhere; }
+.schedule-conflict ul { margin: .25rem 0 0; padding-left: 1.25rem; }
+
+.exam-assignment .schedule-list { grid-template-columns: repeat(auto-fit,minmax(min(100%,19rem),1fr)); }
+.assignment-editor { margin-top: 1.25rem; }
+.assignment-editor h3 { margin: 0 0 .5rem; }
+.assignment-note { padding: .7rem 1rem; border-inline-start: 3px solid #bd8328; background: #fff8e9; color: #674716; }
+.assignment-panel { margin-top: .55rem; border: 1px solid var(--border-subtle); border-radius: .65rem; overflow: hidden; }
+.assignment-panel summary { padding: .85rem 1rem; cursor: pointer; font-weight: 600; }
+.assignment-panel[open] summary { background: #f1f2ff; color: #423e91; }
+.assignment-panel summary:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+.assignment-fields { padding: 1rem; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap: .85rem 1rem; }
+.assignment-fields .assignment-target, .assignment-fields .form-actions { grid-column: 1/-1; margin: 0; }
+.assignment-fields label, .assignment-fields input, .assignment-fields select { min-width: 0; }

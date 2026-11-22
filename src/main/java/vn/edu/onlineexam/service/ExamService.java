@@ -16,7 +16,7 @@ public final class ExamService {
     private final ExamAssignmentDao assignments=new ExamAssignmentDao();
     public ExamService(JdbcUnitOfWork jdbc){this.jdbc=jdbc;}
     public record Detail(Map<String,Object> exam,List<Map<String,Object>> items,List<Map<String,Object>> choices,
-                         List<Map<String,Object>> schedule,List<Map<String,Object>> courses,List<Map<String,Object>> students,String blockReason){}
+                         List<Map<String,Object>> schedule,List<Map<String,Object>> courses,List<Map<String,Object>> students,List<Map<String,Object>> classes,String blockReason){}
     public record Config(String title,int duration,int attempts,BigDecimal pass,String instructions,boolean shuffleQuestions,
                          boolean shuffleOptions,String scorePolicy,String resultRelease,String answerRelease,Long policy,String mode,Integer count){
         public Config {
@@ -101,7 +101,8 @@ public final class ExamService {
             var e=owned(c,a,id);long subject=number(e,"subject_id"),actor=a.actor().id();
             boolean teacher="TEACHER".equals(a.role()),draft=teacher && "DRAFT".equals(e.get("status")),published=teacher && "PUBLISHED".equals(e.get("status"));
             return new Detail(e,teacher?questions.items(c,id):List.of(),draft?questions.choices(c,subject,actor,difficulty,bank,topic):List.of(),
-                assignments.schedule(c,id,null),published?assignments.targets(c,subject,actor,Scope.COURSE):List.of(),published?assignments.targets(c,subject,actor,Scope.STUDENT):List.of(),teacher && (published || "CLOSED".equals(e.get("status")))?exams.transitionBlockReason(c,id):null);
+                assignments.schedule(c,id,null),published?assignments.targets(c,subject,actor,Scope.COURSE):List.of(),published?assignments.targets(c,subject,actor,Scope.STUDENT):List.of(),published?assignments.targets(c,subject,actor,Scope.CLASS):List.of(),
+                teacher && (published || "CLOSED".equals(e.get("status")))?exams.transitionBlockReason(c,id):null);
         });
     }
     public long create(Access a,long subject,Config cfg)throws SQLException{
@@ -164,8 +165,12 @@ public final class ExamService {
         }
         if(total.signum()<=0 || !"ALL_OR_NOTHING".equals(e.get("grading_policy")))throw new IllegalStateException();
     }
-    public void assign(Access a,long id,long stamp,String action,Scope scope,long target,LocalDateTime opens,LocalDateTime closes,Integer limit)throws SQLException{
-        if(!Set.of("assign","reschedule","cancel").contains(action) || target<1)throw new IllegalArgumentException();
+    public static final class ScheduleWarning extends RuntimeException {
+        public final List<Map<String,Object>> conflicts;
+        ScheduleWarning(List<Map<String,Object>> conflicts){this.conflicts=conflicts;}
+    }
+    public void assign(Access a,long id,long stamp,String action,Scope scope,long target,LocalDateTime opens,LocalDateTime closes,Integer limit,boolean confirmed)throws SQLException{
+        if(!Set.of("assign","reschedule","cancel").contains(action) || target<1 || scope==Scope.PUBLIC && target!=id)throw new IllegalArgumentException();
         if(!action.equals("cancel") && (opens==null || closes==null || !opens.isBefore(closes) || opens.getYear()<1000 || closes.getYear()>9999
                 || opens.getNano()%1000000!=0 || closes.getNano()%1000000!=0))throw new IllegalArgumentException();
         if(limit!=null)positiveShort(limit);
@@ -174,6 +179,10 @@ public final class ExamService {
                 if(e.get("policy_snapshot_json")==null)throw new IllegalStateException();
                 validateComposition(c,e,a.actor().id());
                 assignments.validateTarget(c,number(e,"subject_id"),a.actor().id(),scope,target);
+                if(!confirmed){
+                    var conflicts=assignments.overlappingSchedules(c,id,scope,target,opens,closes);
+                    if(!conflicts.isEmpty())throw new ScheduleWarning(conflicts);
+                }
             }
             assignments.change(c,id,a.actor().id(),scope,target,opens,closes,limit,action);
         });

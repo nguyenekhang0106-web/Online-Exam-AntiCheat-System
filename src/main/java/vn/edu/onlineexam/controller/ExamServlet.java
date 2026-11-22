@@ -54,7 +54,7 @@ public final class ExamServlet extends HttpServlet {
                             action.equals("remove")?0:Integer.parseInt(p(r,"position")),action.equals("remove")?BigDecimal.ZERO:new BigDecimal(p(r,"points")));
                         case "assign","reschedule","cancel" -> service.assign(access,id,stamp,action,Scope.valueOf(p(r,"scope")),number(r,"target"),
                             action.equals("cancel")?null:LocalDateTime.parse(p(r,"opens")),action.equals("cancel")?null:LocalDateTime.parse(p(r,"closes")),
-                            p(r,"limit").isBlank()?null:Integer.valueOf(p(r,"limit")));
+                            p(r,"limit").isBlank()?null:Integer.valueOf(p(r,"limit")),"yes".equals(p(r,"confirmOverlap")));
                         default -> {s.sendError(404);return;}
                     }
                 }
@@ -76,6 +76,9 @@ public final class ExamServlet extends HttpServlet {
             }
             if("TEACHER".equals(access.role()))r.setAttribute("policies",service.policies(access));
             r.getRequestDispatcher("/WEB-INF/views/exam/"+view+".jsp").forward(r,s);
+        }catch(ExamService.ScheduleWarning warning){
+            r.setAttribute("conflicts",warning.conflicts);
+            r.getRequestDispatcher("/WEB-INF/views/exam/schedule-warning.jsp").forward(r,s);
         }catch(SecurityException e){s.sendError(403);}catch(NoSuchElementException e){s.sendError(404);}
         catch(ExamService.SelectionError e){s.sendError(400,e.getMessage());}
         catch(IllegalArgumentException|DateTimeParseException e){s.sendError(400,"Dữ liệu không hợp lệ.");}

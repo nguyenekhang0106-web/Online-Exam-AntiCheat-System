@@ -6,7 +6,7 @@
   <article>
     <div class="task-card-tags">
       <span class="<%=uiBadge(slot.get("window_state"))%>"><%=escape(slot.get("window_state"))%></span>
-      <span class="badge badge-purple"><%="COURSE".equals(slot.get("scope"))?"Lớp học phần":"Cá nhân"%> #<%=slot.get("target")%></span>
+      <span class="badge badge-purple"><%=Map.of("COURSE","Lớp học phần","STUDENT","Cá nhân","PUBLIC","Thi công khai","CLASS","Lớp hành chính").get(slot.get("scope"))%><% if(!"PUBLIC".equals(slot.get("scope"))){ %> #<%=slot.get("target")%><% } %></span>
     </div>
     <h3 style="margin-bottom:.4rem"><%=escape(slot.get("title"))%></h3>
     <p class="cell-sub" style="margin-bottom:.5rem"><%=escape(slot.get("opens_at"))%> – <%=escape(slot.get("closes_at"))%> UTC</p>
