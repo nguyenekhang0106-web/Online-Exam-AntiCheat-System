@@ -14,7 +14,9 @@ import vn.edu.onlineexam.util.ConnectionFactory;
 @WebServlet({"/admin/offerings","/teacher/offerings","/student/offerings","/admin/offerings/detail",
         "/teacher/offerings/detail","/student/offerings/detail","/admin/offerings/new","/admin/offerings/edit","/admin/offerings/close"})
 public final class OfferingManagementServlet extends HttpServlet {
-    private final OfferingManagementService service=new OfferingManagementService(new JdbcUnitOfWork(()->ConnectionFactory.fromEnvironment().open()));
+    private final JdbcUnitOfWork jdbc=new JdbcUnitOfWork(()->ConnectionFactory.fromEnvironment().open());
+    private final OfferingManagementService service=new OfferingManagementService(jdbc);
+    private final EnrollmentManagementService enrollments=new EnrollmentManagementService(jdbc);
     private static String value(HttpServletRequest req,String name,String fallback){return Objects.requireNonNullElse(req.getParameter(name),fallback);}
     private static long number(HttpServletRequest req,String name){return Long.parseLong(req.getParameter(name));}
     private void view(HttpServletRequest req,HttpServletResponse res,String name) throws ServletException,IOException {
@@ -35,6 +37,10 @@ public final class OfferingManagementServlet extends HttpServlet {
             boolean create=path.endsWith("/new");
             if(!create) req.setAttribute("row",service.detail(actor,role,number(req,"id")));
             if(path.endsWith("/detail")){
+                if(role==Scope.ADMIN || role==Scope.TEACHER){
+                    int page=Integer.parseInt(value(req,"rosterPage","1"));
+                    req.setAttribute("roster",enrollments.search(actor,role,"",number(req,"id"),"ENROLLED","name","ASC",page,20));
+                }
                 var session=req.getSession(false);
                 req.setAttribute("notice",session.getAttribute("offeringNotice"));session.removeAttribute("offeringNotice");
                 view(req,res,"detail");return;

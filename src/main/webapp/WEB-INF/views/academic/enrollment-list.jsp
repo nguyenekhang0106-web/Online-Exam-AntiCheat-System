@@ -2,14 +2,16 @@
 <%
   var d=(EnrollmentPage)request.getAttribute("result");
   var q=d.query();
-  request.setAttribute("pageCrumb", "Ghi danh sinh viên");
+  boolean personal="STUDENT".equals(request.getAttribute("roleLabel"));
+  String heading=personal?"Ghi danh của tôi":"Ghi danh sinh viên";
+  request.setAttribute("pageCrumb", heading);
 %>
 <!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Ghi danh sinh viên | Online Exam</title>
+  <title><%=heading%> | Online Exam</title>
   <link rel="stylesheet" href="../assets/css/app.css">
   <link rel="stylesheet" href="../assets/css/subjects.css">
 </head>
@@ -18,8 +20,8 @@
 
 <div class="page-header">
   <div class="page-header-info">
-    <h1>Ghi danh sinh viên</h1>
-    <p class="page-subtitle">Theo dõi danh sách và trạng thái ghi danh lớp học phần.</p>
+    <h1><%=heading%></h1>
+    <p class="page-subtitle"><%=personal?"Theo dõi các lớp học phần bạn đã ghi danh.":"Theo dõi danh sách và trạng thái ghi danh lớp học phần."%></p>
   </div>
   <% if("ADMIN".equals(request.getAttribute("roleLabel"))){ %>
   <div class="page-actions">
@@ -30,12 +32,13 @@
 
 <div class="filter-card">
   <form id="filters" method="get" class="filters">
-    <label>Mã, tên hoặc email sinh viên
+    <% if(!personal){ %><label>Mã, tên hoặc email sinh viên
       <input list="student-terms" name="q" maxlength="254" value="<%=Html.escape(q.keyword())%>">
     </label>
     <datalist id="student-terms">
       <% for(String term:d.suggestions()){ %><option value="<%=Html.escape(term)%>"></option><% } %>
     </datalist>
+    <% } %>
     <% String selectedCode=q.offeringCode();
        if(q.offering()>0 && selectedCode.isEmpty()){
          for(var hint:d.offeringHints())if(hint.id()==q.offering())selectedCode=hint.code();
@@ -55,6 +58,7 @@
     <label>Sắp xếp
       <select name="sort">
         <% for(String[] s:new String[][]{{"name","Tên sinh viên"},{"code","Mã sinh viên"},{"offering","Lớp học phần"},{"enrolled","Ngày ghi danh"}}){ %>
+        <% if(personal && (s[0].equals("name") || s[0].equals("code")))continue; %>
         <option value="<%=s[0]%>" <%=q.sort().name().equals(s[0])?"selected":""%>><%=s[1]%></option><% } %>
       </select>
     </label>
@@ -78,7 +82,7 @@
   <table>
     <thead>
       <tr>
-        <th>Sinh viên</th>
+        <% if(!personal){ %><th>Sinh viên</th><% } %>
         <th>Lớp học phần</th>
         <th>Trạng thái</th>
       </tr>
@@ -86,8 +90,8 @@
     <tbody>
     <% for(var r:d.rows()){ %>
       <tr>
-        <td><a class="cell-main" href="enrollments/detail?offering=<%=r.offering()%>&amp;student=<%=r.student()%>"><%=Html.escape(r.name())%></a> <span class="cell-sub">· <%=Html.escape(r.code())%></span></td>
-        <td>#<%=r.offering()%> · <%=Html.escape(r.subject())%> · <%=Html.escape(r.schoolClass())%></td>
+        <% if(!personal){ %><td><a class="cell-main" href="enrollments/detail?offering=<%=r.offering()%>&amp;student=<%=r.student()%>"><%=Html.escape(r.name())%></a> <span class="cell-sub">· <%=Html.escape(r.code())%></span></td>
+        <% } %><td><% if(personal){ %><a class="cell-main" href="enrollments/detail?offering=<%=r.offering()%>&amp;student=<%=r.student()%>"><% } %>#<%=r.offering()%> · <%=Html.escape(r.subject())%> · <%=Html.escape(r.schoolClass())%><% if(personal){ %></a><% } %></td>
         <td><span class="<%=uiBadge(r.status())%>"><%=Html.escape(r.status())%></span></td>
       </tr>
     <% } %>

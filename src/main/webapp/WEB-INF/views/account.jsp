@@ -106,8 +106,8 @@
     </a>
     <a class="task-card" href="enrollments">
       <div class="task-card-tags"><span class="badge badge-green">Ghi danh</span></div>
-      <div class="task-card-title">Ghi danh sinh viên</div>
-      <p class="task-card-desc">Xem trạng thái ghi danh, rút lớp hoặc hoàn thành học phần của sinh viên.</p>
+      <div class="task-card-title"><%=isStudent?"Ghi danh của tôi":"Ghi danh sinh viên"%></div>
+      <p class="task-card-desc"><%=isStudent?"Xem các học phần bạn đã ghi danh và trạng thái của từng học phần.":"Xem trạng thái ghi danh, rút lớp hoặc hoàn thành học phần của sinh viên."%></p>
       <div class="task-card-foot"><span>Mở ghi danh</span><span>→</span></div>
     </a>
   </section>

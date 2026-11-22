@@ -55,6 +55,36 @@
   </dl>
 </div>
 
+<% var roster=(vn.edu.onlineexam.model.EnrollmentPage)request.getAttribute("roster");
+   if(roster!=null){ %>
+<section class="card" id="students">
+  <div class="card-header"><h2 class="card-title">Sinh viên đang ghi danh (<%=roster.total()%>)</h2></div>
+  <% if(roster.rows().isEmpty()){ %>
+    <p class="empty-state">Chưa có sinh viên đang ghi danh trong lớp học phần này.</p>
+  <% }else{ %>
+    <div style="overflow-x:auto">
+      <table class="data-table">
+        <thead><tr><th>Mã sinh viên</th><th>Họ tên</th><th>Email</th><th>Ngày ghi danh (UTC)</th></tr></thead>
+        <tbody>
+        <% var dateFormat=java.time.format.DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm");
+           for(var student:roster.rows()){ %>
+          <tr><td><strong><%=Html.escape(student.code())%></strong></td>
+            <td><%=Html.escape(student.name())%></td><td><%=Html.escape(student.email())%></td>
+            <td><%=student.enrolledAt().format(dateFormat)%></td></tr>
+        <% } %>
+        </tbody>
+      </table>
+    </div>
+    <% if(roster.pages()>1){ %>
+      <nav aria-label="Phân trang sinh viên" class="form-actions">
+        <% if(roster.page()>1){ %><a class="btn" href="?id=<%=r.id()%>&amp;rosterPage=<%=roster.page()-1%>#students">Trang trước</a><% } %>
+        <span>Trang <%=roster.page()%> / <%=roster.pages()%></span>
+        <% if(roster.page()<roster.pages()){ %><a class="btn" href="?id=<%=r.id()%>&amp;rosterPage=<%=roster.page()+1%>#students">Trang sau</a><% } %>
+      </nav>
+    <% } %>
+  <% } %>
+</section>
+<% } %>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>
 </html>

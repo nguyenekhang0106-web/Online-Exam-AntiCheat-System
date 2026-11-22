@@ -6,7 +6,7 @@ import vn.edu.onlineexam.model.OfferingPage.Option;
 
 public record EnrollmentPage(List<Row> rows,long total,long page,long pages,Query query,List<String> suggestions,List<OfferingHint> offeringHints) {
     public record Row(long offering,long student,String subject,String schoolClass,String year,String semester,
-                      String code,String name,String status,LocalDateTime enrolledAt) {}
+                      String code,String name,String status,LocalDateTime enrolledAt,String email) {}
     public record OfferingHint(long id,String code,String label) {}
     public record Choices(List<Option> offerings,List<Option> students) {}
     public record Query(String keyword,long offering,String offeringCode,String status,Sort sort,boolean descending,int size) {}

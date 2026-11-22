@@ -11,7 +11,7 @@ import vn.edu.onlineexam.model.SubjectPage.Scope;
 public final class EnrollmentDao {
     private static final String FROM=" FROM course_enrollments e JOIN users u ON u.id=e.student_id "
             +"JOIN course_offerings o ON o.id=e.offering_id JOIN subjects s ON s.id=o.subject_id JOIN classes k ON k.id=o.class_id ";
-    private static final String FIELDS="SELECT o.id,u.id,s.subject_name,k.class_code,o.academic_year,o.semester,u.user_code,u.full_name,e.status,e.enrolled_at";
+    private static final String FIELDS="SELECT o.id,u.id,s.subject_name,k.class_code,o.academic_year,o.semester,u.user_code,u.full_name,e.status,e.enrolled_at,u.email";
     private static String scope(Scope role,long actor,List<Object> args){
         if(role==Scope.ADMIN)return "1=1";
         args.add(actor);
@@ -22,7 +22,7 @@ public final class EnrollmentDao {
     }
     private static Row row(ResultSet r) throws SQLException {
         return new Row(r.getLong(1),r.getLong(2),r.getString(3),r.getString(4),r.getString(5),
-                r.getString(6),r.getString(7),r.getString(8),r.getString(9),r.getObject(10,LocalDateTime.class));
+                r.getString(6),r.getString(7),r.getString(8),r.getString(9),r.getObject(10,LocalDateTime.class),r.getString(11));
     }
     public EnrollmentPage list(Connection c,Scope role,long actor,Query q,int requested) throws SQLException {
         var args=new ArrayList<Object>();
