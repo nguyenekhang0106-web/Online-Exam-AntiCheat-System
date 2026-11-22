@@ -17,10 +17,13 @@ public final class EnrollmentManagementService {
     private void allow(AuthUser actor,Scope role){if(actor==null || !actor.roles().contains(role.name()))throw new SecurityException();}
     private void keys(long offering,long student){if(offering<=0 || student<=0)throw new IllegalArgumentException("ID không hợp lệ.");}
     public EnrollmentPage search(AuthUser actor,Scope role,String term,long offering,String status,String sort,String direction,int page,int size) throws SQLException {
+        return search(actor,role,term,offering,"",status,sort,direction,page,size);
+    }
+    public EnrollmentPage search(AuthUser actor,Scope role,String term,long offering,String offeringCode,String status,String sort,String direction,int page,int size) throws SQLException {
         allow(actor,role);
-        if(term.length()>254 || offering<0 || page<1 || size<1 || size>100 || !Set.of("ASC","DESC").contains(direction)
+        if(term.length()>254 || offeringCode.length()>100 || offering<0 || page<1 || size<1 || size>100 || !Set.of("ASC","DESC").contains(direction)
                 || !Set.of("","ENROLLED","WITHDRAWN","COMPLETED").contains(status))throw new IllegalArgumentException("Bộ lọc không hợp lệ.");
-        var query=new Query(term.strip(),offering,status,Sort.valueOf(sort),direction.equals("DESC"),size);
+        var query=new Query(term.strip(),offering,offeringCode.strip(),status,Sort.valueOf(sort),direction.equals("DESC"),size);
         return jdbc.read(c->dao.list(c,role,actor.id(),query,page));
     }
     public Row detail(AuthUser actor,Scope role,long offering,long student) throws SQLException {

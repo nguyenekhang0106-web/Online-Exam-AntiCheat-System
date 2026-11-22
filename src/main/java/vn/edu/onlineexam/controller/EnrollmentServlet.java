@@ -27,7 +27,7 @@ public final class EnrollmentServlet extends HttpServlet {
         var actor=(AuthUser)req.getAttribute("authenticatedUser");
         try{
             if(path.endsWith("/enrollments")){
-                req.setAttribute("result",service.search(actor,role,val(req,"q",""),Long.parseLong(val(req,"offering","0")),
+                req.setAttribute("result",service.search(actor,role,val(req,"q",""),Long.parseLong(val(req,"offering","0")),val(req,"offeringCode",""),
                         val(req,"status",""),val(req,"sort","enrolled"),val(req,"direction","DESC"),
                         Integer.parseInt(val(req,"page","1")),Integer.parseInt(val(req,"size","20"))));
                 view(req,res,"list");

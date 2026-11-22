@@ -31,11 +31,21 @@
 <div class="filter-card">
   <form id="filters" method="get" class="filters">
     <label>Mã, tên hoặc email sinh viên
-      <input name="q" maxlength="254" value="<%=Html.escape(q.keyword())%>">
+      <input list="student-terms" name="q" maxlength="254" value="<%=Html.escape(q.keyword())%>">
     </label>
-    <label>ID lớp học phần (0 = tất cả)
-      <input name="offering" type="number" min="0" value="<%=q.offering()%>">
+    <datalist id="student-terms">
+      <% for(String term:d.suggestions()){ %><option value="<%=Html.escape(term)%>"></option><% } %>
+    </datalist>
+    <% String selectedCode=q.offeringCode();
+       if(q.offering()>0 && selectedCode.isEmpty()){
+         for(var hint:d.offeringHints())if(hint.id()==q.offering())selectedCode=hint.code();
+       } %>
+    <label>Mã lớp học phần
+      <input list="offering-codes" name="offeringCode" maxlength="100" placeholder="Tất cả" value="<%=Html.escape(selectedCode)%>">
     </label>
+    <datalist id="offering-codes">
+      <% for(var hint:d.offeringHints()){ %><option value="<%=Html.escape(hint.code())%>" label="<%=Html.escape(hint.label())%>"></option><% } %>
+    </datalist>
     <label>Trạng thái
       <select name="status">
         <option value="">Tất cả</option>

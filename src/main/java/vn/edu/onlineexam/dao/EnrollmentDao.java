@@ -27,8 +27,25 @@ public final class EnrollmentDao {
     public EnrollmentPage list(Connection c,Scope role,long actor,Query q,int requested) throws SQLException {
         var args=new ArrayList<Object>();
         String where=FROM+"WHERE "+scope(role,actor,args);
+        var hints=new LinkedHashMap<Long,OfferingHint>();
+        String codeExpr="CONCAT(s.subject_code,'-',o.id)";
+        try(var p=c.prepareStatement("SELECT DISTINCT o.id,"+codeExpr+",s.subject_name,k.class_code,o.academic_year,o.semester"+where+" ORDER BY 2")){
+            bind(p,args);
+            try(var r=p.executeQuery()){while(r.next()){
+                long id=r.getLong(1);
+                hints.put(id,new OfferingHint(id,r.getString(2),String.join(" · ",r.getString(3),r.getString(4),r.getString(5),"Kỳ "+r.getString(6))));
+            }}
+        }
+        if(!q.offeringCode().isEmpty()){where+=" AND "+codeExpr+"=?";args.add(q.offeringCode());}
         if(q.offering()>0){where+=" AND e.offering_id=?";args.add(q.offering());}
         if(!q.status().isEmpty()){where+=" AND e.status=?";args.add(q.status());}
+        var terms=new TreeSet<String>();
+        try(var p=c.prepareStatement("SELECT DISTINCT u.user_code,u.full_name,u.email"+where)){
+            bind(p,args);
+            try(var r=p.executeQuery()){while(r.next()){
+                for(int i=1;i<=3;i++){String value=r.getString(i);if(value!=null && !value.isBlank())terms.add(value);}
+            }}
+        }
         if(!q.keyword().isEmpty()){
             String term="%"+q.keyword().replace("!","!!").replace("%","!%").replace("_","!_")+"%";
             where+=" AND (u.user_code LIKE ? ESCAPE '!' OR u.full_name LIKE ? ESCAPE '!' OR u.email LIKE ? ESCAPE '!')";
@@ -41,7 +58,7 @@ public final class EnrollmentDao {
         String order=" ORDER BY "+q.sort().column+(q.descending()?" DESC":" ASC")+",e.offering_id,e.student_id LIMIT ? OFFSET ?";
         var rows=new ArrayList<Row>();
         try(var p=c.prepareStatement(FIELDS+where+order)){bind(p,args);try(var r=p.executeQuery()){while(r.next())rows.add(row(r));}}
-        return new EnrollmentPage(List.copyOf(rows),total,page,pages,q);
+        return new EnrollmentPage(List.copyOf(rows),total,page,pages,q,List.copyOf(terms),List.copyOf(hints.values()));
     }
     public Row detail(Connection c,Scope role,long actor,long offering,long student) throws SQLException {
         var args=new ArrayList<Object>(List.of(offering,student));
@@ -59,6 +76,19 @@ public final class EnrollmentDao {
         return new Choices(options(c,"SELECT o.id,CONCAT('#',o.id,' · ',s.subject_code,' · ',k.class_code,' · ',o.academic_year,' / ',o.semester) "
                 +"FROM course_offerings o JOIN subjects s ON s.id=o.subject_id JOIN classes k ON k.id=o.class_id WHERE o.status='ACTIVE' AND s.status='ACTIVE' ORDER BY s.subject_code,o.id"),
                 options(c,"SELECT u.id,CONCAT(u.full_name,' · ',COALESCE(u.user_code,u.email))"+STUDENTS+" ORDER BY u.full_name,u.id"));
+    }
+    public Map<String,String> classCandidates(Connection c,long classId)throws SQLException{
+        var result=new LinkedHashMap<String,String>();
+        String sql="SELECT u.user_code,u.full_name"+STUDENTS+" AND u.user_code IS NOT NULL AND u.user_code<>'' AND NOT EXISTS (SELECT 1 FROM class_students cs WHERE cs.class_id=? AND cs.student_id=u.id) ORDER BY u.user_code";
+        try(var p=c.prepareStatement(sql)){p.setLong(1,classId);try(var r=p.executeQuery()){while(r.next())result.put(r.getString(1),r.getString(2));}}
+        return result;
+    }
+    public long studentByCode(Connection c,String code)throws SQLException{
+        try(var p=c.prepareStatement("SELECT id FROM users WHERE user_code=? FOR UPDATE")){
+            p.setString(1,code);
+            try(var r=p.executeQuery()){if(r.next())return r.getLong(1);}
+        }
+        throw new IllegalArgumentException("Không tìm thấy mã sinh viên.");
     }
     public boolean eligibleStudent(Connection c,long student) throws SQLException {
         try(var p=c.prepareStatement("SELECT u.id"+STUDENTS+" AND u.id=? FOR UPDATE")){
