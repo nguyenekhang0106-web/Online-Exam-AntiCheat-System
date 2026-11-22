@@ -31,10 +31,15 @@
 <div class="filter-card">
   <form id="filters" class="filters" method="get">
     <label>Môn, lớp hoặc giảng viên
-      <input name="q" maxlength="200" value="<%=Html.escape(q.keyword())%>">
+      <input list="offering-terms" name="q" maxlength="200" value="<%=Html.escape(q.keyword())%>">
     </label>
-    <label>ID môn học <small>0 để xem tất cả</small>
-      <input type="number" min="0" name="subject" value="<%=q.subjectId()%>">
+    <datalist id="offering-terms">
+      <% for(String term:result.suggestions()){ %><option value="<%=Html.escape(term)%>"></option><% } %>
+    </datalist>
+    <label>Mã môn
+      <select name="subject"><option value="0">Tất cả</option>
+        <% for(var opt:result.subjectOptions()){ %><option value="<%=opt.id()%>" <%=q.subjectId()==opt.id()?"selected":""%>><%=Html.escape(opt.label())%></option><% } %>
+      </select>
     </label>
     <label>Trạng thái
       <select name="status">

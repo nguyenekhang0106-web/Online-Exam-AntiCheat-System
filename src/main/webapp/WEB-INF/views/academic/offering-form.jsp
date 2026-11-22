@@ -42,8 +42,9 @@
         </label>
       </div>
       <div class="form-grid-2">
-        <label>Năm học *<input required maxlength="9" name="year" placeholder="2026-2027"></label>
-        <label>Học kỳ *<input required maxlength="20" name="semester" placeholder="1"></label>
+        <label>Năm học *<select required name="year"><option value="">Chọn năm học</option>
+          <% for(String y:vn.edu.onlineexam.model.AcademicYear.options(null)){ %><option><%=y%></option><% } %></select></label>
+        <label>Học kỳ *<select required name="semester"><option value="">Chọn học kỳ</option><option value="1">Học kỳ I</option><option value="2">Học kỳ II</option><option value="HE">Học kỳ Hè</option></select></label>
       </div>
     <% } else { %>
       <p class="alert alert-info"><%=Html.escape(r.subject())%> · <%=Html.escape(r.schoolClass())%></p>

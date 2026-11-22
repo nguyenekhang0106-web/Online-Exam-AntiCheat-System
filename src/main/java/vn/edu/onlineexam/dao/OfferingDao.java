@@ -28,6 +28,18 @@ public final class OfferingDao {
     public OfferingPage search(Connection c,Scope role,long actor,Query q,int requested) throws SQLException {
         var args=new ArrayList<Object>();
         String where=FROM+"WHERE "+scope(role,args,actor);
+        var codes=new LinkedHashMap<Long,String>();
+        var terms=new TreeSet<String>();
+        String choices="SELECT DISTINCT s.id,s.subject_code,s.subject_name,k.class_code,k.class_name,u.full_name,o.status"+where+" ORDER BY s.subject_code";
+        try(var p=c.prepareStatement(choices)){
+            bind(p,args);
+            try(var r=p.executeQuery()){while(r.next()){
+                long subject=r.getLong(1);
+                codes.put(subject,r.getString(2));
+                if((q.subjectId()==0 || subject==q.subjectId()) && (q.status().isEmpty() || q.status().equals(r.getString(7))))
+                    for(int col=2;col<=6;col++)terms.add(r.getString(col));
+            }}
+        }
         if(q.subjectId()>0){where+=" AND s.id=?";args.add(q.subjectId());}
         if(!q.status().isEmpty()){where+=" AND o.status=?";args.add(q.status());}
         if(!q.keyword().isEmpty()){
@@ -43,7 +55,8 @@ public final class OfferingDao {
         args.add(q.size());args.add((page-1L)*q.size());
         var result=new ArrayList<Row>();
         try(var p=c.prepareStatement(sql)){bind(p,args);try(var r=p.executeQuery()){while(r.next()) result.add(row(r));}}
-        return new OfferingPage(List.copyOf(result),total,page,pages,q);
+        return new OfferingPage(List.copyOf(result),total,page,pages,q,
+                codes.entrySet().stream().map(e->new Option(e.getKey(),e.getValue())).toList(),List.copyOf(terms));
     }
     public Row detail(Connection c,Scope role,long actor,long id) throws SQLException {
         var args=new ArrayList<Object>();args.add(id);

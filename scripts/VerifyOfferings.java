@@ -16,7 +16,7 @@ class VerifyOfferings {
         var form=admin.send(create,null);
         check(form.statusCode()==200,"creation form");
         String token=AcceptAuth.csrf(form.body());
-        String fields="csrf="+token+"&schoolClass=1&teacher="+teacherId+"&semester="+AcceptAuth.enc("<1>")+"&year=2026-2027";
+        String fields="csrf="+token+"&schoolClass=1&teacher="+teacherId+"&semester=1&year=2026-2027";
         check(admin.send(create,"").statusCode()==403 && admin.send(create,"csrf=invalid").statusCode()==403,"CSRF");
         check(admin.send(create,fields).statusCode()==400,"required field");
         for(long invalid:new long[]{archived,999999}) check(admin.send(create,fields+"&subject="+invalid).statusCode()==409,"invalid subject");
@@ -26,7 +26,8 @@ class VerifyOfferings {
         var reply=admin.send(create,input);check(reply.statusCode()==303,"create");
         String detail=reply.headers().firstValue("Location").orElseThrow();
         long id=Long.parseLong(detail.substring(detail.lastIndexOf('=')+1));
-        check(admin.send(detail,null).body().contains("&lt;1&gt;"),"escaped semester");
+        check(admin.send(create,input.replace("semester=1","semester=invalid")).statusCode()==400,"invalid semester");
+        check(admin.send(create,input.replace("2026-2027","2026-2028")).statusCode()==400,"nonconsecutive academic year");
         check(admin.send(create,input).statusCode()==303,"schema permits identical offerings");
         check(admin.send(base+"?subject="+subject+"&size=1&page=2&status=ACTIVE",null).body().contains("Trang 2 / 3"),"pagination");
         check(admin.send(base+"?q=%25",null).body().contains("0 lớp học phần"),"literal search");

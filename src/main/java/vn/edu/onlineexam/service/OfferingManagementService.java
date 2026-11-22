@@ -45,6 +45,8 @@ public final class OfferingManagementService {
     public long create(AuthUser actor,String ref,long subject,long schoolClass,long teacher,String rawYear,String rawSemester) throws SQLException {
         allow(actor,Scope.ADMIN);id(subject);id(schoolClass);id(teacher);
         String year=required(rawYear,9),semester=required(rawSemester,20);
+        vn.edu.onlineexam.model.AcademicYear.validate(year);
+        if(!java.util.Set.of("1","2","HE").contains(semester))throw new IllegalArgumentException("Học kỳ không hợp lệ.");
         return write(actor,ref,c->{
             if(!dao.eligibleParents(c,subject,schoolClass)) throw new Conflict("Môn và lớp hành chính phải tồn tại và đang hoạt động.");
             if(!dao.teacher(c,teacher)) throw new Conflict("Giảng viên phải đang hoạt động và có vai trò TEACHER.");
