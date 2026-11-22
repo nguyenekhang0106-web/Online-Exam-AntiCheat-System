@@ -68,7 +68,34 @@ public final class ExamService {
     }
     public List<Map<String,Object>> subjects(Access a)throws SQLException{return session(a,TEACHER,c->QuestionCatalogDao.subjects(c,null));}
     public List<Map<String,Object>> policies(Access a)throws SQLException{return session(a,TEACHER,c->exams.policies(c,a.actor().id()));}
-    public List<Map<String,Object>> calendar(Access a)throws SQLException{return session(a,Set.of("STUDENT"),c->assignments.schedule(c,null,a.actor().id()));}
+    public List<Map<String,Object>> calendar(Access a)throws SQLException{
+        return session(a,Set.of("STUDENT"),c->{
+            var slots=assignments.schedule(c,null,a.actor().id());
+            markCalendarConflicts(slots);
+            return slots;
+        });
+    }
+
+    // schedule() returns this student's windows in ascending opens_at order.
+    static void markCalendarConflicts(List<Map<String,Object>> slots){
+        var active=new ArrayList<Map<String,Object>>();
+        for(var slot:slots){
+            var conflicts=new LinkedHashMap<Long,String>();
+            slot.put("conflicts",conflicts);
+            if("ENDED".equals(slot.get("window_state")))continue;
+            var start=(LocalDateTime)slot.get("opens_at");
+            active.removeIf(previous -> !((LocalDateTime)previous.get("closes_at")).isAfter(start));
+            for(var previous:active){
+                long exam=number(slot,"exam_id"),other=number(previous,"exam_id");
+                if(exam==other)continue;
+                conflicts.put(other,(String)previous.get("title"));
+                @SuppressWarnings("unchecked")
+                var opposite=(Map<Long,String>)previous.get("conflicts");
+                opposite.put(exam,(String)slot.get("title"));
+            }
+            active.add(slot);
+        }
+    }
     public Detail detail(Access a,long id,String difficulty,String bank,String topic)throws SQLException{
         return session(a,STAFF,c->{
             var e=owned(c,a,id);long subject=number(e,"subject_id"),actor=a.actor().id();

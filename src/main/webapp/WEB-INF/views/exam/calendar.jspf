@@ -15,6 +15,15 @@
       Ghi đè của phân công: <strong><%=escape(slot.get("max_attempts_override"))%></strong>.
     </p>
     <% if ("STUDENT".equals(request.getAttribute("roleLabel"))) { %>
+      <% var conflicts=(Map<Long,String>)slot.get("conflicts");
+         if(conflicts!=null && !conflicts.isEmpty()){ %>
+        <aside class="schedule-conflict">
+          <strong>Trùng thời gian mở thi</strong>
+          <ul><% for(var other:conflicts.entrySet()){ %>
+            <li><%=escape(other.getValue())%> (đề #<%=other.getKey()%>)</li>
+          <% } %></ul>
+        </aside>
+      <% } %>
       <a class="btn btn-primary btn-sm" href="attempts?action=start&amp;exam=<%=slot.get("exam_id")%>">Kiểm tra quyền vào thi</a>
     <% } %>
   </article>
