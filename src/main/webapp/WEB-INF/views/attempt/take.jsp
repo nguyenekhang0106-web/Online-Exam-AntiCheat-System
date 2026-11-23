@@ -86,7 +86,7 @@
 <% } else { %>
 <div class="card form-card">
   <h1><%=escape(p.title())%></h1>
-  <p class="alert alert-info">Lượt thi đã kết thúc.</p>
+  <p class="alert alert-info"><%="FORCED_SUBMITTED".equals(p.state())?"Lượt thi đã kết thúc theo ngưỡng cảnh báo. Hệ thống đã chấm các đáp án lưu thành công.":"Lượt thi đã kết thúc."%></p>
   <a class="btn btn-primary" href="attempts">Xem kết quả</a>
 </div>
 <% } %>

@@ -50,6 +50,15 @@
     </fieldset>
   </form>
 </div>
+<form method="post" class="card stack-form">
+  <%@ include file="keys.jspf" %>
+  <h2>Kết thúc lượt theo cảnh báo</h2>
+  <label><input type="checkbox" name="enforced" <%="1".equals(e.get("enforced"))?"checked":""%>> Tự động kết thúc lượt thi</label>
+  <label>Tổng cảnh báo để kết thúc<input type="number" name="limit" min="1" value="<%=e.get("warn_limit")==null?"":escape(e.get("warn_limit"))%>"></label>
+  <label>Điểm trừ<input type="number" name="penalty" min="0" step="0.01" value="<%=e.get("penalty")==null?"0":escape(e.get("penalty"))%>"></label>
+  <p>Mỗi lần vượt giới hạn của một quy tắc tạo thêm một cảnh báo. Khi đạt tổng đã chọn, hệ thống chấm đáp án đã lưu và trừ điểm, thấp nhất là 0.</p>
+  <button name="action" value="enforcement">Lưu quy định</button>
+</form>
 <% var policyOptions=(List<Map<String,Object>>)request.getAttribute("policies");
    for(var template:policyOptions){ if(!Objects.equals(e.get("policy_id"),template.get("id")))continue; %>
 <details class="card">

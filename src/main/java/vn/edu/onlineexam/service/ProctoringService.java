@@ -17,7 +17,8 @@ public final class ProctoringService {
         if(a==null || a.actor()==null || !roles.contains(a.role()) || !a.actor().roles().contains(a.role())
             || !Long.valueOf(a.actor().id()).equals(auth.active(c,a.sessionRef())) || !auth.roles(c,a.actor().id()).contains(a.role()))throw new SecurityException();
     }
-    public boolean receive(Access a,long attempt,String key,String code,LocalDateTime occurred)throws SQLException{
+    public record Receipt(boolean created,boolean forced){}
+    public Receipt receive(Access a,long attempt,String key,String code,LocalDateTime occurred)throws SQLException{
         if(attempt<=0 || key==null || !UUID.fromString(key).toString().equals(key) || code==null || !CODES.contains(code)
             || occurred!=null && (occurred.getNano()%1000000!=0 || occurred.getYear()<1000 || occurred.getYear()>9999))throw new IllegalArgumentException();
         return jdbc.transaction(c->{
@@ -28,21 +29,34 @@ public final class ProctoringService {
             if(!previous.isEmpty()){
                 var event=previous.getFirst();
                 if(!code.equals(event.get("event_code")) || !Objects.equals(occurred,event.get("client_occurred_at")))throw new IllegalStateException();
-                return false;
+                return new Receipt(false,"FORCED_SUBMITTED".equals(row.get("status")));
             }
-            if(!"IN_PROGRESS".equals(row.get("status")) || !new AttemptDao().now(c).isBefore((LocalDateTime)row.get("deadline_at")))throw new IllegalStateException();
+            var now=new AttemptDao().now(c);
+            if(!"IN_PROGRESS".equals(row.get("status")) || !now.isBefore((LocalDateTime)row.get("deadline_at")))throw new IllegalStateException();
             String policy=switch(code){case "WINDOW_BLUR","TAB_HIDDEN"->"focus_policy";case "FULLSCREEN_EXIT"->"fullscreen_policy";case "PASTE_ATTEMPT"->"paste_policy";default->null;};
             if(policy!=null && !Set.of("true","1").contains(String.valueOf(row.get(policy))))throw new IllegalStateException();
+            if("1".equals(row.get("enforcement_enabled")))new AttemptService(jdbc).entitled(c,row,a.actor().id(),now);
             if(dao.full(c,attempt))throw new Limited();
             dao.append(c,attempt,key,code,occurred);
             String limitKey=switch(code){case "TAB_HIDDEN" -> "max_tabs"; case "FULLSCREEN_EXIT" -> "max_exits"; default -> null;};
-            if(limitKey!=null && eligible((LocalDateTime)row.get("started_at"))){
+            boolean repeat="1".equals(row.get("enforcement_version"));
+            if(limitKey!=null && (repeat || eligible((LocalDateTime)row.get("started_at")))){
                 long limit;
                 try { limit=Long.parseLong(String.valueOf(row.get(limitKey))); }
-                catch(NumberFormatException missing){ return true; }
-                if(limit>=0) warnings.record(c,attempt,a.actor().id(),code,key,limit);
+                catch(NumberFormatException missing){ return new Receipt(true,false); }
+                if(limit>=0){
+                    long warning=warnings.record(c,attempt,a.actor().id(),code,key,limit,repeat);
+                    if(warning!=0 && repeat && "1".equals(row.get("enforcement_enabled"))
+                            && warnings.total(c,attempt)>=Integer.parseInt((String)row.get("warning_limit"))){
+                        var attempts=new AttemptDao();
+                        attempts.grade(c,row,now,"FORCED_SUBMITTED","PROCTORING_THRESHOLD",warning,
+                                new java.math.BigDecimal((String)row.get("penalty_points")));
+                        attempts.audit(c,null,"exam_attempts",attempt,"ATTEMPT_FORCED_SUBMIT");
+                        return new Receipt(true,true);
+                    }
+                }
             }
-            return true;
+            return new Receipt(true,false);
         });
     }
     private final ProctoringWarningDao warnings=new ProctoringWarningDao();
@@ -54,7 +68,8 @@ public final class ProctoringService {
         return jdbc.transaction(c->{
             current(c,access,Set.of("STUDENT"));
             var row=dao.lock(c,attempt,access.actor().id());
-            if(!eligible((LocalDateTime)row.get("started_at")) || !"IN_PROGRESS".equals(row.get("status"))
+            if("FORCED_SUBMITTED".equals(row.get("status")))return Map.of("terminal",true);
+            if((!"1".equals(row.get("enforcement_version")) && !eligible((LocalDateTime)row.get("started_at"))) || !"IN_PROGRESS".equals(row.get("status"))
                 || !new AttemptDao().now(c).isBefore((LocalDateTime)row.get("deadline_at")))return Map.of();
             if(ack==null)return warnings.claim(c,attempt);
             warnings.acknowledge(c,attempt,ack);

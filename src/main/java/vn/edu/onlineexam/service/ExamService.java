@@ -145,6 +145,25 @@ public final class ExamService {
             }
         });
     }
+    public void enforcement(Access a,long id,long stamp,boolean enabled,Integer limit,BigDecimal penalty)throws SQLException{
+        if(enabled){
+            if(limit==null || limit<1)throw new SelectionError("Tổng số cảnh báo phải là số nguyên dương.");
+            decimal(penalty,new BigDecimal("9999999.99"));
+        }
+        change(a,id,stamp,"DRAFT","EXAM_ENFORCEMENT",(c,e)->{
+            if(enabled && !exams.supportsWarnings(c,id))throw new SelectionError("Chọn chính sách theo dõi ẩn trang hoặc thoát toàn màn hình trước.");
+            if(enabled){
+                var pool=questions.items(c,id);
+                BigDecimal max=pool.stream().map(item->(BigDecimal)item.get("points")).reduce(BigDecimal.ZERO,BigDecimal::add);
+                if("RANDOM_PER_ATTEMPT".equals(e.get("selection_mode"))){
+                    validatePool(pool,Math.toIntExact(number(e,"question_count")));
+                    max=((BigDecimal)pool.getFirst().get("points")).multiply(BigDecimal.valueOf(number(e,"question_count")));
+                }
+                if(penalty.compareTo(max)>0)throw new SelectionError("Điểm trừ vượt điểm tối đa của lượt thi.");
+            }
+            exams.enforcement(c,id,enabled,enabled?limit:null,enabled?penalty:null);
+        });
+    }
     public void customizePolicy(Access a,long exam,long stamp,String name,boolean focus,int tabs,
                                 boolean fullscreen,int exits,boolean paste)throws SQLException{
         String label=name.strip();
@@ -174,6 +193,12 @@ public final class ExamService {
         for(var item:pool){
             questions.validate(c,number(e,"subject_id"),owner,number(item,"question_version_id"));
             total=total.add((BigDecimal)item.get("points"));
+        }
+        if("1".equals(e.get("enforced"))){
+            BigDecimal max="RANDOM_PER_ATTEMPT".equals(e.get("selection_mode"))?
+                ((BigDecimal)pool.getFirst().get("points")).multiply(BigDecimal.valueOf(number(e,"question_count"))):total;
+            if(!exams.supportsWarnings(c,number(e,"id")) || new BigDecimal((String)e.get("penalty")).compareTo(max)>0)
+                throw new SelectionError("Kiểm tra quy tắc giám sát và điểm trừ theo số câu thực nhận.");
         }
         if(total.signum()<=0 || !"ALL_OR_NOTHING".equals(e.get("grading_policy")))throw new IllegalStateException();
     }

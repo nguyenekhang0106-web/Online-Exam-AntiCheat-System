@@ -18,6 +18,10 @@ async function save(form) {
                     method: "POST", headers: {Accept: "application/json"},
                     body: new URLSearchParams(new FormData(form))
                 });
+                if (response.headers.get("X-Attempt-State") === "FORCED_SUBMITTED") {
+                    location.replace("attempts?action=take&id=" + encodeURIComponent(form.elements.id.value));
+                    return;
+                }
                 if (!response.ok || !response.headers.get("Content-Type")?.includes("application/json")) {
                     throw new Error(response.status === 409 ? "Dữ liệu đã thay đổi hoặc hết giờ. Hãy tải lại." : "Chưa lưu được. Kiểm tra kết nối và phiên đăng nhập.");
                 }

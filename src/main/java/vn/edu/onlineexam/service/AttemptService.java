@@ -12,7 +12,7 @@ public final class AttemptService {
     private final AuthDao auth=new AuthDao();
     private final AttemptDao dao=new AttemptDao();
     public AttemptService(JdbcUnitOfWork jdbc){this.jdbc=jdbc;}
-    public record Admission(String title,long previous,int used,Integer limit,long open,String message){}
+    public record Admission(String title,long previous,int used,Integer limit,long open,String message,String enforcement){}
     public record Item(Map<String,Object> question,List<Map<String,Object>> options){}
     public record Paper(long id,String title,String state,long seconds,List<Item> items,boolean focus,boolean fullscreen,boolean paste){}
     private static boolean policy(Map<String,Object> row,String key){return Set.of("true","1").contains(String.valueOf(row.get(key)));}
@@ -45,7 +45,16 @@ public final class AttemptService {
         }
         int next=attempts.isEmpty()?1:Math.toIntExact(num(attempts.getFirst(),"attempt_no")+1);
         if(next>Short.MAX_VALUE && open==0)message="Đã hết số thứ tự lượt thi.";
-        return new Context(new Admission((String)e.get("title"),previous,attempts.size(),limit,open,message),next,now,end,e,active.size()==1?active.getFirst():Map.of());
+        return new Context(new Admission((String)e.get("title"),previous,attempts.size(),limit,open,message,enforcementNotice(e)),next,now,end,e,active.size()==1?active.getFirst():Map.of());
+    }
+    private static String enforcementNotice(Map<String,Object> exam){
+        if(!"1".equals(exam.get("policy_version")))return "";
+        var rules=new ArrayList<String>();
+        if(policy(exam,"focus_policy"))rules.add("ẩn trang quá "+exam.get("tabs")+" lần");
+        if(policy(exam,"fullscreen_policy"))rules.add("thoát toàn màn hình quá "+exam.get("exits")+" lần");
+        if(rules.isEmpty())return "";
+        String notice="Mỗi lần "+String.join(" hoặc ",rules)+" tạo một cảnh báo. ";
+        return notice+("1".equals(exam.get("enforced"))?"Đạt "+exam.get("warn_limit")+" cảnh báo sẽ kết thúc lượt, chấm đáp án đã lưu và trừ "+exam.get("penalty")+" điểm (thấp nhất 0).":"Đề chỉ nhắc nhở, bạn được tiếp tục làm bài.");
     }
     public Admission preview(Access a,long exam)throws SQLException{return run(a,true,c->admission(c,exam,a.actor().id()).admission);}
     public long start(Access a,long exam,long expected)throws SQLException{
@@ -93,9 +102,16 @@ public final class AttemptService {
             return new Paper(id,(String)attempt.get("title"),state,seconds,items,policy(attempt,"monitor_focus"),policy(attempt,"monitor_fullscreen"),policy(attempt,"monitor_paste"));
         });
     }
+    public static final class ForcedSubmission extends IllegalStateException {
+        public final Paper paper;
+        ForcedSubmission(long id,String title){
+            paper=new Paper(id,title,"FORCED_SUBMITTED",0,List.of(),false,false,false);
+        }
+    }
     public long save(Access a,long id,long question,long revision,Set<Long> selected)throws SQLException{
         return run(a,true,c->{
             var attempt=dao.lock(c,id,a.actor().id());var now=dao.now(c);
+            if("FORCED_SUBMITTED".equals(attempt.get("status")))throw new ForcedSubmission(id,(String)attempt.get("title"));
             if(!"IN_PROGRESS".equals(attempt.get("status")) || expired(attempt,now))throw new IllegalStateException("Đã hết thời gian lưu bài.");
             entitled(c,attempt,a.actor().id(),now);
             var item=dao.questions(c,id).stream().filter(q->num(q,"id")==question).findFirst().orElseThrow();
@@ -113,7 +129,7 @@ public final class AttemptService {
     public void submit(Access a,long id,boolean timeoutOnly)throws SQLException{
         run(a,true,c->{
             long student=a.actor().id();var attempt=dao.lock(c,id,student);var now=dao.now(c);
-            if(Set.of("SUBMITTED","AUTO_SUBMITTED").contains(attempt.get("status")))return null;
+            if(Set.of("SUBMITTED","AUTO_SUBMITTED","FORCED_SUBMITTED").contains(attempt.get("status")))return null;
             if(!"IN_PROGRESS".equals(attempt.get("status")))throw new IllegalStateException("Trạng thái lượt thi không cho phép nộp.");
             boolean timeout=expired(attempt,now);if(timeoutOnly && !timeout)throw new IllegalStateException("Lượt thi vẫn còn thời gian.");if(!timeout)entitled(c,attempt,student,now);
             finish(c,attempt,student,now,timeout);return null;

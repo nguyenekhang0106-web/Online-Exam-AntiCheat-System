@@ -15,7 +15,7 @@ public final class AttemptDao extends QuestionCatalogDao {
         try(var p=c.prepareStatement("SELECT UTC_TIMESTAMP(3)");var r=p.executeQuery()){r.next();return r.getObject(1,LocalDateTime.class);}
     }
     public Map<String,Object> exam(Connection c,long id)throws SQLException{
-        return one(c,"SELECT id,title,status,max_attempts,duration_minutes,grading_policy,policy_snapshot_json,shuffle_questions,shuffle_options FROM exams WHERE id=? FOR UPDATE",id);
+        return one(c,"SELECT id,title,status,policy_snapshot_json->>'$.max_tab_switches' tabs,policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,policy_snapshot_json->>'$.max_fullscreen_exits' exits,policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,policy_snapshot_json->>'$.enforcement.version' policy_version,policy_snapshot_json->>'$.enforcement.enabled' enforced,policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,policy_snapshot_json->>'$.enforcement.penalty_points' penalty,max_attempts,duration_minutes,grading_policy,policy_snapshot_json,shuffle_questions,shuffle_options FROM exams WHERE id=? FOR UPDATE",id);
     }
     public List<Map<String,Object>> windows(Connection c,long exam,long student)throws SQLException{
         var personal=rows(c,"SELECT id grant_id,opens_at,closes_at,max_attempts_override,'PERSONAL' scope FROM exam_student_assignments WHERE exam_id=? AND student_id=? FOR UPDATE",exam,student);
@@ -127,6 +127,9 @@ public final class AttemptDao extends QuestionCatalogDao {
         update(c,"UPDATE exam_attempts SET last_saved_at=? WHERE id=?",now,attempt);
     }
     public void grade(Connection c,Map<String,Object> attempt,LocalDateTime now,boolean timedOut)throws SQLException{
+        grade(c,attempt,now,timedOut?"AUTO_SUBMITTED":"SUBMITTED",timedOut?"TIMEOUT":"STUDENT_SUBMIT",null,BigDecimal.ZERO);
+    }
+    public void grade(Connection c,Map<String,Object> attempt,LocalDateTime now,String status,String reason,Long warning,BigDecimal penalty)throws SQLException{
         long id=num(attempt,"id");
         if(!"ALL_OR_NOTHING".equals(attempt.get("grading_policy")))throw new IllegalStateException("Chưa có quy tắc chấm cho lượt này.");
         var items=rows(c,"""
@@ -150,9 +153,14 @@ public final class AttemptDao extends QuestionCatalogDao {
             max=max.add(points);total=total.add(award);
         }
         if(max.signum()<=0)throw new IllegalStateException("Lượt thi thiếu điểm tối đa.");
+        var raw=total;
+        total=raw.subtract(penalty).max(BigDecimal.ZERO);
         var percent=total.movePointRight(2).divide(max,2,java.math.RoundingMode.HALF_UP);
-        update(c,"UPDATE exam_attempts SET status=?,submit_reason=?,submitted_at=?,graded_at=?,total_score=?,max_score=?,percentage=?,passed=? WHERE id=? AND status='IN_PROGRESS'",
-            timedOut?"AUTO_SUBMITTED":"SUBMITTED",timedOut?"TIMEOUT":"STUDENT_SUBMIT",now,now,total,max,percent,percent.compareTo((BigDecimal)attempt.get("pass_percentage"))>=0,id);
+        try(var result=c.prepareStatement("UPDATE exam_attempts SET raw_score=?,penalty_score=?,trigger_warning_id=?,status=?,submit_reason=?,submitted_at=?,graded_at=?,total_score=?,max_score=?,percentage=?,passed=? WHERE id=? AND status='IN_PROGRESS'")){
+            Object[] values={raw,penalty,warning,status,reason,now,now,total,max,percent,percent.compareTo((BigDecimal)attempt.get("pass_percentage"))>=0,id};
+            for(int i=0;i<values.length;i++)result.setObject(i+1,values[i]);
+            if(result.executeUpdate()!=1)throw new IllegalStateException("Trạng thái lượt thi đã thay đổi.");
+        }
     }
     public List<Map<String,Object>> history(Connection c,String role,long actor)throws SQLException{
         String release=role.equals("STUDENT")?"""
@@ -168,9 +176,9 @@ public final class AttemptDao extends QuestionCatalogDao {
         String scope=switch(role){case "ADMIN","TEACHER"->"e.created_by=?";case "STUDENT"->"a.student_id=?";default->throw new SecurityException();};
         String sql="""
             WITH scored AS (SELECT a.id,a.exam_id,a.student_id,a.attempt_no,a.status,a.deadline_at,a.started_at,a.submitted_at,e.title,a.total_score,a.max_score,a.percentage,a.passed,
-            (a.graded_at IS NOT NULL AND a.status IN ('SUBMITTED','AUTO_SUBMITTED')) eligible,
+            (a.graded_at IS NOT NULL AND a.status IN ('SUBMITTED','AUTO_SUBMITTED','FORCED_SUBMITTED')) eligible,
             """+release+"""
-             visible,ROW_NUMBER() OVER(PARTITION BY e.id,a.student_id ORDER BY (a.graded_at IS NOT NULL AND a.status IN ('SUBMITTED','AUTO_SUBMITTED')) DESC,
+             visible,ROW_NUMBER() OVER(PARTITION BY e.id,a.student_id ORDER BY (a.graded_at IS NOT NULL AND a.status IN ('SUBMITTED','AUTO_SUBMITTED','FORCED_SUBMITTED')) DESC,
              CASE WHEN e.attempt_score_policy='HIGHEST' THEN a.total_score END DESC,
              CASE WHEN e.attempt_score_policy='LATEST' THEN a.attempt_no END DESC,a.attempt_no) ranking
              FROM exam_attempts a JOIN exams e ON e.id=a.exam_id WHERE

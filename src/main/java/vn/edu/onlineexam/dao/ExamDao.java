@@ -17,7 +17,7 @@ public final class ExamDao extends QuestionCatalogDao {
     public Map<String,Object> exam(Connection c,long id,boolean lock) throws SQLException {
         // Acquire the shared editing lock before reading the latest committed audit stamp.
         if(lock)one(c,"SELECT id FROM exams WHERE id=? FOR UPDATE",id);
-        return one(c,"SELECT e.*,s.subject_name,"+STAMP+" AS stamp FROM exams e JOIN subjects s ON s.id=e.subject_id WHERE e.id=?",id);
+        return one(c,"SELECT e.*,e.policy_snapshot_json->>'$.enforcement.enabled' enforced,e.policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,e.policy_snapshot_json->>'$.enforcement.penalty_points' penalty,s.subject_name,"+STAMP+" AS stamp FROM exams e JOIN subjects s ON s.id=e.subject_id WHERE e.id=?",id);
     }
     public void audit(Connection c,long actor,long exam,String action) throws SQLException {
         update(c,"INSERT INTO audit_logs(actor_user_id,target_type,target_id,action_code) VALUES(?,'exams',?,?)",actor,exam,action);
@@ -31,12 +31,19 @@ public final class ExamDao extends QuestionCatalogDao {
     public void edit(Connection c,long exam,String title,int duration,int attempts,BigDecimal pass) throws SQLException {
         update(c,"UPDATE exams SET title=?,duration_minutes=?,max_attempts=?,pass_percentage=? WHERE id=?",title,duration,attempts,pass,exam);
     }
+    public void enforcement(Connection c,long exam,boolean enabled,Integer limit,BigDecimal penalty)throws SQLException{
+        update(c,"UPDATE exams SET policy_snapshot_json=JSON_SET(COALESCE(policy_snapshot_json,JSON_OBJECT()),'$.enforcement',JSON_OBJECT('version',1,'enabled',?,'warning_limit',?,'penalty_points',?)) WHERE id=?",enabled?1:0,limit,penalty,exam);
+    }
+    public boolean supportsWarnings(Connection c,long exam)throws SQLException{
+        return exists(c,"SELECT e.id FROM exams e JOIN proctoring_policies p ON p.id=e.policy_id WHERE e.id=? AND ((p.warn_on_focus_loss=1 AND p.max_tab_switches>=0) OR (p.require_fullscreen=1 AND p.max_fullscreen_exits>=0))",exam);
+    }
     public void transition(Connection c,long exam,String state) throws SQLException {
         if ("PUBLISHED".equals(state)) {
             // Preserve both exam configuration and the complete optional monitoring policy at publication.
             update(c,"""
                 UPDATE exams e LEFT JOIN proctoring_policies p ON p.id=e.policy_id SET e.status='PUBLISHED',e.published_at=UTC_TIMESTAMP(3),
-                e.policy_snapshot_json=JSON_OBJECT('duration_minutes',e.duration_minutes,'max_attempts',e.max_attempts,'pass_percentage',e.pass_percentage,
+                e.policy_snapshot_json=JSON_OBJECT('enforcement',COALESCE(e.policy_snapshot_json->'$.enforcement',JSON_OBJECT('version',1,'enabled',0)),
+                'duration_minutes',e.duration_minutes,'max_attempts',e.max_attempts,'pass_percentage',e.pass_percentage,
                 'grading_policy',e.grading_policy,'attempt_score_policy',e.attempt_score_policy,'result_release_mode',e.result_release_mode,
                 'answer_release_mode',e.answer_release_mode,'shuffle_questions',e.shuffle_questions,'shuffle_options',e.shuffle_options,
                 'policy_id',p.id,'policy_name',p.policy_name,'require_fullscreen',p.require_fullscreen,'warn_on_focus_loss',p.warn_on_focus_loss,

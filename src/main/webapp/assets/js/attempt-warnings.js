@@ -12,6 +12,7 @@
             if (document.visibilityState !== 'visible') return;
             const start = performance.now();
             const response = await post('claim', {});
+            if (response.headers.get('X-Attempt-State') === 'FORCED_SUBMITTED') { location.reload(); return; }
             if (response.status !== 200) return;
             const message = await response.text();
             const token = response.headers.get('X-Warning-Claim');

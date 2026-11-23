@@ -41,6 +41,11 @@ public final class ExamServlet extends HttpServlet {
                 else {
                     id=number(r,"id");long stamp=number(r,"stamp");
                     switch(action){
+                        case "enforcement" -> {
+                            boolean enabled="on".equals(p(r,"enforced"));
+                            service.enforcement(access,id,stamp,enabled,enabled?Integer.valueOf(p(r,"limit")):null,
+                                    enabled?new java.math.BigDecimal(p(r,"penalty")):null);
+                        }
                         case "customizePolicy" -> service.customizePolicy(access,id,stamp,p(r,"policyName"),"on".equals(p(r,"focus")),
                             Integer.parseInt(p(r,"tabs")),"on".equals(p(r,"fullscreen")),Integer.parseInt(p(r,"exits")),"on".equals(p(r,"paste")));
                         case "edit" -> service.edit(access,id,stamp,config(r));

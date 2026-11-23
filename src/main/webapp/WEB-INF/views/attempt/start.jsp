@@ -3,6 +3,7 @@
 <%@ include file="../exam/header.jspf" %>
 <%@ page import="vn.edu.onlineexam.service.AttemptService.*" %>
 <% var p=(Admission)request.getAttribute("admission"); %>
+<% if(!p.enforcement().isEmpty()){ %><p class="alert alert-info"><%=escape(p.enforcement())%></p><% } %>
 
 <a class="back-link" href="schedule">← Quay lại lịch thi</a>
 

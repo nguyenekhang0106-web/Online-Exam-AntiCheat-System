@@ -9,7 +9,10 @@ public final class ProctoringEventDao extends QuestionCatalogDao {
     public record Page(long count,List<Map<String,Object>> rows,List<Map<String,Object>> exams,List<Map<String,Object>> students){}
     public Map<String,Object> lock(Connection c,long attempt,long student)throws SQLException{
         return one(c,"""
-            SELECT a.status,a.started_at,a.deadline_at,e.policy_snapshot_json->>'$.max_tab_switches' max_tabs,e.policy_snapshot_json->>'$.max_fullscreen_exits' max_exits,e.policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,
+            SELECT a.id,a.exam_id,e.status exam_status,e.grading_policy,e.pass_percentage,e.policy_snapshot_json->>'$.enforcement.version' enforcement_version,
+            e.policy_snapshot_json->>'$.enforcement.warning_limit' warning_limit,
+            e.policy_snapshot_json->>'$.enforcement.penalty_points' penalty_points,
+            e.policy_snapshot_json->>'$.enforcement.enabled' enforcement_enabled,a.status,a.started_at,a.deadline_at,e.policy_snapshot_json->>'$.max_tab_switches' max_tabs,e.policy_snapshot_json->>'$.max_fullscreen_exits' max_exits,e.policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,
             e.policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,e.policy_snapshot_json->>'$.detect_paste' paste_policy
             FROM exam_attempts a JOIN exams e ON e.id=a.exam_id WHERE a.id=? AND a.student_id=? FOR UPDATE
             """,attempt,student);
@@ -56,7 +59,7 @@ public final class ProctoringEventDao extends QuestionCatalogDao {
         long count=((Number)one(c,"SELECT COUNT(*) n"+where,args.toArray()).get("n")).longValue();
         args.add(f.size);args.add((f.page-1L)*f.size);
         String sort=f.oldest?" ASC":" DESC";
-        var events=rows(c,"SELECT p.id,p.attempt_id,a.student_id,u.full_name,u.user_code,e.title,p.event_code,p.severity,p.server_received_at,p.client_occurred_at,p.detail_json->>'$.source' source,"+
+        var events=rows(c,"SELECT a.status attempt_state,a.raw_score,a.penalty_score,a.total_score,a.trigger_warning_id,(SELECT COUNT(*) FROM proctoring_warnings pw WHERE pw.attempt_id=a.id) warning_count,p.id,p.attempt_id,a.student_id,u.full_name,u.user_code,e.title,p.event_code,p.severity,p.server_received_at,p.client_occurred_at,p.detail_json->>'$.source' source,"+
             """
             e.policy_snapshot_json->>'$.policy_name' policy_name,
             e.policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,

@@ -19,6 +19,15 @@ public class ExamAttempt {
     private LocalDateTime lastSavedAt;
     private String status;
     private String submitReason;
+    private BigDecimal rawScore;
+    private BigDecimal penaltyScore;
+    private Long triggerWarningId;
+    public BigDecimal getRawScore(){return rawScore;}
+    public void setRawScore(BigDecimal score){rawScore=score;}
+    public BigDecimal getPenaltyScore(){return penaltyScore;}
+    public void setPenaltyScore(BigDecimal score){penaltyScore=score;}
+    public Long getTriggerWarningId(){return triggerWarningId;}
+    public void setTriggerWarningId(Long id){triggerWarningId=id;}
     private BigDecimal totalScore;
     private BigDecimal maxScore;
     private BigDecimal percentage;

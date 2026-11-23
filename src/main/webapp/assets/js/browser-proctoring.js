@@ -29,6 +29,7 @@
         try {
             const body = new URLSearchParams({...queue[0], attempt: form.elements.id.value, csrf: form.elements.csrf.value});
             const r = await fetch("proctoring/events", {method:"POST", body, signal:controller.signal, redirect:"manual"});
+            if (r.headers.get("X-Attempt-State") === "FORCED_SUBMITTED") { stop(); location.reload(); return; }
             if (r.status === 201 || r.status === 204) {
                 queue.shift(); failures = 0;
             } else if (r.status === 429) {

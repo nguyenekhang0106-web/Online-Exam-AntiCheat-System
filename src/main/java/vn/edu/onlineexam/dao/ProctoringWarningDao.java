@@ -4,19 +4,22 @@ import java.sql.*;
 import java.util.*;
 
 public final class ProctoringWarningDao extends QuestionCatalogDao {
-    public void record(Connection c,long attempt,long student,String code,String key,long limit) throws SQLException {
-        if(exists(c,"SELECT id FROM proctoring_warnings WHERE attempt_id=? AND rule_code=?",attempt,code)) return;
+    public long record(Connection c,long attempt,long student,String code,String key,long limit,boolean repeat) throws SQLException {
+        if(!repeat && exists(c,"SELECT id FROM proctoring_warnings WHERE attempt_id=? AND rule_code=?",attempt,code)) return 0;
         long count=((Number)one(c,"SELECT COUNT(*) n FROM proctoring_events WHERE attempt_id=? AND event_code=? AND detail_json->>'$.source'='BROWSER'",attempt,code).get("n")).longValue();
-        if(count<=limit) return;
+        if(count<=limit) return 0;
         String action=code.equals("TAB_HIDDEN")?"rời trang thi":"thoát toàn màn hình";
-        String body="Bạn đã "+action+" "+count+" lần. Giới hạn của đề là "+limit+" lần. Bạn có thể tiếp tục làm bài.";
+        String body="Bạn đã "+action+" "+count+" lần. Giới hạn của đề là "+limit+" lần.";
         long notification=insert(c,"INSERT INTO notifications(recipient_id,type,title,body,link_path,created_at) VALUES (?,'PROCTORING_WARNING','Nhắc nhở trong lượt thi',?,'/student/proctoring/warnings',UTC_TIMESTAMP(3))",student,body);
-        insert(c,"""
+        return insert(c,"""
             INSERT INTO proctoring_warnings(attempt_id,rule_code,source_event_id,observed_count,applied_limit,notification_id,created_at)
             SELECT attempt_id,event_code,id,?,?,?,UTC_TIMESTAMP(3) FROM proctoring_events WHERE attempt_id=? AND client_event_id=?
             """,count,limit,notification,attempt,key);
     }
 
+    public long total(Connection c,long attempt)throws SQLException {
+        return ((Number)one(c,"SELECT COUNT(*) n FROM proctoring_warnings WHERE attempt_id=?",attempt).get("n")).longValue();
+    }
     public Map<String,Object> claim(Connection c,long attempt) throws SQLException {
         var available=rows(c,"""
             SELECT w.id,n.body FROM proctoring_warnings w JOIN notifications n ON n.id=w.notification_id

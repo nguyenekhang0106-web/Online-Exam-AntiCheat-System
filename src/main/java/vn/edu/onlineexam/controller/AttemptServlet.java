@@ -49,6 +49,16 @@ public final class AttemptServlet extends HttpServlet {
             s.setStatus(303);s.setHeader("Location",location);
         }catch(NoSuchElementException e){s.sendError(404);}catch(SecurityException e){s.sendError(403);}
         catch(IllegalArgumentException e){s.sendError(400,"Dữ liệu không hợp lệ.");}
+        catch(AttemptService.ForcedSubmission closed){
+            s.setStatus(409);
+            s.setHeader("X-Attempt-State","FORCED_SUBMITTED");
+            if("application/json".equals(r.getHeader("Accept"))){
+                s.setContentType("application/json");s.getWriter().print("{\"state\":\"FORCED_SUBMITTED\"}");
+            }else{
+                r.setAttribute("paper",closed.paper);
+                r.getRequestDispatcher("/WEB-INF/views/attempt/take.jsp").forward(r,s);
+            }
+        }
         catch(IllegalStateException e){s.sendError(409,"Thao tác chưa thể thực hiện. Hãy kiểm tra lịch và tải lại lượt thi.");}
         catch(SQLException e){s.sendError(503);}
     }
