@@ -29,6 +29,7 @@
             case "EXPIRED":
             case "INVALIDATED":
             case "CANCELLED":
+            case "FORCED_SUBMITTED":
             case "AUTO_SUBMITTED":
                 return "badge badge-red";
             default:
