@@ -12,7 +12,7 @@ import vn.edu.onlineexam.util.*;
 class VerifyRoles {
     static void check(boolean ok, String label) { AcceptAuth.require(ok, label); }
     static final String route = "admin/users/roles";
-    static final String password = UUID.randomUUID().toString();
+    static final String password = Objects.requireNonNullElseGet(System.getenv("ATTEMPT_FIXTURE_PASSWORD"),()->UUID.randomUUID().toString());
     static AcceptAuth login(String email) throws Exception {
         var client = new AcceptAuth();
         var csrf = AcceptAuth.csrf(client.send("login", null).body());

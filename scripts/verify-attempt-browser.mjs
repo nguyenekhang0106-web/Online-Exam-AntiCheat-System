@@ -43,6 +43,15 @@ try{ await (async()=>{
     await evaluate("document.querySelector('input[name=email]').value='student@subject.invalid';document.querySelector('input[type=password]').value="+JSON.stringify(password)+";document.querySelector('form').requestSubmit()");
     await until(()=>evaluate("location.pathname.endsWith('/account')"),"student login");
     }
+    if(process.argv.includes("--force-review")){
+        await navigate("teacher/proctoring/reviews/detail?attempt="+id);
+        await until(()=>evaluate("document.body.textContent.includes('Điểm gốc / trừ / cuối')"),"teacher sees score breakdown");
+        for(const width of [390,1280]){
+            await call("Emulation.setDeviceMetricsOverride",{width,height:800,deviceScaleFactor:1,mobile:false});
+            if(!await evaluate("document.body.textContent.includes('Sự kiện #') && document.documentElement.scrollWidth<=innerWidth+1"))throw Error("Review layout overflow");
+        }
+        console.log("PASS teacher enforcement review in Edge 390/1280");return;
+    }
     await navigate("student/attempts?action=take&id="+id);
     const form="document.getElementById('q"+Number(question)+"')";
     const choice=n=>form+".querySelector('input[value=\""+Number(n)+"\"][name=option]')";
@@ -50,6 +59,23 @@ try{ await (async()=>{
     await until(()=>evaluate("document.readyState==='complete' && !!"+form),"paper");
     const confirmed=()=>evaluate("document.querySelector('#contact-status')?.textContent.includes('vừa xác nhận')");
     await until(confirmed,"server heartbeat on paper");
+    if(process.argv.includes("--force")){
+        await evaluate(form+".requestSubmit()");
+        await until(()=>evaluate(form+".querySelector('output').textContent==='Đã lưu'"),"saved before force");
+        for(const [width,count] of [[390,3],[1280,4]]){
+            await call("Emulation.setDeviceMetricsOverride",{width,height:800,deviceScaleFactor:1,mobile:false});
+            await until(()=>evaluate("document.querySelector('#attempt-warning')?.textContent.includes('"+count+" lần')"),"repeat warning "+count);
+        }
+        await call("Runtime.evaluate",{expression:"document.querySelector('#enter-fullscreen').click()",userGesture:true});
+        await until(()=>evaluate("!!document.fullscreenElement"),"enter fullscreen");
+        await evaluate("document.exitFullscreen();true");
+        const ended=()=>evaluate("document.body.textContent.includes('Lượt thi đã kết thúc theo ngưỡng') && !document.querySelector('.answer')");
+        await until(ended,"server forced finish");
+        await call("Page.reload");
+        await until(ended,"forced finish after reload");
+        console.log("PASS Edge repeated warning banners, save, fullscreen trigger and terminal reload 390/1280");
+        return;
+    }
     if(process.argv.includes("--contact-only"))return;
     if(process.argv.includes("--slow-submit")){
         let pending=0;

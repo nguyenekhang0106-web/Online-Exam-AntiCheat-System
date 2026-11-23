@@ -10,6 +10,7 @@
     [switch]$CatalogMysql,
     [switch]$ExamMysql,
     [switch]$AttemptMysql,
+    [switch]$VerifyRestart,
     [switch]$InteractivePasswords
 )
 $ErrorActionPreference = 'Stop'
@@ -108,7 +109,10 @@ try {
         elseif ($EnrollmentMysql) { $options += 'enrollments' }
         elseif ($OfferingMysql) { $options += 'offerings' }
         if ($ExamMysql) { $options += 'exams' }
-        if ($AttemptMysql) { $suite = 'VerifyAttempts'; $options = @("$Port") }
+        if ($AttemptMysql) {
+            $suite = 'VerifyAttempts'; $options = @("$Port")
+            if ($VerifyRestart) { $options += 'restart' }
+        }
         & "$env:JAVA_HOME/bin/java.exe" -cp $cp $suite @options
         if ($LASTEXITCODE) { throw 'Role acceptance failed' }
     }
