@@ -92,7 +92,7 @@
     long count=(Long)event.get("observations");
     String assessment=(String)event.get("assessment");
 %>
-<div class="event-card card <%=alreadyReviewed ? "reviewed" : "pending"%>">
+<div id="event-<%=eid%>" class="event-card card <%=alreadyReviewed ? "reviewed" : "pending"%>">
 <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
 <span class="badge badge-purple"><%=escape(code)%></span>
 <span class="badge"><%=escape(event.get("severity"))%></span>

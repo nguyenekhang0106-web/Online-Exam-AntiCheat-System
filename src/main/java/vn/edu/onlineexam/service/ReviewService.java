@@ -61,7 +61,7 @@ public final class ReviewService {
             long eventCount
     ) {}
 
-    public AttemptDetail attemptDetail(Access a, long attemptId,int page) throws SQLException {
+    public AttemptDetail attemptDetail(Access a, long attemptId,int page,Long eventId) throws SQLException {
         return jdbc.transaction(c -> {
             c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
             current(c, a, Set.of("TEACHER", "ADMIN"));
@@ -69,7 +69,7 @@ public final class ReviewService {
             var attempt = reviewDao.attemptForReview(c, attemptId, a.actor().id(), false);
             // Events for this attempt (all of them, paginated up to 200 for detail view)
             var eventFilter = new ProctoringEventDao.Filter(
-                    null, attemptId, null, null, null, null, null, page, 50, true, null, null);
+                    eventId, attemptId, null, null, null, null, null, page, 50, true, null, null);
             var eventPage = eventDao.history(c, a.actor().id(), eventFilter);
             var totals = eventDao.counts(c, eventPage.rows());
             for(var event:eventPage.rows()){

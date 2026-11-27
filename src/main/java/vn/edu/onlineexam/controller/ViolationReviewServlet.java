@@ -112,7 +112,7 @@ public final class ViolationReviewServlet extends HttpServlet {
         int page=Integer.parseInt(Objects.requireNonNullElse(req.getParameter("page"),"1"));
         if(page<1)throw new IllegalArgumentException();
         req.setAttribute("eventPage",page);
-        var detail = service.attemptDetail(access, attemptId,page);
+        var detail = service.attemptDetail(access, attemptId,page,longParam(req,"event"));
 
         req.setAttribute("detail", detail);
         req.getRequestDispatcher("/WEB-INF/views/proctoring/review-detail.jsp").forward(req, res);
