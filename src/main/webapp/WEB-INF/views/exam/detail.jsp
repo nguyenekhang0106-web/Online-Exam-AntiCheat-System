@@ -21,6 +21,7 @@
       <span class="badge badge-green">Điểm đạt <%=e.get("pass_percentage")%>%</span>
     </div>
   </div>
+  <% if(teacher){ %><a class="btn" href="<%=request.getContextPath()%>/teacher/proctoring/dashboard?examId=<%=e.get("id")%>">Giám sát cuộc thi</a><% } %>
   <% if(teacher && !"ARCHIVED".equals(e.get("status"))){ %>
   <div class="page-actions">
     <form method="post" style="margin:0">

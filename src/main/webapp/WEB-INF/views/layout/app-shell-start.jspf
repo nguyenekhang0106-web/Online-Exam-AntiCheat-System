@@ -87,6 +87,9 @@
         </a>
       </div>
 
+      <% if (uiTeacher) { %>
+      <a class="nav-link <%=uiPath.endsWith("/proctoring/dashboard") ? "is-active" : ""%>" href="<%=uiBase%>/proctoring/dashboard">Giám sát cuộc thi</a>
+      <% } %>
       <% if (uiAdmin || uiTeacher) { %>
       <div class="nav-group">
         <div class="nav-group-label">Đề &amp; Ngân hàng câu hỏi</div>

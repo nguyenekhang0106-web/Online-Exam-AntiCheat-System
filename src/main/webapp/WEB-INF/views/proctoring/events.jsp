@@ -17,7 +17,7 @@
 <%@ include file="../layout/app-shell-start.jspf" %>
 <% var f=(Filter)request.getAttribute("filter");
    var result=(Page)request.getAttribute("result"); %>
-<div class="page-header"><h1>Lịch sử giám sát</h1><% if("TEACHER".equals(request.getAttribute("roleLabel")) || "ADMIN".equals(request.getAttribute("roleLabel"))){ %><a href="reviews">Xem xét lượt thi</a><% } %> <% if("TEACHER".equals(request.getAttribute("roleLabel"))){ %><a href="warnings">Lịch sử nhắc nhở</a><% } %></div>
+<div class="page-header"><h1>Lịch sử giám sát</h1><% if("TEACHER".equals(request.getAttribute("roleLabel")) || "ADMIN".equals(request.getAttribute("roleLabel"))){ %><a href="reviews">Xem xét lượt thi</a><% } %> <% if("TEACHER".equals(request.getAttribute("roleLabel"))){ %><a href="dashboard">Giám sát cuộc thi</a><a href="warnings">Lịch sử nhắc nhở</a><% } %></div>
 <form class="card event-filter" method="get" id="event-filter">
 <label class="event-search">Tìm theo đề thi hoặc sinh viên
 <input type="search" name="q" list="event-search-options" autocomplete="off" placeholder="Nhập tên đề, mã hoặc họ tên sinh viên" value="<%=escape(f.query()==null?"":f.query())%>"></label>
