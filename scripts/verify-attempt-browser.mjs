@@ -1,6 +1,6 @@
 import {spawn} from "node:child_process";
 import {once} from "node:events";
-import {mkdtemp,readFile} from "node:fs/promises";
+import {mkdtemp,readFile,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {setTimeout as pause} from "node:timers/promises";
 
@@ -42,6 +42,95 @@ try{ await (async()=>{
     await until(()=>evaluate("!!document.querySelector('input[type=password]')"),"login form");
     await evaluate("document.querySelector('input[name=email]').value='student@subject.invalid';document.querySelector('input[type=password]').value="+JSON.stringify(password)+";document.querySelector('form').requestSubmit()");
     await until(()=>evaluate("location.pathname.endsWith('/account')"),"student login");
+    }
+    const dashboardMode=process.argv.find(arg=>arg.startsWith("--dashboard-check-"));
+    if(dashboardMode){
+        await navigate("teacher/proctoring/dashboard?examId="+id);
+        const has=(selector,text)=>evaluate("document.querySelector("+JSON.stringify(selector)+")?.textContent.includes("+JSON.stringify(text)+")");
+        await until(()=>has("#updated","UTC"),"dashboard summary");
+        const mode=dashboardMode.slice("--dashboard-check-".length);
+        const expected={legacy:"chế độ cũ",disabled:"đang tắt",random:"25/40 câu",multiple:"Lượt 3",empty:"Chưa có sinh viên",public:"Đề công khai"};
+        await until(()=>has(mode==="public"?"#summary":"#participants",expected[mode]),mode);
+        if(mode==="public"){
+            const label="<b>Fixture</b> & kiểm tra";
+            await until(()=>has("#participants",label),"literal fixture name");
+            if(await evaluate("!!document.querySelector('#participants td b')"))throw Error("fixture interpreted as markup");
+        }
+        if(mode==="multiple"){
+            const next="#events nav button:last-child";
+            await until(()=>evaluate("document.querySelector("+JSON.stringify(next)+")?.disabled===false"),"events second page available");
+            await evaluate("document.querySelector("+JSON.stringify(next)+").click()");
+            await until(()=>has("#events nav","Trang 2"),"event pagination");
+            await evaluate("document.querySelector('#filters [name=sort]').value='warnings';document.querySelector('#filters').requestSubmit()");
+            await until(()=>has("#events nav","Trang 1"),"sorting resets page");
+            await evaluate("document.querySelector('#filters [name=q]').value='absent-fixture';document.querySelector('#filters').requestSubmit()");
+            await until(()=>has("#participants","Chưa có sinh viên phù hợp"),"empty search");
+            await evaluate("document.querySelector('#filters [name=q]').value='';document.querySelector('#filters').requestSubmit()");
+            await until(()=>has("#participants","Lượt 3"),"search reset");
+            if(!await has("#participants","Lượt 1") || !await has("#participants","Lượt 2"))throw Error("missing attempt history");
+        }
+        console.log("PASS Edge dashboard "+mode);return;
+    }
+    if(process.argv.includes("--dashboard-live")){
+        const page="teacher/proctoring/dashboard";
+        const waitText=(selector,text)=>until(()=>evaluate("Array.from(document.querySelectorAll("+JSON.stringify(selector)+")).some(e=>e.textContent.includes("+JSON.stringify(text)+"))"),text);
+        const stage=async(name,action)=>{
+            const file=join("target","dashboard-"+id+"-"+name);
+            await until(()=>readFile(file,"utf8"),name+" fixture");
+            await action();
+            await writeFile(file+".ok","ok");
+        };
+        const refresh=()=>evaluate("document.querySelector('#refresh').click()");
+        await navigate("teacher/account");
+        await until(()=>evaluate("!!document.querySelector('a[href$=\"/proctoring/dashboard\"]')"),"menu");
+        await evaluate("document.querySelector('a[href$=\"/proctoring/dashboard\"]').click()");
+        await until(()=>evaluate("!!document.querySelector('#exam-choice') && document.querySelector('#reports').hidden"),"chooser");
+        const select=async value=>evaluate("document.querySelector('#exam-choice').value="+JSON.stringify(String(value))+";document.querySelector('#exam-choice').dispatchEvent(new Event('change'))");
+        await stage("assigned",async()=>{
+            await select(id);
+            await waitText("#participants tr","Chưa bắt đầu");
+        });
+        await stage("saved",async()=>{await refresh();await waitText("#participants tr","3/40 câu");});
+        await stage("warned",async()=>{await refresh();await waitText("#participants tr","2/3 cảnh báo");});
+        await stage("forced",async()=>{
+            await refresh();
+            await until(()=>evaluate("Array.from(document.querySelectorAll('#participants tbody tr')).some(r=>r.textContent.includes('Fixture 4') && r.textContent.includes('Buộc kết thúc') && r.textContent.includes('Điểm gốc: 3') && r.textContent.includes('Điểm trừ: 5') && r.textContent.includes('Điểm cuối: 0') && r.textContent.includes('Không áp dụng'))"),"forced score");
+        });
+        for(const width of [390,1280]){
+            await call("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:false});
+            if(!await evaluate("document.documentElement.scrollWidth<=innerWidth+1"))throw Error("dashboard overflow "+width);
+            const shot=await call("Page.captureScreenshot",{format:"png",captureBeyondViewport:true});
+            await writeFile(join("target","dashboard-"+width+".png"),Buffer.from(shot.data,"base64"));
+        }
+        await evaluate("document.querySelector('[name=status]').value='FORCED_SUBMITTED';document.querySelector('[name=status]').dispatchEvent(new Event('change',{bubbles:true}))");
+        await waitText("#participants tr","3/3 cảnh báo");
+        await refresh();await waitText("#participants tr","3/3 cảnh báo");
+        if(!await evaluate("document.querySelector('[name=status]').value==='FORCED_SUBMITTED'"))throw Error("refresh lost filter");
+        await evaluate("document.querySelector('#events tbody a').click()");
+        await until(()=>evaluate("location.hash && !!document.getElementById(location.hash.slice(1))"),"review anchored event");
+        await navigate(page+"?examId="+id);
+        await waitText("#participants tr","3/3 cảnh báo");
+        await call("Network.emulateNetworkConditions",{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
+        await refresh();await waitText("#participants","Thử lại");
+        await call("Network.emulateNetworkConditions",{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+        await evaluate("document.querySelector('#participants button').click()");
+        await waitText("#participants tr","3/3 cảnh báo");
+        // Test-only transport faults affect one panel while the others read the real server.
+        await evaluate("window.realDashboardFetch=window.fetch.bind(window)");
+        for (const [status,message] of [[400,"Bộ lọc"],[403,"quyền"],[404,"Không tìm thấy"],[500,"Máy chủ"],[503,"tạm thời"],[200,"không hợp lệ"]]){
+            await evaluate("window.fetch=(url,opts)=>String(url).includes('/dashboard/events?')?Promise.resolve(new Response('invalid',{status:"+status+",headers:{'Content-Type':'application/json'}})):window.realDashboardFetch(url,opts)");
+            await refresh();await waitText("#events p",message);await waitText("#participants tr","3/3 cảnh báo");
+        }
+        await evaluate("window.fetch=window.realDashboardFetch");
+        const other=await evaluate("Array.from(document.querySelector('#exam-choice').options).find(o=>o.value && o.value!==document.querySelector('#exam-choice').value).value");
+        await evaluate("window.fetch=async(url,opts)=>{if(String(url).includes('/dashboard/summary?examId="+other+"')){const res=await window.realDashboardFetch(url);await new Promise(r=>window.finishOld=r);return res;}return window.realDashboardFetch(url,opts)}");
+        await select(other);await until(()=>evaluate("typeof window.finishOld==='function'"),"held old response");
+        await select(id);await waitText("#participants tr","3/3 cảnh báo");await waitText("#updated","UTC");
+        await evaluate("window.finishOld();window.fetch=window.realDashboardFetch");await pause(100);
+        if(!await evaluate("!!document.querySelector('#summary .metrics') && document.querySelector('#exam-choice').value==="+JSON.stringify(String(id)))) throw Error("stale dashboard response");
+        await call("Network.clearBrowserCookies");await refresh();
+        await until(()=>evaluate("location.pathname.endsWith('/login')"),"expired session login");
+        console.log("PASS teacher live dashboard menu, manual refresh through attempt lifecycle, filters, review, offline retry, session expiry and 390/1280");return;
     }
     if(process.argv.includes("--force-review")){
         await navigate("teacher/proctoring/reviews/detail?attempt="+id);

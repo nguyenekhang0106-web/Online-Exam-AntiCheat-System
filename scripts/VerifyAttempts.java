@@ -95,6 +95,10 @@ class VerifyAttempts {
     static void verifyWarnings(Connection c,AcceptAuth client,AcceptAuth other,AcceptAuth teacher,long id)throws Exception{
         String route="student/proctoring/events", warnings="student/proctoring/warnings";
         String form=csrf(client)+"&attempt="+id;
+        long exam=scalar(c,"SELECT exam_id FROM exam_attempts WHERE id=?",id);
+        String legacy=dashboard(teacher,exam,"participants","&status=IN_PROGRESS");
+        browser(exam,0,0,0,teacher,"--dashboard-check-legacy");
+        check(legacy.contains("\"warningThreshold\":null"),"legacy snapshot has no forced threshold");
         var started=scalar(c,"SELECT TIMESTAMPDIFF(MICROSECOND,'2000-01-01',started_at) FROM exam_attempts WHERE id=?",id);
         sql(c,"UPDATE exam_attempts SET started_at='2000-01-01' WHERE id=?",id);
         try{
@@ -278,9 +282,26 @@ class VerifyAttempts {
         verifyEnforcement(c,teacher,a,parallel,b,tc,true);
         return parallel;
     }
+    static String dashboard(AcceptAuth teacher,long exam,String view,String filters)throws Exception {
+        long start=System.nanoTime();
+        var reply=teacher.send("teacher/proctoring/dashboard/"+view+"?examId="+exam+filters,null);
+        check(reply.statusCode()==200 && reply.headers().firstValue("Cache-Control").orElse("").contains("no-store"),"dashboard "+view+" "+reply.statusCode());
+        System.out.printf("Dashboard %s HTTP %d ms%n",view,(System.nanoTime()-start)/1_000_000);
+        return reply.body().replace(": ",":");
+    }
+    // File markers synchronize one open teacher browser with the existing student fixture.
+    static void dashboardStep(long exam,String step) throws Exception {
+        var marker=java.nio.file.Path.of("target","dashboard-"+exam+"-"+step);
+        java.nio.file.Files.writeString(marker,"ready");
+        var ack=marker.resolveSibling(marker.getFileName()+".ok");
+        for(int n=0;n<400 && !java.nio.file.Files.exists(ack);n++) Thread.sleep(100);
+        check(java.nio.file.Files.exists(ack),"teacher browser "+step);
+    }
     static void verifyEnforcement(Connection c,AcceptAuth teacher,AcceptAuth a,AcceptAuth parallel,AcceptAuth b,String tc,boolean random)throws Exception{
         String settings="&subject=1&title="+(random?"EnforcementRandom":"Enforcement")+"&duration=30&attempts=1&pass=50&policy=701";
         long exam=VerifyQuestionCatalog.save(teacher,"teacher/exams",tc+"&action=create"+settings);
+        browser(exam,0,0,0,teacher,"--dashboard-check-empty");
+        check(dashboard(teacher,exam,"summary","").contains("\"assignedStudentCount\":0"),"empty dashboard");
         sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) SELECT ?,id,1,id FROM question_versions WHERE id BETWEEN 100 AND ?",exam,random?149:139);
         if(random)VerifyQuestionCatalog.save(teacher,"teacher/exams",VerifyExams.form(teacher,exam,tc)+"&action=edit"+settings+"&mode=RANDOM_PER_ATTEMPT&count=40");
         VerifyQuestionCatalog.save(teacher,"teacher/exams",VerifyExams.form(teacher,exam,tc)+"&action=customizePolicy&policyName=Threshold&focus=on&tabs=2&fullscreen=on&exits=0");
@@ -289,6 +310,12 @@ class VerifyAttempts {
         for(var client:List.of(a,b)){
             int student=client==a?3:4, correct=client==a?25:3;
             sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(?,?,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)",exam,student);
+            boolean live=!random && client==b && "1".equals(System.getenv("ATTEMPT_BROWSER"));
+            var observer=live ? CompletableFuture.runAsync(()->{
+                try {browser(exam,0,0,0,teacher,"--dashboard-live");}
+                catch(Exception ex){throw new CompletionException(ex);}
+            }) : null;
+            if(live)dashboardStep(exam,"assigned");
             String token=csrf(client);
             status(client,token+"&action=start&exam="+exam+"&previous=0",303);
             long id=scalar(c,"SELECT id FROM exam_attempts WHERE student_id="+student+" AND exam_id=?",exam);
@@ -296,11 +323,17 @@ class VerifyAttempts {
                 p.setLong(1,id);p.setInt(2,correct);
                 try(var r=p.executeQuery()){while(r.next())status(client,token+"&action=save&id="+id+"&revision=0&question="+r.getLong(1)+"&option="+r.getLong(2),303);}
             }
+            if(random && client==a)browser(exam,0,0,0,teacher,"--dashboard-check-random");
+            if(live)dashboardStep(exam,"saved");
+            String progress=dashboard(teacher,exam,"participants","&status=IN_PROGRESS");
+            check(progress.contains("\"progressPercent\":"+(correct==25?"62.5":"7.5")) && progress.contains("\"warningThreshold\":3"),"snapshot percent and V11 threshold");
+            check(progress.contains("\"totalQuestionCount\":40") && progress.contains("\"answeredQuestionCount\":"+correct),"dashboard snapshot progress");
             String path="student/proctoring/events", form=token+"&attempt="+id;
             for(int i=1;i<=4;i++){
                 check(client.send(path,form+"&code=TAB_HIDDEN&key="+UUID.randomUUID()).statusCode()==201,"tab event");
                 check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==Math.max(0,i-2),"repeated warning");
             }
+            if(live)dashboardStep(exam,"warned");
             String trigger=form+"&code=FULLSCREEN_EXIT&key="+UUID.randomUUID();
             sql(c,"CREATE TRIGGER force_fault BEFORE INSERT ON audit_logs FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'");
             try{check(client.send(path,trigger).statusCode()==503,"audit failure");}finally{sql(c,"DROP TRIGGER force_fault");}
@@ -313,6 +346,17 @@ class VerifyAttempts {
                 check(Set.of(client.send(path,trigger).statusCode(),first.get()).equals(Set.of(201,204)),"force retry");
             }
             check(scalar(c,"SELECT status='FORCED_SUBMITTED' AND raw_score="+correct+" AND total_score="+Math.max(0,correct-5)+" AND max_score=40 AND penalty_score=5 AND trigger_warning_id IS NOT NULL FROM exam_attempts WHERE id=?",id)==1,"forced score");
+            check(dashboard(teacher,exam,"participants","&status=FORCED_SUBMITTED&warned=true").contains("\"warningCount\":3"),"forced dashboard warning count after retry");
+            check(dashboard(teacher,exam,"events","&pageSize=1").contains("\"hasMore\":true"),"dashboard event page");
+            if(live){dashboardStep(exam,"forced");observer.get(45,TimeUnit.SECONDS);}
+            long accepted=scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=?",id);
+            long notices=scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id);
+            dashboard(teacher,exam,"summary","");
+            dashboard(teacher,exam,"participants","");
+            dashboard(teacher,exam,"events","");
+            check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=?",id)==accepted
+                    && scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==notices
+                    && scalar(c,"SELECT total_score FROM exam_attempts WHERE id=?",id)==Math.max(0,correct-5),"dashboard preserves events, warnings and score");
             var lateSave=client.send(route,token+"&action=save&id="+id+"&revision=0&question=1");
             check(lateSave.statusCode()==409 && lateSave.headers().firstValue("X-Attempt-State").orElse("").equals("FORCED_SUBMITTED") && lateSave.body().contains("ngưỡng cảnh báo"),"late save returns terminal page");
             status(client,token+"&action=submit&id="+id,303);
@@ -325,10 +369,10 @@ class VerifyAttempts {
                 check(scalar(c,"SELECT raw_score=3 AND penalty_score=5 AND total_score=0 FROM exam_attempts WHERE id=?",id)==1,"review preserves penalty");
             }
         }
-        if(!random)verifyFinishRaces(c,a,parallel,exam);
+        if(!random)verifyFinishRaces(c,a,parallel,teacher,exam);
         System.out.println("PASS repeated warnings, forced finish, duplicate race, rollback and penalty floor");
     }
-    static void verifyFinishRaces(Connection c,AcceptAuth client,AcceptAuth parallel,long exam)throws Exception {
+    static void verifyFinishRaces(Connection c,AcceptAuth client,AcceptAuth parallel,AcceptAuth teacher,long exam)throws Exception {
         String token=csrf(client), peerToken=csrf(parallel), events="student/proctoring/events";
         long previous=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE student_id=3 AND exam_id=?",exam);
         status(client,token+"&action=start&exam="+exam+"&previous="+previous,409);
@@ -341,6 +385,7 @@ class VerifyAttempts {
             status(client,token+"&action=start&exam="+exam+"&previous="+previous,303);
             long id=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE student_id=3 AND exam_id=?",exam);
             previous=id;
+            if(mode.equals("disabled"))browser(exam,0,0,0,teacher,"--dashboard-check-disabled");
             String form=token+"&attempt="+id+"&code=FULLSCREEN_EXIT&key=";
             for(int i=0;i<2;i++)check(client.send(events,form+UUID.randomUUID()).statusCode()==201,"race setup");
             long qid=scalar(c,"SELECT MIN(id) FROM attempt_questions WHERE attempt_id=?",id);
@@ -400,7 +445,7 @@ class VerifyAttempts {
         System.out.println("PASS forced submit races with save, submit, timeout, distinct events, grading rollback and disabled policy");
     }
     static final String heartbeat="student/proctoring/heartbeat";
-    static void contacts(Connection c,long id,AcceptAuth first,String token,AcceptAuth second,String other,AcceptAuth outsider)throws Exception {
+    static void contacts(Connection c,long exam,AcceptAuth teacher,long id,AcceptAuth first,String token,AcceptAuth second,String other,AcceptAuth outsider)throws Exception {
         String body="&attempt="+id;
         check(first.send(heartbeat,null).statusCode()==405,"heartbeat POST only");
         check(first.send(heartbeat,body).statusCode()==403,"heartbeat CSRF");
@@ -417,6 +462,7 @@ class VerifyAttempts {
         }
         check(scalar(c,"SELECT COUNT(*) FROM attempt_sessions WHERE attempt_id=?",id)==2,"two login identities");
         check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE event_code='CONCURRENT_SESSION_DETECTED' AND attempt_id=?",id)==1,"one overlap");
+        check(dashboard(teacher,exam,"summary","").contains("\"concurrentSessionStudentCount\":1"),"dashboard concurrent student");
         check(lastLogin==scalar(c,"SELECT MAX(UNIX_TIMESTAMP(last_seen_at)*1000) FROM login_sessions WHERE user_id=?",3),"idle clock unchanged");
         check(deadline==scalar(c,"SELECT UNIX_TIMESTAMP(deadline_at)*1000 FROM exam_attempts WHERE id=?",id),"deadline unchanged");
         sql(c,"UPDATE attempt_sessions SET opened_at=UTC_TIMESTAMP(3)-INTERVAL 2 MINUTE,last_seen_at=UTC_TIMESTAMP(3)-INTERVAL 100 SECOND WHERE attempt_id=?",id);
@@ -426,9 +472,11 @@ class VerifyAttempts {
         }
         check(scalar(c,"SELECT COUNT(*) FROM attempt_sessions WHERE last_seen_at>UTC_TIMESTAMP()-INTERVAL 90 SECOND AND attempt_id=?",id)==0,"failed contact not committed");
         var service=new vn.edu.onlineexam.service.AttemptContactService(new vn.edu.onlineexam.service.JdbcUnitOfWork(ConnectionFactory.fromEnvironment()));
+        check(dashboard(teacher,exam,"summary","").contains("\"disconnectedStudentCount\":1"),"dashboard disconnected");
         service.inspect();service.inspect();
         check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE event_code='HEARTBEAT_TIMEOUT' AND attempt_id=?",id)==2,"timeout once per session");
         check(first.send(heartbeat,token+body).statusCode()==204 && first.send(heartbeat,token+body).statusCode()==204,"resumed contact");
+        check(dashboard(teacher,exam,"participants","&connection=CONNECTED").contains("\"activeSessionCount\":1"),"dashboard reconnect");
         check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE event_code='CONNECTION_RESTORED' AND detail_json->>'$.source'='SERVER' AND attempt_id=?",id)==1,"single server restoration");
         check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=? AND attempt_session_id IS NOT NULL AND (JSON_LENGTH(detail_json)<>1 OR detail_json->>'$.source' NOT IN ('SERVER','DERIVED') OR client_event_id IS NOT NULL OR client_occurred_at IS NOT NULL)",id)==0,"minimal backend metadata");
         System.out.println("PASS contact identity, ownership, CSRF, rollback, concurrency, timeout, recovery and clocks");
@@ -478,7 +526,13 @@ class VerifyAttempts {
         String enabled=token+form.replace(key,UUID.randomUUID().toString()).replace("CONNECTION_RESTORED","PASTE_ATTEMPT")+"&occurred=2020-01-01T00:00:00.123Z";
         check(student.send(route,enabled).statusCode()==201 && student.send(route,enabled).statusCode()==204,"enabled policy and client timestamp retry");
         sql(c,"UPDATE exams SET created_by=1 WHERE id=(SELECT exam_id FROM exam_attempts WHERE id=?)",id);
-        try{check(teacher.send("teacher"+query,null).body().contains("0 sự kiện"),"foreign teacher exam");}
+        try{
+            check(teacher.send("teacher"+query,null).body().contains("0 sự kiện"),"foreign teacher exam");
+            long foreign=scalar(c,"SELECT exam_id FROM exam_attempts WHERE id=?",id);
+            check(teacher.send("teacher/proctoring/dashboard?examId="+foreign,null).statusCode()==404,"foreign dashboard page");
+            for(String view:List.of("summary","participants","events"))
+                check(teacher.send("teacher/proctoring/dashboard/"+view+"?examId="+foreign,null).statusCode()==404,"dashboard ownership");
+        }
         finally{sql(c,"UPDATE exams SET created_by=2 WHERE id=(SELECT exam_id FROM exam_attempts WHERE id=?)",id);}
         check(student.send("teacher"+query,null).statusCode()==403,"history RBAC");
         for(int i=1;i<=29;i++)check(student.send(route,token+form.replace(key,UUID.randomUUID().toString())).statusCode()==(i==29?429:201),"shared DB quota");
@@ -523,6 +577,35 @@ class VerifyAttempts {
             sql(c,"UPDATE course_enrollments SET status='ENROLLED' WHERE student_id=?",studentId);
             sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,max_attempts_override,assigned_by) VALUES(?,?,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2,?)",exam,studentId,teacherId);
             status(student,token+begin,409);
+            check(dashboard(teacher,exam,"summary","").contains("\"assignedStudentCount\":1"),"overlap counts once");
+            check(dashboard(teacher,exam,"participants","&status=NOT_STARTED").contains("\"attemptId\":null"),"not started roster");
+            sql(c,"INSERT INTO class_students(class_id,student_id,joined_at) VALUES(1,?,UTC_TIMESTAMP(3))",studentId);
+            sql(c,"INSERT INTO exam_class_assignments(exam_id,class_id,assigned_by,opens_at,closes_at) VALUES(?,1,2,UTC_TIMESTAMP(),UTC_TIMESTAMP()+INTERVAL 1 DAY)",exam);
+            check(dashboard(teacher,exam,"summary","").contains("\"notStartedStudentCount\":1"),"three audiences deduplicated");
+            sql(c,"INSERT INTO exam_public_assignments(exam_id,assigned_by,opens_at,closes_at) VALUES(?,2,UTC_TIMESTAMP(),UTC_TIMESTAMP()+INTERVAL 1 DAY)",exam);
+            long eligible=scalar(c,"SELECT COUNT(*) FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.status='ACTIVE' AND r.role_code='STUDENT' AND ?>0",exam);
+            check(dashboard(teacher,exam,"summary","").contains("\"assignedStudentCount\":"+eligible),"public audience");
+            sql(c,"UPDATE users SET full_name='<b>Fixture</b> & kiểm tra' WHERE id=?",studentId);
+            try{browser(exam,0,0,0,teacher,"--dashboard-check-public");}
+            finally{sql(c,"UPDATE users SET full_name='Fixture 3' WHERE id=?",studentId);}
+            String firstPage=dashboard(teacher,exam,"participants","&pageSize=1");
+            String nextPage=dashboard(teacher,exam,"participants","&pageSize=1&page=2");
+            var idPattern=Pattern.compile("\"studentId\":([0-9]+)");
+            var one=idPattern.matcher(firstPage);var two=idPattern.matcher(nextPage);
+            check(one.find() && two.find() && !one.group(1).equals(two.group(1)),"stable participant pages");
+            sql(c,"DELETE FROM exam_public_assignments WHERE exam_id=?",exam);
+            sql(c,"DELETE FROM exam_class_assignments WHERE exam_id=?",exam);
+            sql(c,"DELETE FROM class_students WHERE class_id=1 AND student_id=?",studentId);
+            String endpoint="teacher/proctoring/dashboard/participants?examId="+exam;
+            for(String bad:List.of("&page=0","&pageSize=101","&sort=bad","&connection=bad","&status=bad","&warned=bad"))
+                check(teacher.send(endpoint+bad,null).statusCode()==400,"dashboard validation");
+            check(teacher.send("teacher/proctoring/dashboard/summary?examId=-1",null).statusCode()==400,"dashboard id validation");
+            String pageRoute="teacher/proctoring/dashboard?examId="+exam;
+            check(student.send(pageRoute,null).statusCode()==403 && new AcceptAuth().send(pageRoute,null).statusCode()==302,"dashboard page RBAC");
+            check(student.send(endpoint,null).statusCode()==403 && new AcceptAuth().send(endpoint,null).statusCode()==302,"dashboard access");
+            sql(c,"UPDATE users SET user_code='DASH-STUDENT' WHERE id=?",studentId);
+            check(dashboard(teacher,exam,"participants","&q=DASH-STUDENT").contains("\"studentId\":"+studentId),"student code search");
+            check(dashboard(teacher,exam,"participants","&q=%27%20OR%201%3D1").contains("\"items\":[]"),"literal search");
             sql(c,"DELETE FROM exam_course_assignments WHERE exam_id=?",exam);
             sql(c,"UPDATE exams SET status='DRAFT' WHERE id=?",exam);
             status(student,token+begin,409);
@@ -581,6 +664,7 @@ class VerifyAttempts {
             String eventsRoute="student/proctoring/events";
             check(student.send(eventsRoute,token+signal+id).statusCode()==409,"submitted attempt rejects new signal");
             status(student,token+save+wrong,409);status(student,token+begin,409);
+            check(dashboard(teacher,exam,"summary","").contains("\"submittedStudentCount\":1"),"dashboard submitted");
             var history=student.send(route,null);
             check(history.statusCode()==200 && history.body().contains("Kết quả được chọn"),"immediate results");
             VerifyExams.layout("attempt-history",history.body());
@@ -618,14 +702,18 @@ class VerifyAttempts {
             check(race(student,token+begin.replace("previous=0","previous="+next),second,secondToken+begin.replace("previous=0","previous="+next)).equals(List.of(303,303)),"resume under limit");
             long third=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",exam);
             check(scalar(c,"SELECT deadline_at=(SELECT closes_at FROM exam_student_assignments p WHERE p.exam_id=a.exam_id AND p.student_id=a.student_id) FROM exam_attempts a WHERE a.id=?",third)==1,"deadline capped by assignment");
-            contacts(c,third,student,token,second,secondToken,outsider);
+            check(dashboard(teacher,exam,"summary","").contains("\"inProgressStudentCount\":1"),"active attempt wins over prior submitted");
+            browser(exam,0,0,0,teacher,"--dashboard-check-multiple");
+            contacts(c,exam,teacher,third,student,token,second,secondToken,outsider);
             check(teacher.send("teacher/proctoring/events?attempt="+third+"&source=DERIVED&code=HEARTBEAT_TIMEOUT",null).body().contains("2 sự kiện"),"teacher source filter");
             long thirdQ=scalar(c,"SELECT aq.id FROM attempt_questions aq JOIN exam_questions x ON x.id=aq.exam_question_id WHERE x.fixed_order=1 AND aq.attempt_id=?",third);
             List<Integer> competition;
             try(var pool=Executors.newFixedThreadPool(2)){
+                var dash=pool.submit(()->dashboard(teacher,exam,"summary",""));
                 var beat=pool.submit(()->student.send(heartbeat,token+"&attempt="+third).statusCode());
                 var reporting=pool.submit(()->student.send(eventsRoute,token+signal+third).statusCode());
                 competition=race(student,token+"&action=save&id="+third+"&question="+thirdQ+"&revision=0&option="+correct,second,secondToken+"&action=submit&id="+third);
+                check(dash.get(20,TimeUnit.SECONDS).contains("\"examId\":"+exam),"dashboard concurrent read");
                 check(Set.of(204,409).contains(beat.get(20,TimeUnit.SECONDS)),"heartbeat vs submit");
                 check(Set.of(201,409).contains(reporting.get(20,TimeUnit.SECONDS)),"event vs submit");
             }
