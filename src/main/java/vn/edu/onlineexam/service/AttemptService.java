@@ -1,5 +1,7 @@
 package vn.edu.onlineexam.service;
 
+import vn.edu.onlineexam.websocket.DashboardSockets.Kind;
+
 import java.sql.*;
 import java.time.*;
 import java.util.*;
@@ -73,7 +75,9 @@ public final class AttemptService {
             var deadline=context.now.plusMinutes(num(context.exam,"duration_minutes"));
             long id=dao.create(c,exam,student,context.nextNumber,context.now,deadline.isBefore(context.end)?deadline:context.end);
             dao.snapshot(c,id,exam,enabled(context.exam.get("shuffle_questions")),enabled(context.exam.get("shuffle_options")));
-            dao.auditStart(c,student,id,context.grant);return id;
+            dao.auditStart(c,student,id,context.grant);
+            jdbc.changed(c,Kind.ATTEMPT_STARTED,exam,id);
+            return id;
         });
     }
     private static boolean enabled(Object v){return Boolean.TRUE.equals(v) || (v instanceof Number n && n.intValue()==1);}
@@ -120,11 +124,14 @@ public final class AttemptService {
             if(!allowed.containsAll(selected) || ("SINGLE_CHOICE".equals(item.get("question_type")) && selected.size()>1))throw new IllegalArgumentException();
             if(stored.equals(selected))return num(item,"revision");
             if(num(item,"revision")!=revision)throw new IllegalStateException("Câu này đã được lưu ở phiên khác. Hãy tải lại.");
-            dao.save(c,id,question,selected,now);return dao.audit(c,a.actor().id(),"attempt_questions",question,"ATTEMPT_SAVE");
+            dao.save(c,id,question,selected,now);
+            jdbc.changed(c,Kind.ATTEMPT_PROGRESS_UPDATED,num(attempt,"exam_id"),id);
+            return dao.audit(c,a.actor().id(),"attempt_questions",question,"ATTEMPT_SAVE");
         });
     }
     private void finish(Connection c,Map<String,Object> attempt,long student,LocalDateTime now,boolean timeout)throws SQLException{
         dao.grade(c,attempt,now,timeout);dao.audit(c,student,"exam_attempts",num(attempt,"id"),timeout?"ATTEMPT_TIMEOUT":"ATTEMPT_SUBMIT");
+        jdbc.changed(c,Kind.ATTEMPT_SUBMITTED,num(attempt,"exam_id"),num(attempt,"id"));
     }
     public void submit(Access a,long id,boolean timeoutOnly)throws SQLException{
         run(a,true,c->{
@@ -145,6 +152,7 @@ public final class AttemptService {
                 var attempt=dao.lock(c,id,num(row,"student_id"));var now=dao.now(c);
                 if("IN_PROGRESS".equals(attempt.get("status")) && expired(attempt,now)){
                     dao.grade(c,attempt,now,true);dao.audit(c,null,"exam_attempts",id,"ATTEMPT_TIMEOUT");
+                    jdbc.changed(c,Kind.ATTEMPT_SUBMITTED,num(attempt,"exam_id"),id);
                 }
                 return null;
             });}catch(SQLException | IllegalStateException failure){

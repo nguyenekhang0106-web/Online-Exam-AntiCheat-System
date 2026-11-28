@@ -1,5 +1,7 @@
 package vn.edu.onlineexam.service;
 
+import vn.edu.onlineexam.websocket.DashboardSockets.Kind;
+
 import java.math.BigDecimal;
 import java.sql.*;
 import java.time.*;
@@ -119,7 +121,9 @@ public final class ExamService {
         session(a,TEACHER,c->{
             var e=owned(c,a,id);
             if(number(e,"stamp")!=stamp || !state.equals(e.get("status")) || (state.equals("DRAFT") && exams.used(c,id)))throw new IllegalStateException();
-            work.apply(c,e);exams.audit(c,a.actor().id(),id,action);return null;
+            work.apply(c,e);exams.audit(c,a.actor().id(),id,action);
+            jdbc.changed(c,Kind.EXAM_UPDATED,id,null);
+            return null;
         });
     }
     public void edit(Access a,long id,long stamp,Config cfg)throws SQLException{

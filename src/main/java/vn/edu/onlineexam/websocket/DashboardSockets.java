@@ -4,17 +4,34 @@ import jakarta.servlet.*;
 import jakarta.servlet.annotation.WebListener;
 import java.util.*;
 import java.util.concurrent.*;
+import vn.edu.onlineexam.service.DashboardChanges;
 
 @WebListener
 public final class DashboardSockets implements ServletContextListener {
     static final String KEY=DashboardSockets.class.getName();
     private final Set<DashboardSocket> connections=ConcurrentHashMap.newKeySet();
     private final ScheduledExecutorService health=Executors.newSingleThreadScheduledExecutor();
-    // Hints may be dropped under pressure; REST remains authoritative.
     private final ExecutorService delivery=new ThreadPoolExecutor(4,4,0,TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(256),new ThreadPoolExecutor.DiscardPolicy());
-    private boolean stopping;
+            new ArrayBlockingQueue<>(256),new ThreadPoolExecutor.AbortPolicy());
+    private volatile boolean stopping;
+    private record Key(long exam, Long attempt, Kind kind) {}
+    private final Map<Key, Change> pending=new LinkedHashMap<>();
+    private final ScheduledExecutorService batch=Executors.newSingleThreadScheduledExecutor();
+
+    private void committed(Kind kind,long exam,Long attempt){
+        if(connections.stream().noneMatch(s->s.subscribedTo(exam)))return;
+        dispatch(new Change(UUID.randomUUID(),kind,exam,attempt));
+    }
+
+    private void flush(){
+        List<Change> ready;
+        synchronized(pending){ready=List.copyOf(pending.values());pending.clear();}
+        connections.forEach(DashboardSocket::recoverOverflow);
+        ready.forEach(this::distribute);
+    }
     public void contextInitialized(ServletContextEvent event){
+        DashboardChanges.listen(this::committed);
+        batch.scheduleWithFixedDelay(this::flush,500,500,TimeUnit.MILLISECONDS);
         event.getServletContext().setAttribute(KEY,this);
         health.scheduleWithFixedDelay(()->connections.forEach(DashboardSocket::revalidate),15,15,TimeUnit.SECONDS);
     }
@@ -24,12 +41,37 @@ public final class DashboardSockets implements ServletContextListener {
     }
     void remove(DashboardSocket socket){connections.remove(socket);}
     public enum Kind { ATTEMPT_STARTED, ATTEMPT_PROGRESS_UPDATED, HEARTBEAT_UPDATED, PROCTORING_EVENT_CREATED,
-        WARNING_CREATED, ATTEMPT_SUBMITTED, ATTEMPT_FORCED_SUBMITTED, REVIEW_UPDATED, EXAM_UPDATED }
-    public record Change(UUID eventId,Kind kind,long examId,Long attemptId){}
-    /** Internal invalidation hint. Future callers must invoke after commit. */
-    public void dispatch(Change change){connections.forEach(s->{if(s.subscribedTo(change.examId()))delivery.execute(()->s.deliver(change));});}
+        CONNECTION_STATUS_CHANGED, CONCURRENT_SESSION_CHANGED, WARNING_CREATED, ATTEMPT_SUBMITTED, ATTEMPT_FORCED_SUBMITTED, REVIEW_UPDATED, EXAM_UPDATED }
+    public record Change(UUID eventId,Kind kind,long examId,Long attemptId,java.time.Instant observedAt){
+        public Change(UUID eventId,Kind kind,long examId,Long attemptId){
+            this(eventId,kind,examId,attemptId,java.time.Instant.now());
+        }
+    }
+    public void dispatch(Change change){
+        if(stopping)return;
+        if(change.kind()==Kind.ATTEMPT_PROGRESS_UPDATED || change.kind()==Kind.HEARTBEAT_UPDATED){
+            var key=new Key(change.examId(),change.attemptId(),change.kind());
+            synchronized(pending){
+                if(pending.size()<512 || pending.containsKey(key)){pending.put(key,change);return;}
+            }
+            connections.forEach(s->{if(s.subscribedTo(change.examId()))s.overflow();});
+        }else distribute(change);
+    }
+
+    private void distribute(Change change){
+        for(var socket:connections){
+            var subscription=socket.subscription();
+            if(subscription.exam()!=change.examId())continue;
+            try{delivery.execute(()->socket.deliver(change,subscription));}
+            catch(RejectedExecutionException full){socket.overflow();}
+        }
+    }
+
     public void contextDestroyed(ServletContextEvent event){
         synchronized(this){stopping=true;}
+        DashboardChanges.listen(null);
+        batch.shutdownNow();
+        synchronized(pending){pending.clear();}
         health.shutdownNow();delivery.shutdownNow();
         connections.forEach(DashboardSocket::disconnect);
         event.getServletContext().removeAttribute(KEY);

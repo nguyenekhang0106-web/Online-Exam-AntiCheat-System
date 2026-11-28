@@ -1,5 +1,7 @@
 package vn.edu.onlineexam.service;
 
+import vn.edu.onlineexam.websocket.DashboardSockets.Kind;
+
 import java.sql.*;
 import java.util.*;
 import java.time.*;
@@ -38,6 +40,8 @@ public final class ProctoringService {
             if("1".equals(row.get("enforcement_enabled")))new AttemptService(jdbc).entitled(c,row,a.actor().id(),now);
             if(dao.full(c,attempt))throw new Limited();
             dao.append(c,attempt,key,code,occurred);
+            long exam=AttemptDao.num(row,"exam_id");
+            jdbc.changed(c,Kind.PROCTORING_EVENT_CREATED,exam,attempt);
             String limitKey=switch(code){case "TAB_HIDDEN" -> "max_tabs"; case "FULLSCREEN_EXIT" -> "max_exits"; default -> null;};
             boolean repeat="1".equals(row.get("enforcement_version"));
             if(limitKey!=null && (repeat || eligible((LocalDateTime)row.get("started_at")))){
@@ -46,12 +50,14 @@ public final class ProctoringService {
                 catch(NumberFormatException missing){ return new Receipt(true,false); }
                 if(limit>=0){
                     long warning=warnings.record(c,attempt,a.actor().id(),code,key,limit,repeat);
+                    if(warning!=0)jdbc.changed(c,Kind.WARNING_CREATED,exam,attempt);
                     if(warning!=0 && repeat && "1".equals(row.get("enforcement_enabled"))
                             && warnings.total(c,attempt)>=Integer.parseInt((String)row.get("warning_limit"))){
                         var attempts=new AttemptDao();
                         attempts.grade(c,row,now,"FORCED_SUBMITTED","PROCTORING_THRESHOLD",warning,
                                 new java.math.BigDecimal((String)row.get("penalty_points")));
                         attempts.audit(c,null,"exam_attempts",attempt,"ATTEMPT_FORCED_SUBMIT");
+                        jdbc.changed(c,Kind.ATTEMPT_FORCED_SUBMITTED,exam,attempt);
                         return new Receipt(true,true);
                     }
                 }

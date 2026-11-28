@@ -31,13 +31,24 @@ public final class DashboardSocket {
     private String ref;
     private DashboardSockets registry;
     long owner;
-    private volatile long exam;
+    record Subscription(long exam){}
+    private volatile Subscription subscription=new Subscription(0);
+    Subscription subscription(){return subscription;}
+    private volatile boolean overflow;
+    void overflow(){overflow=true;}
+    void recoverOverflow(){
+        if(overflow){
+            System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,"Closing dashboard socket for snapshot resync");
+            disconnect(CloseReason.CloseCodes.TRY_AGAIN_LATER,"Reload dashboard snapshot");
+        }
+    }
     private long window;
     private int messages;
     private final Instant connectedAt=Instant.now();
     private Instant lastActivity=connectedAt;
     private boolean closed,sending;
-    private final ArrayDeque<String> queue=new ArrayDeque<>();
+    private record Frame(Subscription subscription,String data){}
+    private final ArrayDeque<Frame> queue=new ArrayDeque<>();
 
     @OnOpen public synchronized void open(Session session,EndpointConfig cfg){
         ws=session;
@@ -62,7 +73,7 @@ public final class DashboardSocket {
         try{
             if(!ref.equals(http.getAttribute("sessionRef")))throw new IllegalStateException();
             var actor=auth.current(ref,false);
-            if(actor==null || actor.id()!=owner || !actor.roles().contains("TEACHER") || (exam!=0 && !owns(exam)))throw new IllegalStateException();
+            if(actor==null || actor.id()!=owner || !actor.roles().contains("TEACHER") || (subscription.exam()!=0 && !owns(subscription.exam())))throw new IllegalStateException();
             return true;
         }catch(SQLException|RuntimeException e){disconnect();return false;}
     }
@@ -78,11 +89,11 @@ public final class DashboardSocket {
                 case "PING" -> reply("PONG",cmd.requestId(),0);
                 case "SUBSCRIBE" -> {
                     if(!owns(cmd.examId())){error("ACCESS_DENIED",cmd.requestId());return;}
-                    exam=cmd.examId();reply("SUBSCRIBED",cmd.requestId(),exam);
+                    subscription=new Subscription(cmd.examId());reply("SUBSCRIBED",cmd.requestId(),cmd.examId());
                 }
                 case "UNSUBSCRIBE" -> {
-                    if(exam!=cmd.examId()){error("NOT_SUBSCRIBED",cmd.requestId());return;}
-                    exam=0;reply("UNSUBSCRIBED",cmd.requestId(),cmd.examId());
+                    if(subscription.exam()!=cmd.examId()){error("NOT_SUBSCRIBED",cmd.requestId());return;}
+                    subscription=new Subscription(0);reply("UNSUBSCRIBED",cmd.requestId(),cmd.examId());
                 }
             }
         }catch(IOException e){error("INVALID_COMMAND",null);}
@@ -93,28 +104,34 @@ public final class DashboardSocket {
     private void reply(String type,String id,long examId){
         enqueue("{\"version\":1,\"type\":\""+type+"\""+request(id)+(examId==0?"":",\"examId\":"+examId)+",\"serverTimeUtc\":\""+Instant.now()+"\"}");
     }
-    boolean subscribedTo(long id){return id>0 && exam==id;}
-    synchronized void deliver(DashboardSockets.Change change){
-        if(exam==0 || exam!=change.examId() || !revalidate())return;
-        enqueue("{\"version\":1,\"type\":\""+change.kind()+"\",\"eventId\":\""+change.eventId()+"\",\"examId\":"+exam
-                +",\"attemptId\":"+change.attemptId()+",\"serverTimeUtc\":\""+Instant.now()+"\"}");
+    boolean subscribedTo(long id){return id>0 && subscription.exam()==id;}
+    synchronized void deliver(DashboardSockets.Change change,Subscription expected){
+        if(subscription!=expected || closed)return;
+        enqueue(expected,"{\"version\":1,\"type\":\""+change.kind()+"\",\"eventId\":\""+change.eventId()+"\",\"examId\":"+change.examId()
+                +",\"attemptId\":"+change.attemptId()+",\"serverTimeUtc\":\""+change.observedAt()+"\"}");
     }
-    private void enqueue(String data){
+    private void enqueue(String data){enqueue(null,data);}
+    private void enqueue(Subscription expected,String data){
         if(closed)return;
-        if(queue.size()>=16){disconnect();return;}
-        queue.add(data);if(!sending)next();
+        if(queue.size()>=16){disconnect(CloseReason.CloseCodes.TRY_AGAIN_LATER,"Reload dashboard snapshot");return;}
+        queue.add(new Frame(expected,data));if(!sending)next();
     }
     private synchronized void next(){
+        while(!queue.isEmpty() && queue.peek().subscription()!=null && queue.peek().subscription()!=subscription)queue.remove();
         if(closed || queue.isEmpty()){sending=false;return;}
+        if(queue.peek().subscription()!=null && !revalidate())return;
         sending=true;
-        ws.getAsyncRemote().sendText(queue.remove(),result->{if(result.isOK())next();else disconnect();});
+        try{
+            ws.getAsyncRemote().sendText(queue.remove().data(),result->{if(result.isOK())next();else disconnect();});
+        }catch(RuntimeException failed){disconnect();}
     }
-    synchronized void disconnect(){
+    void disconnect(){disconnect(CloseReason.CloseCodes.VIOLATED_POLICY,"Connection ended");}
+    private synchronized void disconnect(CloseReason.CloseCode code,String reason){
         if(closed)return;
         cleanup();
-        try{if(ws!=null && ws.isOpen())ws.close(new CloseReason(CloseReason.CloseCodes.VIOLATED_POLICY,"Connection ended"));}catch(IOException|RuntimeException ignored){}
+        try{if(ws!=null && ws.isOpen())ws.close(new CloseReason(code,reason));}catch(IOException|RuntimeException ignored){}
     }
-    private void cleanup(){closed=true;queue.clear();exam=0;if(registry!=null)registry.remove(this);}
+    private void cleanup(){closed=true;queue.clear();subscription=new Subscription(0);if(registry!=null)registry.remove(this);}
     @OnClose public synchronized void close(Session ignored,CloseReason reason){cleanup();}
     @OnError public void failed(Session ignored,Throwable error){disconnect();}
 }

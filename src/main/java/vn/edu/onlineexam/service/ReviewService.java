@@ -1,5 +1,7 @@
 package vn.edu.onlineexam.service;
 
+import vn.edu.onlineexam.websocket.DashboardSockets.Kind;
+
 import java.sql.*;
 import java.util.*;
 import vn.edu.onlineexam.dao.*;
@@ -111,7 +113,7 @@ public final class ReviewService {
             current(c, a, Set.of("TEACHER"));
 
             // Verify exam ownership and lock attempt
-            reviewDao.attemptForReview(c, attemptId, a.actor().id(), true);
+            var attempt = reviewDao.attemptForReview(c, attemptId, a.actor().id(), true);
 
             // Verify event belongs to this attempt and lock it
             reviewDao.lockEvent(c, attemptId, eventId);
@@ -127,6 +129,7 @@ public final class ReviewService {
             // Audit
             reviewDao.audit(c, a.actor().id(), reviewId, "REVIEW_CREATED");
 
+            jdbc.changed(c,Kind.REVIEW_UPDATED,((Number)attempt.get("exam_id")).longValue(),attemptId);
             return reviewId;
         });
     }

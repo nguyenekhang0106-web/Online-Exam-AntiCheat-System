@@ -1,5 +1,7 @@
 package vn.edu.onlineexam.service;
 
+import vn.edu.onlineexam.websocket.DashboardSockets.Kind;
+
 import java.sql.*;
 import java.time.*;
 import java.util.*;
@@ -42,7 +44,12 @@ public final class AttemptContactService {
                 }
                 sessions.seen(c,id,now);
             }
-            if(joining && sessions.otherRecent(c,attempt,id,cutoff))sessions.event(c,attempt,id,"CONCURRENT_SESSION_DETECTED","SERVER");
+            long exam=AttemptDao.num(row,"exam_id");
+            jdbc.changed(c,joining ? Kind.CONNECTION_STATUS_CHANGED : Kind.HEARTBEAT_UPDATED,exam,attempt);
+            if(joining && sessions.otherRecent(c,attempt,id,cutoff)){
+                sessions.event(c,attempt,id,"CONCURRENT_SESSION_DETECTED","SERVER");
+                jdbc.changed(c,Kind.CONCURRENT_SESSION_CHANGED,exam,attempt);
+            }
             return null;
         });
     }
@@ -52,11 +59,12 @@ public final class AttemptContactService {
             jdbc.transaction(c->{
                 c.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
                 long attempt=AttemptDao.num(item,"attempt"), id=AttemptDao.num(item,"id");
-                attempts.lock(c,attempt,AttemptDao.num(item,"student_id"));
+                var row=attempts.lock(c,attempt,AttemptDao.num(item,"student_id"));
                 String reason;
                 try{reason=sessions.reason(c,id);}catch(NoSuchElementException changed){return null;}
                 if(reason==null)return null;
                 sessions.close(c,id,reason,attempts.now(c));
+                if(!"ENDED".equals(reason))jdbc.changed(c,Kind.CONNECTION_STATUS_CHANGED,AttemptDao.num(row,"exam_id"),attempt);
                 switch(reason){
                     case "TIMEOUT" -> sessions.event(c,attempt,id,"HEARTBEAT_TIMEOUT","DERIVED");
                     case "REVOKED" -> sessions.event(c,attempt,id,"SESSION_REVOKED","SERVER");
