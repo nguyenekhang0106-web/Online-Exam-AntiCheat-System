@@ -23,3 +23,7 @@ Giai đoạn 1 chuẩn bị DataSource từ cấu hình ngoài WAR, Filter phiê
 - Kiểu câu hỏi nằm ở questions, còn đề tham chiếu question_versions. Khi đã publish, sửa loại trên bản gốc có thể làm đổi cách hiểu đề cũ. Service phải khóa loại câu hỏi và nội dung phiên bản đã sử dụng.
 - course_offerings.teacher_id và exams.created_by cho biết người phụ trách. Schema không biểu diễn việc giao reviewer độc lập. Trước khi mở quyền review ngoài chủ đề thi, nhóm cần thống nhất phạm vi quản trị và cách xác minh người được giao.
 - Chốt công thức PARTIAL_CREDIT, cách tính lượt bị hủy, ưu tiên phân công lớp đồng thời và quyền đọc ngân hàng SHARED trước khi viết use case tương ứng. Lưu lựa chọn đã duyệt trong hợp đồng.
+
+## Dashboard 7F — kiến trúc REST và WebSocket
+
+7F.1 cung cấp nguồn đọc chính thức, 7F.2 tải REST theo thao tác. 7F.3A quản lý kết nối WebSocket có xác thực và subscription theo đề. 7F.3B sẽ phát tín hiệu sau khi transaction nghiệp vụ commit. 7F.3C sẽ nối giao diện với WebSocket và đồng bộ lại bằng REST sau reconnect. 7F.4 nghiệm thu tích hợp, hiệu năng và bảo mật. Xem [hợp đồng WebSocket](dashboard-websocket-contract.md).
