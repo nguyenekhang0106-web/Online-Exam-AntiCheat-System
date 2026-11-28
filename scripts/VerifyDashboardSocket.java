@@ -8,6 +8,8 @@ final class VerifyDashboardSocket implements WebSocket.Listener,AutoCloseable {
     final BlockingQueue<String> replies=new LinkedBlockingQueue<>();
     volatile boolean pauseReads;
     final StringBuilder partial=new StringBuilder();
+    final java.util.concurrent.atomic.AtomicInteger progressHints=new java.util.concurrent.atomic.AtomicInteger();
+    final java.util.concurrent.atomic.LongAccumulator maxLatencyMs=new java.util.concurrent.atomic.LongAccumulator(Long::max,0);
     final WebSocket socket;
     static final String origin="http://127.0.0.1:18085";
     VerifyDashboardSocket(AcceptAuth client,String site){
@@ -17,7 +19,15 @@ final class VerifyDashboardSocket implements WebSocket.Listener,AutoCloseable {
     }
     public CompletionStage<?> onText(WebSocket ws,CharSequence data,boolean last){
         partial.append(data);
-        if(last){replies.add(partial.toString());partial.setLength(0);}
+        if(last){
+            String frame=partial.toString();
+            if(frame.contains("\"eventId\"")){
+                String timestamp=frame.split("\"serverTimeUtc\":\"")[1].split("\"")[0];
+                maxLatencyMs.accumulate(java.time.Duration.between(java.time.Instant.parse(timestamp),java.time.Instant.now()).toMillis());
+                if(frame.contains("ATTEMPT_PROGRESS_UPDATED"))progressHints.incrementAndGet();
+            }
+            replies.add(frame);partial.setLength(0);
+        }
         if(!pauseReads)ws.request(1);return null;
     }
     public CompletionStage<?> onClose(WebSocket ws,int code,String reason){replies.add("CLOSED");return null;}
@@ -26,17 +36,46 @@ final class VerifyDashboardSocket implements WebSocket.Listener,AutoCloseable {
         String reply=replies.poll(22,TimeUnit.SECONDS);
         AcceptAuth.require(reply!=null && reply.contains(value),"WS expected "+value+" received "+reply);
     }
+    void awaitTypes(long attempt,Map<String,Integer> counts)throws Exception{
+        var remaining=new HashMap<>(counts);
+        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(45);
+        while(!remaining.isEmpty()){
+            var msg=replies.poll(Math.max(0,until-System.nanoTime()),TimeUnit.NANOSECONDS);
+            AcceptAuth.require(msg!=null,"WS missing "+remaining);
+            AcceptAuth.require(msg.contains("\"attemptId\":"+attempt+","),"WS attempt scope: "+msg);
+            for(var kind:List.copyOf(remaining.keySet())){
+                if(msg.contains("\"type\":\""+kind+"\"") && remaining.merge(kind,-1,Integer::sum)==0)remaining.remove(kind);
+            }
+        }
+    }
+    void quietBusiness()throws Exception{
+        long until=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(550);
+        while(System.nanoTime()<until){
+            var msg=replies.poll(until-System.nanoTime(),TimeUnit.NANOSECONDS);
+            if(msg==null)return;
+            AcceptAuth.require(msg.contains("ATTEMPT_PROGRESS_UPDATED"),"unexpected business hint: "+msg);
+        }
+    }
     void command(String type,long exam,String expected)throws Exception{
         socket.sendText("{\"version\":1,\"requestId\":\"a\",\"type\":\""+type+"\""+(exam==0?"":",\"examId\":"+exam)+"}",true).join();expect(expected);
     }
     public void close(){if(!socket.isInputClosed() && !socket.isOutputClosed())socket.sendClose(1000,"done").exceptionally(e->null).join();}
-    static void run(Connection c)throws Exception{
-        var teacher=VerifyRoles.login("teacher@attempt.invalid");
+    interface Mutation { void run()throws Exception; }
+    static void whileDeliveryQueued(java.nio.file.Path marker,long exam,Mutation mutation)throws Exception{
+        var ready=java.nio.file.Path.of(marker+".full");
+        java.nio.file.Files.writeString(marker,"hold:"+exam);
+        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(6);
+        while(!java.nio.file.Files.exists(ready)){
+            AcceptAuth.require(System.nanoTime()<until,"queued hint barrier");Thread.sleep(25);
+        }
+        try{mutation.run();}finally{java.nio.file.Files.deleteIfExists(ready);}
+    }
+    static void run(Connection c,AcceptAuth teacher,AcceptAuth student)throws Exception{
         for(String site:new String[]{null,"null","https://other.invalid"}){
             try(var probe=new VerifyDashboardSocket(teacher,site)){throw new AssertionError("origin accepted");}
             catch(CompletionException e){AcceptAuth.require(e.getCause() instanceof WebSocketHandshakeException h && h.getResponse().statusCode()==403,"origin rejected");}
         }
-        for(var client:List.of(new AcceptAuth(),VerifyRoles.login("admin@attempt.invalid"),VerifyRoles.login("extra@enrollment.invalid"))){
+        for(var client:List.of(new AcceptAuth(),VerifyRoles.login("admin@attempt.invalid"),student)){
             try(var probe=new VerifyDashboardSocket(client,origin)){probe.expect("CLOSED");}
         }
         try(var st=c.createStatement()){
@@ -51,11 +90,13 @@ final class VerifyDashboardSocket implements WebSocket.Listener,AutoCloseable {
             var marker=java.nio.file.Path.of(System.getenv("WS_FIXTURE_MARKER"));
             java.nio.file.Files.writeString(marker,"8501");one.expect("EXAM_UPDATED");
             java.nio.file.Files.writeString(marker,"8502");two.expect("8502");
-            one.command("SUBSCRIBE",1,"SUBSCRIBED");
+            whileDeliveryQueued(marker,8501,()->one.command("SUBSCRIBE",1,"SUBSCRIBED"));
             java.nio.file.Files.writeString(marker,"8501");Thread.sleep(350);
             one.command("PING",0,"PONG");two.command("PING",0,"PONG");
-            try(var st=c.createStatement()){st.executeUpdate("UPDATE exams SET created_by=1 WHERE id=1");}
-            one.command("PING",0,"CLOSED");
+            whileDeliveryQueued(marker,1,()->{
+                try(var st=c.createStatement()){st.executeUpdate("UPDATE exams SET created_by=1 WHERE id=1");}
+            });
+            one.expect("CLOSED");
         }finally{
             try(var st=c.createStatement()){
                 st.executeUpdate("UPDATE exams SET created_by=2 WHERE id=1");

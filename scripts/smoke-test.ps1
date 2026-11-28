@@ -111,7 +111,7 @@ try {
         $classes = Join-Path $root 'target/role-check'
         New-Item -ItemType Directory -Force $classes | Out-Null
         $cp = "$root/target/classes;$root/target/online-exam/WEB-INF/lib/*;$classes"
-        & "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 -cp $cp -d $classes "$root/scripts/VerifyRoles.java" "$root/scripts/AcceptAuth.java" "$root/scripts/VerifySubjects.java" "$root/scripts/VerifyOfferings.java" "$root/scripts/VerifyEnrollments.java" "$root/scripts/VerifyClasses.java" "$root/scripts/VerifyQuestionCatalog.java" "$root/scripts/VerifyExams.java" "$root/scripts/VerifyAttempts.java" "$root/scripts/VerifyDashboardSocket.java"
+        & "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 -cp $cp -d $classes "$root/scripts/VerifyRoles.java" "$root/scripts/AcceptAuth.java" "$root/scripts/VerifySubjects.java" "$root/scripts/VerifyOfferings.java" "$root/scripts/VerifyEnrollments.java" "$root/scripts/VerifyClasses.java" "$root/scripts/VerifyQuestionCatalog.java" "$root/scripts/VerifyExams.java" "$root/scripts/VerifyAttempts.java" "$root/scripts/VerifyDashboardSocket.java" "$root/scripts/VerifyNestedCommit.java"
         if ($LASTEXITCODE) { throw 'Role test compilation failed' }
         $suite = if ($SubjectMysql -or $OfferingMysql -or $EnrollmentMysql -or $ClassMysql -or $CatalogMysql) { 'VerifySubjects' } else { 'VerifyRoles' }
         $options = @("$Port")

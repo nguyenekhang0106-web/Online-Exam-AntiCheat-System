@@ -22,12 +22,31 @@ class VerifyAttempts {
                 status(student,csrf(student)+"&action=submit&id="+id,303);
                 check(scalar(c,"SELECT raw_score=3 AND penalty_score=5 AND total_score=0 FROM exam_attempts WHERE id=?",id)==1,"restart preserves score");
             }
-            try(var c=factory.open()){VerifyDashboardSocket.run(c);}
+            try(var c=factory.open()){
+                var teacher=VerifyRoles.login("teacher@attempt.invalid");
+                long exam=scalar(c,"SELECT MAX(exam_id) FROM exam_attempts WHERE student_id=? AND status='FORCED_SUBMITTED'",4);
+                sql(c,"UPDATE exam_student_assignments SET max_attempts_override=8 WHERE student_id=4 AND exam_id=?",exam);
+                String token=csrf(student);
+                long previous=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE student_id=4 AND exam_id=?",exam);
+                status(student,token+"&action=start&exam="+exam+"&previous="+previous,303);
+                long id=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE student_id=4 AND exam_id=?",exam);
+                try(var wire=new VerifyDashboardSocket(teacher,VerifyDashboardSocket.origin)){
+                    wire.expect("CONNECTED");
+                    wire.command("SUBSCRIBE",exam,"SUBSCRIBED");
+                    check(student.send(heartbeat,token+"&attempt="+id).statusCode()==204,"restart contact");
+                    wire.expect("CONNECTION_STATUS_CHANGED");
+                    verifyTimeoutRace(c,wire,student,teacher,token,exam,id);
+                    status(student,token+"&action=submit&id="+id,303);
+                    wire.expect("ATTEMPT_SUBMITTED");
+                }
+                VerifyDashboardSocket.run(c,teacher,student);
+            }
             System.out.println("PASS restarted Tomcat retains terminal status and score");return;
         }
         try(var c=factory.open();var s=c.createStatement();var r=s.executeQuery("SELECT DATABASE(),@@port,(SELECT COUNT(*) FROM users),(SELECT COUNT(*) FROM roles),(SELECT COUNT(*) FROM exams)")){
             check(r.next() && url.endsWith("/"+r.getString(1)) && r.getInt(2)==13367 && r.getInt(3)==0 && r.getInt(4)==0 && r.getInt(5)==0,"empty scratch server");
         }
+        vn.edu.onlineexam.service.VerifyNestedCommit.run(factory);
         try(var c=factory.open()){
             sql(c,"INSERT INTO roles(id,role_code,role_name) VALUES(1,'ADMIN','Admin'),(2,'TEACHER','Teacher'),(3,'STUDENT','Student')");
             String hash=vn.edu.onlineexam.util.PasswordHasher.hash(VerifyRoles.password.toCharArray());
@@ -115,29 +134,35 @@ class VerifyAttempts {
         check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==0,"no early warning");
         check(client.send(warnings+"/claim","csrf=wrong&attempt="+id).statusCode()==403,"claim requires CSRF");
         String third=event+UUID.randomUUID();
-        for(String table:List.of("notifications","proctoring_warnings")){
-            long before=scalar(c,"SELECT COUNT(*) FROM notifications WHERE recipient_id=(SELECT student_id FROM exam_attempts WHERE id=?)",id);
-            sql(c,"CREATE TRIGGER warn_fault BEFORE INSERT ON "+table+" FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'");
-            try{check(client.send(route,third).statusCode()==503,"warning transaction failure");}
-            finally{sql(c,"DROP TRIGGER warn_fault");}
-            check(scalar(c,"SELECT COUNT(*) FROM notifications WHERE recipient_id=(SELECT student_id FROM exam_attempts WHERE id=?)",id)==before,"notification rollback");
+        try(var wire=new VerifyDashboardSocket(teacher,VerifyDashboardSocket.origin)){
+            wire.expect("CONNECTED");
+            wire.command("SUBSCRIBE",exam,"SUBSCRIBED");
+            for(String table:List.of("notifications","proctoring_warnings")){
+                long before=scalar(c,"SELECT COUNT(*) FROM notifications WHERE recipient_id=(SELECT student_id FROM exam_attempts WHERE id=?)",id);
+                sql(c,"CREATE TRIGGER warn_fault BEFORE INSERT ON "+table+" FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'");
+                try{check(client.send(route,third).statusCode()==503,"warning transaction failure");}
+                finally{sql(c,"DROP TRIGGER warn_fault");}
+                check(scalar(c,"SELECT COUNT(*) FROM notifications WHERE recipient_id=(SELECT student_id FROM exam_attempts WHERE id=?)",id)==before,"notification rollback");
+            }
+            try(var pool=Executors.newFixedThreadPool(2)){
+                var race=pool.submit(()->client.send(route,third).statusCode());
+                check(client.send(route,event+UUID.randomUUID()).statusCode()==201 && race.get()==201,"concurrent crossing");
+                check(client.send(route,third).statusCode()==204 && client.send(route,event+UUID.randomUUID()).statusCode()==201,"retry and fifth event");
+                wire.awaitTypes(id,Map.of("PROCTORING_EVENT_CREATED",3,"WARNING_CREATED",1));
+                wire.quietBusiness();
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE observed_count=3 AND applied_limit=2 AND attempt_id=?",id)==1,"one threshold crossing");
+                var claim=pool.submit(()->client.send(warnings+"/claim",form));
+                var second=client.send(warnings+"/claim",form);
+                var first=claim.get();
+                check(Set.of(first.statusCode(),second.statusCode()).equals(Set.of(200,204)),"atomic claim");
+                sql(c,"UPDATE proctoring_warnings SET claim_until=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE attempt_id=?",id);
+                var recovered=client.send(warnings+"/claim",form);
+                check(recovered.statusCode()==200,"expired claim recoverable");
+                String token=recovered.headers().firstValue("X-Warning-Claim").orElseThrow();
+                check(client.send(warnings+"/ack",form+"&token="+token).statusCode()==204 && client.send(warnings+"/claim",form).statusCode()==204,"ack suppresses replay");
+            }
+            check(other.send(warnings+"/claim",csrf(other)+"&attempt="+id).statusCode()==404,"foreign attempt");
         }
-        try(var pool=Executors.newFixedThreadPool(2)){
-            var race=pool.submit(()->client.send(route,third).statusCode());
-            check(client.send(route,event+UUID.randomUUID()).statusCode()==201 && race.get()==201,"concurrent crossing");
-            check(client.send(route,third).statusCode()==204 && client.send(route,event+UUID.randomUUID()).statusCode()==201,"retry and fifth event");
-            check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE observed_count=3 AND applied_limit=2 AND attempt_id=?",id)==1,"one threshold crossing");
-            var claim=pool.submit(()->client.send(warnings+"/claim",form));
-            var second=client.send(warnings+"/claim",form);
-            var first=claim.get();
-            check(Set.of(first.statusCode(),second.statusCode()).equals(Set.of(200,204)),"atomic claim");
-            sql(c,"UPDATE proctoring_warnings SET claim_until=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE attempt_id=?",id);
-            var recovered=client.send(warnings+"/claim",form);
-            check(recovered.statusCode()==200,"expired claim recoverable");
-            String token=recovered.headers().firstValue("X-Warning-Claim").orElseThrow();
-            check(client.send(warnings+"/ack",form+"&token="+token).statusCode()==204 && client.send(warnings+"/claim",form).statusCode()==204,"ack suppresses replay");
-        }
-        check(other.send(warnings+"/claim",csrf(other)+"&attempt="+id).statusCode()==404,"foreign attempt");
         check(client.send(route,form+"&code=TAB_HIDDEN&key="+UUID.randomUUID()).statusCode()==201,"independent tab warning");
         check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==2,"two independent rules");
         check(client.send(warnings,null).body().contains("FULLSCREEN_EXIT") && teacher.send("teacher/proctoring/warnings",null).body().contains("FULLSCREEN_EXIT"),"warning history");
@@ -308,7 +333,33 @@ class VerifyAttempts {
         if(random)VerifyQuestionCatalog.save(teacher,"teacher/exams",VerifyExams.form(teacher,exam,tc)+"&action=edit"+settings+"&mode=RANDOM_PER_ATTEMPT&count=40");
         VerifyQuestionCatalog.save(teacher,"teacher/exams",VerifyExams.form(teacher,exam,tc)+"&action=customizePolicy&policyName=Threshold&focus=on&tabs=2&fullscreen=on&exits=0");
         VerifyQuestionCatalog.save(teacher,"teacher/exams",VerifyExams.form(teacher,exam,tc)+"&action=enforcement&enforced=on&limit=3&penalty=5");
-        VerifyQuestionCatalog.save(teacher,"teacher/exams",VerifyExams.form(teacher,exam,tc)+"&action=PUBLISHED");
+        try(var wire=new VerifyDashboardSocket(teacher,VerifyDashboardSocket.origin)){
+            wire.expect("CONNECTED");
+            wire.command("SUBSCRIBE",exam,"SUBSCRIBED");
+            VerifyQuestionCatalog.save(teacher,"teacher/exams",VerifyExams.form(teacher,exam,tc)+"&action=PUBLISHED");
+            wire.expect("EXAM_UPDATED");
+            for(String action:List.of("assign","cancel")){
+                String params="&scope=PUBLIC&target="+exam+"&confirmOverlap=yes&opens=2090-01-01T09:00&closes=2090-01-01T12:00";
+                String body=VerifyExams.form(teacher,exam,tc)+"&action="+action+params;
+                if(random && action.equals("cancel")){
+                    var marker=java.nio.file.Path.of(System.getenv("WS_FIXTURE_MARKER"));
+                    var ready=java.nio.file.Path.of(marker+".full");
+                    java.nio.file.Files.writeString(marker,"saturate");
+                    long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(6);
+                    while(!java.nio.file.Files.exists(ready)){
+                        check(System.nanoTime()<until,"delivery queue saturated");Thread.sleep(25);
+                    }
+                    try{
+                        VerifyQuestionCatalog.save(teacher,"teacher/exams",body);
+                        wire.expect("CLOSED");
+                    }finally{java.nio.file.Files.deleteIfExists(ready);}
+                }else{
+                    VerifyQuestionCatalog.save(teacher,"teacher/exams",body);
+                    wire.expect("EXAM_UPDATED");
+                }
+                check(scalar(c,"SELECT COUNT(*) FROM exam_public_assignments WHERE exam_id=?",exam)==(action.equals("assign")?1:0),"public change committed");
+            }
+        }
         for(var client:List.of(a,b)){
             int student=client==a?3:4, correct=client==a?25:3;
             sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(?,?,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)",exam,student);
@@ -318,61 +369,216 @@ class VerifyAttempts {
                 catch(Exception ex){throw new CompletionException(ex);}
             }) : null;
             if(live)dashboardStep(exam,"assigned");
-            String token=csrf(client);
-            status(client,token+"&action=start&exam="+exam+"&previous=0",303);
-            long id=scalar(c,"SELECT id FROM exam_attempts WHERE student_id="+student+" AND exam_id=?",exam);
-            try(var p=c.prepareStatement("SELECT aq.id,o.id FROM attempt_questions aq JOIN attempt_option_orders ord ON ord.attempt_question_id=aq.id JOIN question_version_options o ON o.id=ord.option_id AND o.is_correct=1 WHERE aq.attempt_id=? ORDER BY aq.id LIMIT ?")){
-                p.setLong(1,id);p.setInt(2,correct);
-                try(var r=p.executeQuery()){while(r.next())status(client,token+"&action=save&id="+id+"&revision=0&question="+r.getLong(1)+"&option="+r.getLong(2),303);}
-            }
-            if(random && client==a)browser(exam,0,0,0,teacher,"--dashboard-check-random");
-            if(live)dashboardStep(exam,"saved");
-            String progress=dashboard(teacher,exam,"participants","&status=IN_PROGRESS");
-            check(progress.contains("\"progressPercent\":"+(correct==25?"62.5":"7.5")) && progress.contains("\"warningThreshold\":3"),"snapshot percent and V11 threshold");
-            check(progress.contains("\"totalQuestionCount\":40") && progress.contains("\"answeredQuestionCount\":"+correct),"dashboard snapshot progress");
-            String path="student/proctoring/events", form=token+"&attempt="+id;
-            for(int i=1;i<=4;i++){
-                check(client.send(path,form+"&code=TAB_HIDDEN&key="+UUID.randomUUID()).statusCode()==201,"tab event");
-                check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==Math.max(0,i-2),"repeated warning");
-            }
-            if(live)dashboardStep(exam,"warned");
-            String trigger=form+"&code=FULLSCREEN_EXIT&key="+UUID.randomUUID();
-            sql(c,"CREATE TRIGGER force_fault BEFORE INSERT ON audit_logs FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'");
-            try{check(client.send(path,trigger).statusCode()==503,"audit failure");}finally{sql(c,"DROP TRIGGER force_fault");}
-            check(scalar(c,"SELECT status='IN_PROGRESS' AND graded_at IS NULL FROM exam_attempts WHERE id=?",id)==1,"grade rollback");
-            if(!random && client==b && "1".equals(System.getenv("ATTEMPT_BROWSER"))){
-                long qid=scalar(c,"SELECT MIN(id) FROM attempt_questions WHERE attempt_id=?",id);
-                browser(id,qid,0,0,b,"--force");
-            }else try(var pool=Executors.newFixedThreadPool(2)){
-                var first=pool.submit(()->client.send(path,trigger).statusCode());
-                check(Set.of(client.send(path,trigger).statusCode(),first.get()).equals(Set.of(201,204)),"force retry");
-            }
-            check(scalar(c,"SELECT status='FORCED_SUBMITTED' AND raw_score="+correct+" AND total_score="+Math.max(0,correct-5)+" AND max_score=40 AND penalty_score=5 AND trigger_warning_id IS NOT NULL FROM exam_attempts WHERE id=?",id)==1,"forced score");
-            check(dashboard(teacher,exam,"participants","&status=FORCED_SUBMITTED&warned=true").contains("\"warningCount\":3"),"forced dashboard warning count after retry");
-            check(dashboard(teacher,exam,"events","&pageSize=1").contains("\"hasMore\":true"),"dashboard event page");
-            if(live){dashboardStep(exam,"forced");observer.get(45,TimeUnit.SECONDS);}
-            long accepted=scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=?",id);
-            long notices=scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id);
-            dashboard(teacher,exam,"summary","");
-            dashboard(teacher,exam,"participants","");
-            dashboard(teacher,exam,"events","");
-            check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=?",id)==accepted
-                    && scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==notices
-                    && scalar(c,"SELECT total_score FROM exam_attempts WHERE id=?",id)==Math.max(0,correct-5),"dashboard preserves events, warnings and score");
-            var lateSave=client.send(route,token+"&action=save&id="+id+"&revision=0&question=1");
-            check(lateSave.statusCode()==409 && lateSave.headers().firstValue("X-Attempt-State").orElse("").equals("FORCED_SUBMITTED") && lateSave.body().contains("ngưỡng cảnh báo"),"late save returns terminal page");
-            status(client,token+"&action=submit&id="+id,303);
-            check(client.send(route+"?action=take&id="+id,null).body().contains("ngưỡng cảnh báo"),"terminal page");
-            check(teacher.send("teacher/proctoring/reviews/detail?attempt="+id,null).body().contains("Điểm gốc / trừ / cuối"),"teacher forced result");
-            if(client==b){
-                if(!random)browser(id,0,0,0,teacher,"--force-review");
-                long event=scalar(c,"SELECT w.source_event_id FROM exam_attempts a JOIN proctoring_warnings w ON w.id=a.trigger_warning_id WHERE a.id=?",id);
-                check(teacher.send("teacher/proctoring/reviews/submit",tc+"&decision=FALSE_POSITIVE&reason=fixture&attempt="+id+"&event="+event).statusCode()==302,"review forced result");
-                check(scalar(c,"SELECT raw_score=3 AND penalty_score=5 AND total_score=0 FROM exam_attempts WHERE id=?",id)==1,"review preserves penalty");
+            try(var wire=new VerifyDashboardSocket(teacher,VerifyDashboardSocket.origin)){
+                wire.expect("CONNECTED");
+                wire.command("SUBSCRIBE",exam,"SUBSCRIBED");
+                String token=csrf(client);
+                status(client,token+"&action=start&exam="+exam+"&previous=0",303);
+                long id=scalar(c,"SELECT id FROM exam_attempts WHERE student_id="+student+" AND exam_id=?",exam);
+                wire.expect("ATTEMPT_STARTED");
+                if(!random && client==a)verifyContactHints(c,wire,client,parallel,teacher,token,exam,id);
+                if(!random && client==a)verifyClearHint(c,wire,client,teacher,token,exam,id);
+                int before=wire.progressHints.get();
+                try(var p=c.prepareStatement("SELECT aq.id,o.id FROM attempt_questions aq JOIN attempt_option_orders ord ON ord.attempt_question_id=aq.id JOIN question_version_options o ON o.id=ord.option_id AND o.is_correct=1 WHERE aq.attempt_id=? ORDER BY aq.id LIMIT ?")){
+                    p.setLong(1,id);p.setInt(2,correct);
+                    try(var r=p.executeQuery()){while(r.next()){
+                        long q=r.getLong(1);
+                        long rev=scalar(c,"SELECT COALESCE(MAX(id),0) FROM audit_logs WHERE target_type='attempt_questions' AND target_id=?",q);
+                        status(client,token+"&action=save&id="+id+"&revision="+rev+"&question="+q+"&option="+r.getLong(2),303);
+                    }}
+                }
+                if(random && client==a)browser(exam,0,0,0,teacher,"--dashboard-check-random");
+                wire.expect("ATTEMPT_PROGRESS_UPDATED");
+                if(live)dashboardStep(exam,"saved");
+                String progress=dashboard(teacher,exam,"participants","&status=IN_PROGRESS");
+                check(progress.contains("\"progressPercent\":"+(correct==25?"62.5":"7.5")) && progress.contains("\"warningThreshold\":3"),"snapshot percent and V11 threshold");
+                check(progress.contains("\"totalQuestionCount\":40") && progress.contains("\"answeredQuestionCount\":"+correct),"dashboard snapshot progress");
+                String path="student/proctoring/events", form=token+"&attempt="+id;
+                for(int i=1;i<=4;i++){
+                    check(client.send(path,form+"&code=TAB_HIDDEN&key="+UUID.randomUUID()).statusCode()==201,"tab event");
+                    check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==Math.max(0,i-2),"repeated warning");
+                }
+                if(live)dashboardStep(exam,"warned");
+                wire.awaitTypes(id,Map.of("WARNING_CREATED",2,"PROCTORING_EVENT_CREATED",4));
+                System.out.printf("WS exam %d: %d saves, %d progress frames received so far, max post-commit observation to receipt %d ms%n",
+                        exam,correct,wire.progressHints.get()-before,wire.maxLatencyMs.get());
+                String trigger=form+"&code=FULLSCREEN_EXIT&key="+UUID.randomUUID();
+                sql(c,"CREATE TRIGGER force_fault BEFORE INSERT ON audit_logs FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'");
+                try{check(client.send(path,trigger).statusCode()==503,"audit failure");}finally{sql(c,"DROP TRIGGER force_fault");}
+                check(scalar(c,"SELECT status='IN_PROGRESS' AND graded_at IS NULL FROM exam_attempts WHERE id=?",id)==1,"grade rollback");
+                if(!random && client==a){
+                    wire.quietBusiness();
+                    for(String table:List.of("proctoring_events","notifications","proctoring_warnings","exam_attempts")){
+                        String operation=table.equals("exam_attempts")?"UPDATE":"INSERT";
+                        sql(c,"CREATE TRIGGER broadcast_fault BEFORE "+operation+" ON "+table+" FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'");
+                        try{
+                            check(client.send(path,trigger).statusCode()==503,"rollback "+table);
+                            wire.quietBusiness();
+                        }finally{sql(c,"DROP TRIGGER broadcast_fault");}
+                    }
+                    verifyCommitBarrier(c,wire,client,path,trigger,id);
+                }else if(!random && client==b && "1".equals(System.getenv("ATTEMPT_BROWSER"))){
+                    long qid=scalar(c,"SELECT MIN(id) FROM attempt_questions WHERE attempt_id=?",id);
+                    browser(id,qid,0,0,b,"--force");
+                }else try(var pool=Executors.newFixedThreadPool(2)){
+                    var first=pool.submit(()->client.send(path,trigger).statusCode());
+                    check(Set.of(client.send(path,trigger).statusCode(),first.get()).equals(Set.of(201,204)),"force retry");
+                }
+                wire.awaitTypes(id,Map.of("WARNING_CREATED",1,"PROCTORING_EVENT_CREATED",1,"ATTEMPT_FORCED_SUBMITTED",1));
+                check(scalar(c,"SELECT status='FORCED_SUBMITTED' AND raw_score="+correct+" AND total_score="+Math.max(0,correct-5)+" AND max_score=40 AND penalty_score=5 AND trigger_warning_id IS NOT NULL FROM exam_attempts WHERE id=?",id)==1,"forced score");
+                check(dashboard(teacher,exam,"participants","&status=FORCED_SUBMITTED&warned=true").contains("\"warningCount\":3"),"forced dashboard warning count after retry");
+                check(dashboard(teacher,exam,"events","&pageSize=1").contains("\"hasMore\":true"),"dashboard event page");
+                if(live){dashboardStep(exam,"forced");observer.get(45,TimeUnit.SECONDS);}
+                long accepted=scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=?",id);
+                long notices=scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id);
+                dashboard(teacher,exam,"summary","");
+                dashboard(teacher,exam,"participants","");
+                dashboard(teacher,exam,"events","");
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=?",id)==accepted
+                        && scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==notices
+                        && scalar(c,"SELECT total_score FROM exam_attempts WHERE id=?",id)==Math.max(0,correct-5),"dashboard preserves events, warnings and score");
+                var lateSave=client.send(route,token+"&action=save&id="+id+"&revision=0&question=1");
+                check(lateSave.statusCode()==409 && lateSave.headers().firstValue("X-Attempt-State").orElse("").equals("FORCED_SUBMITTED") && lateSave.body().contains("ngưỡng cảnh báo"),"late save returns terminal page");
+                status(client,token+"&action=submit&id="+id,303);
+                check(client.send(route+"?action=take&id="+id,null).body().contains("ngưỡng cảnh báo"),"terminal page");
+                check(teacher.send("teacher/proctoring/reviews/detail?attempt="+id,null).body().contains("Điểm gốc / trừ / cuối"),"teacher forced result");
+                if(client==b){
+                    if(!random)browser(id,0,0,0,teacher,"--force-review");
+                    long event=scalar(c,"SELECT w.source_event_id FROM exam_attempts a JOIN proctoring_warnings w ON w.id=a.trigger_warning_id WHERE a.id=?",id);
+                    check(teacher.send("teacher/proctoring/reviews/submit",tc+"&decision=FALSE_POSITIVE&reason=fixture&attempt="+id+"&event="+event).statusCode()==302,"review forced result");
+                    check(scalar(c,"SELECT raw_score=3 AND penalty_score=5 AND total_score=0 FROM exam_attempts WHERE id=?",id)==1,"review preserves penalty");
+                    wire.awaitTypes(id,Map.of("REVIEW_UPDATED",1));
+                }
             }
         }
         if(!random)verifyFinishRaces(c,a,parallel,teacher,exam);
+        else verifyParallelHints(c,teacher,a,b,exam);
         System.out.println("PASS repeated warnings, forced finish, duplicate race, rollback and penalty floor");
+    }
+    static void verifyParallelHints(Connection c,AcceptAuth teacher,AcceptAuth a,AcceptAuth b,long exam)throws Exception{
+        sql(c,"UPDATE exam_student_assignments SET max_attempts_override=2 WHERE exam_id=?",exam);
+        try(var pool=Executors.newFixedThreadPool(2);var wire=new VerifyDashboardSocket(teacher,VerifyDashboardSocket.origin)){
+            wire.expect("CONNECTED");
+            wire.command("SUBSCRIBE",exam,"SUBSCRIBED");
+            var gate=new CyclicBarrier(2);
+            var tasks=new ArrayList<Future<?>>();
+            for(var student:List.of(a,b)){
+                int user=student==a?3:4;
+                tasks.add(pool.submit(()->{
+                    try(var db=ConnectionFactory.fromEnvironment().open()){
+                        String token=csrf(student);
+                        long prior=scalar(db,"SELECT MAX(id) FROM exam_attempts WHERE exam_id="+exam+" AND student_id=?",user);
+                        status(student,token+"&action=start&exam="+exam+"&previous="+prior,303);
+                        long id=scalar(db,"SELECT MAX(id) FROM exam_attempts WHERE exam_id="+exam+" AND student_id=?",user);
+                        long q=scalar(db,"SELECT MIN(id) FROM attempt_questions WHERE attempt_id=?",id);
+                        long opt=scalar(db,"SELECT MIN(option_id) FROM attempt_option_orders WHERE attempt_question_id=?",q);
+                        gate.await(15,TimeUnit.SECONDS);
+                        status(student,token+"&action=save&id="+id+"&revision=0&question="+q+"&option="+opt,303);
+                        gate.await(15,TimeUnit.SECONDS);
+                        check(student.send(heartbeat,token+"&attempt="+id).statusCode()==204,"parallel heartbeat");
+                        gate.await(15,TimeUnit.SECONDS);
+                        check(student.send("student/proctoring/events",token+"&attempt="+id+"&code=FULLSCREEN_EXIT&key="+UUID.randomUUID()).statusCode()==201,"parallel warning");
+                        status(student,token+"&action=submit&id="+id,303);
+                    }
+                    return null;
+                }));
+            }
+            for(var task:tasks)task.get(40,TimeUnit.SECONDS);
+            var ended=new HashSet<Long>();
+            for(int i=0;i<20 && ended.size()<2;i++){
+                String msg=wire.replies.poll(6,TimeUnit.SECONDS);
+                check(msg!=null,"both students delivered terminal hints");
+                if(msg.contains("ATTEMPT_SUBMITTED")){
+                    var id=Pattern.compile("\"attemptId\":(\\d+)").matcher(msg);
+                    check(id.find(),"terminal attempt ID");
+                    ended.add(Long.parseLong(id.group(1)));
+                }
+            }
+            check(ended.size()==2,"independent terminal hints");
+        }
+    }
+    static void verifyClearHint(Connection c,VerifyDashboardSocket wire,AcceptAuth client,AcceptAuth teacher,String token,long exam,long id)throws Exception{
+        long q=scalar(c,"SELECT MIN(id) FROM attempt_questions WHERE attempt_id=?",id);
+        long option=scalar(c,"SELECT MIN(option_id) FROM attempt_option_orders WHERE attempt_question_id=?",q);
+        String save=token+"&action=save&id="+id+"&question="+q+"&revision=";
+        wire.command("UNSUBSCRIBE",exam,"UNSUBSCRIBED");
+        long start=System.nanoTime();
+        status(client,save+"0&option="+option,303);
+        long without=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start);
+        long baseline=scalar(c,"SELECT MAX(id) FROM audit_logs WHERE target_type='attempt_questions' AND target_id=?",q);
+        status(client,save+baseline,303);
+        wire.command("SUBSCRIBE",exam,"SUBSCRIBED");
+        baseline=scalar(c,"SELECT MAX(id) FROM audit_logs WHERE target_type='attempt_questions' AND target_id=?",q);
+        start=System.nanoTime();
+        status(client,save+baseline+"&option="+option,303);
+        System.out.printf("WS sample autosave HTTP without/with subscriber %d/%d ms%n",without,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start));
+        wire.expect("ATTEMPT_PROGRESS_UPDATED");
+        status(client,save+"0&option="+option,303);
+        AcceptAuth.require(wire.replies.poll(900,TimeUnit.MILLISECONDS)==null,"unchanged save produced hint");
+        long rev=scalar(c,"SELECT MAX(id) FROM audit_logs WHERE target_type='attempt_questions' AND target_id=?",q);
+        status(client,save+rev,303);
+        wire.expect("ATTEMPT_PROGRESS_UPDATED");
+        check(dashboard(teacher,exam,"participants","").contains("\"answeredQuestionCount\":0"),"cleared progress");
+    }
+    static void verifyContactHints(Connection c,VerifyDashboardSocket wire,AcceptAuth client,AcceptAuth peer,
+            AcceptAuth teacher,String token,long exam,long id)throws Exception{
+        String body="&attempt="+id;
+        check(client.send(heartbeat,token+body).statusCode()==204,"initial contact");
+        wire.expect("CONNECTION_STATUS_CHANGED");
+        check(client.send(heartbeat,token+body).statusCode()==204,"refresh contact");
+        wire.expect("HEARTBEAT_UPDATED");
+        check(peer.send(heartbeat,csrf(peer)+body).statusCode()==204,"second contact");
+        wire.awaitTypes(id,Map.of("CONCURRENT_SESSION_CHANGED",1,"CONNECTION_STATUS_CHANGED",1));
+        sql(c,"UPDATE attempt_sessions SET opened_at=UTC_TIMESTAMP(3)-INTERVAL 2 MINUTE,last_seen_at=UTC_TIMESTAMP(3)-INTERVAL 91 SECOND WHERE attempt_id=?",id);
+        long start=System.nanoTime();
+        wire.awaitTypes(id,Map.of("CONNECTION_STATUS_CHANGED",2));
+        check(dashboard(teacher,exam,"participants","").contains("DISCONNECTED"),"silent timeout REST");
+        System.out.println("PASS silent timeout after aging test sessions: "+TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms");
+        check(client.send(heartbeat,token+body).statusCode()==204,"resume after timeout");
+        wire.expect("CONNECTION_STATUS_CHANGED");
+    }
+    static void verifyTimeoutRace(Connection c,VerifyDashboardSocket wire,AcceptAuth client,
+            AcceptAuth teacher,String token,long exam,long id)throws Exception{
+        String body="&attempt="+id;
+        // Synchronize a real heartbeat with the next 7C sweep inside the session close.
+        try(var st=c.createStatement();var pool=Executors.newSingleThreadExecutor()){
+            st.execute("SELECT GET_LOCK('contact_gate',2)");
+            st.execute("CREATE TRIGGER timeout_barrier BEFORE UPDATE ON attempt_sessions FOR EACH ROW BEGIN IF NEW.attempt_id="+id+" AND OLD.closed_at IS NULL AND NEW.close_reason='TIMEOUT' THEN DO GET_LOCK('timeout_reached',2); DO GET_LOCK('contact_gate',10); DO RELEASE_LOCK('contact_gate'); DO RELEASE_LOCK('timeout_reached'); END IF; END");
+            try{
+                sql(c,"UPDATE attempt_sessions SET opened_at=UTC_TIMESTAMP(3)-INTERVAL 2 MINUTE,last_seen_at=UTC_TIMESTAMP(3)-INTERVAL 91 SECOND WHERE closed_at IS NULL AND attempt_id=?",id);
+                long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(45);
+                while(scalar(c,"SELECT IS_USED_LOCK('timeout_reached') IS NOT NULL AND ?>0",id)==0){
+                    check(System.nanoTime()<until,"timeout scanner reached barrier");Thread.sleep(100);
+                }
+                var beat=pool.submit(()->client.send(heartbeat,token+body).statusCode());
+                try{beat.get(200,TimeUnit.MILLISECONDS);throw new AssertionError("heartbeat should wait on timeout");}
+                catch(TimeoutException expected){st.execute("SELECT RELEASE_LOCK('contact_gate')");}
+                check(beat.get()==204,"heartbeat recovered across timeout lock");
+                wire.awaitTypes(id,Map.of("CONNECTION_STATUS_CHANGED",2));
+                check(dashboard(teacher,exam,"participants","").contains("\"CONNECTED\""),"REST after timeout race");
+            }finally{
+                st.execute("SELECT RELEASE_LOCK('contact_gate')");
+                st.execute("DROP TRIGGER timeout_barrier");
+            }
+        }
+    }
+    static void verifyCommitBarrier(Connection c,VerifyDashboardSocket wire,AcceptAuth client,String path,String trigger,long id)throws Exception{
+        try(var st=c.createStatement()){
+            st.execute("SELECT GET_LOCK('broadcast_gate',5)");
+            st.execute("CREATE TRIGGER broadcast_barrier BEFORE INSERT ON audit_logs FOR EACH ROW BEGIN DO GET_LOCK('broadcast_reached',1); DO GET_LOCK('broadcast_gate',15); DO RELEASE_LOCK('broadcast_gate'); DO RELEASE_LOCK('broadcast_reached'); END");
+            try(var pool=Executors.newSingleThreadExecutor()){
+                var request=pool.submit(()->client.send(path,trigger).statusCode());
+                try{
+                    long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);
+                    while(scalar(c,"SELECT IS_USED_LOCK('broadcast_reached') IS NOT NULL AND ?>0",id)==0){
+                        check(System.nanoTime()<until,"transaction reached audit barrier");Thread.sleep(25);
+                    }
+                    check(scalar(c,"SELECT status='IN_PROGRESS' FROM exam_attempts WHERE id=?",id)==1,"uncommitted grade hidden");
+                    wire.quietBusiness();
+                }finally{st.execute("SELECT RELEASE_LOCK('broadcast_gate')");}
+                check(request.get()==201,"barrier request committed");
+            }finally{st.execute("DROP TRIGGER broadcast_barrier");}
+        }
     }
     static void verifyFinishRaces(Connection c,AcceptAuth client,AcceptAuth parallel,AcceptAuth teacher,long exam)throws Exception {
         String token=csrf(client), peerToken=csrf(parallel), events="student/proctoring/events";
@@ -393,43 +599,49 @@ class VerifyAttempts {
             long qid=scalar(c,"SELECT MIN(id) FROM attempt_questions WHERE attempt_id=?",id);
             long key=scalar(c,"SELECT ord.option_id FROM attempt_option_orders ord JOIN question_version_options o ON o.id=ord.option_id WHERE o.is_correct=1 AND ord.attempt_question_id=?",qid);
             String save=token+"&action=save&id="+id+"&revision=0&question="+qid+"&option="+key;
-            if(mode.equals("timeout"))sql(c,"UPDATE exam_attempts SET started_at=UTC_TIMESTAMP(3)-INTERVAL 2 MINUTE,deadline_at=UTC_TIMESTAMP(3)-INTERVAL 1 MINUTE WHERE id=?",id);
-            if(mode.equals("disabled")){
-                check(client.send(events,form+UUID.randomUUID()).statusCode()==201,"disabled event");
-                check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==3 && scalar(c,"SELECT status='IN_PROGRESS' AND penalty_score IS NULL FROM exam_attempts WHERE id=?",id)==1,"disabled repeated warnings");
-                status(client,token+"&action=submit&id="+id,303);
-                continue;
-            }
-            String third=form+UUID.randomUUID();
-            if(mode.equals("lost")){
-                c.setAutoCommit(false);
-                try(var lock=c.prepareStatement("SELECT id FROM exam_attempts WHERE id=? FOR UPDATE")){
-                    lock.setLong(1,id);try(var result=lock.executeQuery()){check(result.next(),"held attempt lock");}
-                    var req=java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve(events)).timeout(java.time.Duration.ofSeconds(1))
-                            .header("Content-Type","application/x-www-form-urlencoded").POST(java.net.http.HttpRequest.BodyPublishers.ofString(third)).build();
-                    try{client.http.send(req,java.net.http.HttpResponse.BodyHandlers.discarding());throw new AssertionError("expected timeout");}
-                    catch(java.net.http.HttpTimeoutException expected){c.commit();}
-                }finally{c.rollback();c.setAutoCommit(true);}
-                for(int n=0;n<50 && scalar(c,"SELECT graded_at IS NULL FROM exam_attempts WHERE id=?",id)==1;n++)Thread.sleep(100);
-                check(client.send(events,third).statusCode()==204 && scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==3,"timeout then replay");
-                continue;
-            }
-            if(mode.equals("save")){
-                sql(c,"CREATE TRIGGER grade_fault BEFORE INSERT ON attempt_answers FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'");
-                try{check(client.send(events,third).statusCode()==503,"grading fault");}finally{sql(c,"DROP TRIGGER grade_fault");}
-                check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==2,"grade rollback");
-            }
-            try(var pool=Executors.newFixedThreadPool(2)){
-                var gate=new CyclicBarrier(2);
-                var f=pool.submit(()->{gate.await();return client.send(events,third).statusCode();});
-                gate.await();
-                int response=mode.equals("distinct")?parallel.send(events,form.replace(token,peerToken)+UUID.randomUUID()).statusCode():parallel.send(route,mode.equals("save")?save.replace(token,peerToken):peerToken+"&action="+mode+"&id="+id).statusCode();
-                int event=f.get(20,TimeUnit.SECONDS);
-                switch(mode){
-                    case "save" -> check(event==201 && (response==303 || response==409) && scalar(c,"SELECT raw_score FROM exam_attempts WHERE id=?",id)==(response==303?1:0),"save vs force");
-                    case "timeout" -> check(event==409 && response==303 && scalar(c,"SELECT status='AUTO_SUBMITTED' AND penalty_score=0 FROM exam_attempts WHERE id=?",id)==1,"deadline vs force");
-                    case "submit" -> check(response==303 && (event==201 || event==409) && scalar(c,"SELECT status='"+(event==201?"FORCED_SUBMITTED":"SUBMITTED")+"' FROM exam_attempts WHERE id=?",id)==1,"submit vs force");
-                    case "distinct" -> check(Set.of(event,response).equals(Set.of(201,409)) && scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==3,"distinct concurrent events");
+            try(var wire=new VerifyDashboardSocket(teacher,VerifyDashboardSocket.origin)){
+                wire.expect("CONNECTED");
+                wire.command("SUBSCRIBE",exam,"SUBSCRIBED");
+                if(mode.equals("timeout"))sql(c,"UPDATE exam_attempts SET started_at=UTC_TIMESTAMP(3)-INTERVAL 2 MINUTE,deadline_at=UTC_TIMESTAMP(3)-INTERVAL 1 MINUTE WHERE id=?",id);
+                if(mode.equals("disabled")){
+                    check(client.send(events,form+UUID.randomUUID()).statusCode()==201,"disabled event");
+                    check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==3 && scalar(c,"SELECT status='IN_PROGRESS' AND penalty_score IS NULL FROM exam_attempts WHERE id=?",id)==1,"disabled repeated warnings");
+                    status(client,token+"&action=submit&id="+id,303);
+                    wire.awaitTypes(id,Map.of("ATTEMPT_SUBMITTED",1));
+                    continue;
+                }
+                String third=form+UUID.randomUUID();
+                if(mode.equals("lost")){
+                    c.setAutoCommit(false);
+                    try(var lock=c.prepareStatement("SELECT id FROM exam_attempts WHERE id=? FOR UPDATE")){
+                        lock.setLong(1,id);try(var result=lock.executeQuery()){check(result.next(),"held attempt lock");}
+                        var req=java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve(events)).timeout(java.time.Duration.ofSeconds(1))
+                                .header("Content-Type","application/x-www-form-urlencoded").POST(java.net.http.HttpRequest.BodyPublishers.ofString(third)).build();
+                        try{client.http.send(req,java.net.http.HttpResponse.BodyHandlers.discarding());throw new AssertionError("expected timeout");}
+                        catch(java.net.http.HttpTimeoutException expected){c.commit();}
+                    }finally{c.rollback();c.setAutoCommit(true);}
+                    for(int n=0;n<50 && scalar(c,"SELECT graded_at IS NULL FROM exam_attempts WHERE id=?",id)==1;n++)Thread.sleep(100);
+                    check(client.send(events,third).statusCode()==204 && scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==3,"timeout then replay");
+                    continue;
+                }
+                if(mode.equals("save")){
+                    sql(c,"CREATE TRIGGER grade_fault BEFORE INSERT ON attempt_answers FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'");
+                    try{check(client.send(events,third).statusCode()==503,"grading fault");}finally{sql(c,"DROP TRIGGER grade_fault");}
+                    check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==2,"grade rollback");
+                }
+                try(var pool=Executors.newFixedThreadPool(2)){
+                    var gate=new CyclicBarrier(2);
+                    var f=pool.submit(()->{gate.await();return client.send(events,third).statusCode();});
+                    gate.await();
+                    int response=mode.equals("distinct")?parallel.send(events,form.replace(token,peerToken)+UUID.randomUUID()).statusCode():parallel.send(route,mode.equals("save")?save.replace(token,peerToken):peerToken+"&action="+mode+"&id="+id).statusCode();
+                    int event=f.get(20,TimeUnit.SECONDS);
+                    switch(mode){
+                        case "save" -> check(event==201 && (response==303 || response==409) && scalar(c,"SELECT raw_score FROM exam_attempts WHERE id=?",id)==(response==303?1:0),"save vs force");
+                        case "timeout" -> check(event==409 && response==303 && scalar(c,"SELECT status='AUTO_SUBMITTED' AND penalty_score=0 FROM exam_attempts WHERE id=?",id)==1,"deadline vs force");
+                        case "submit" -> check(response==303 && (event==201 || event==409) && scalar(c,"SELECT status='"+(event==201?"FORCED_SUBMITTED":"SUBMITTED")+"' FROM exam_attempts WHERE id=?",id)==1,"submit vs force");
+                        case "distinct" -> check(Set.of(event,response).equals(Set.of(201,409)) && scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id)==3,"distinct concurrent events");
+                    }
+                    if(mode.equals("timeout"))wire.awaitTypes(id,Map.of("ATTEMPT_SUBMITTED",1));
                 }
             }
         }

@@ -15,8 +15,8 @@ const edge=spawn(join(process.env["ProgramFiles(x86)"],"Microsoft","Edge","Appli
     "--remote-debugging-address=127.0.0.1","--user-data-dir="+profile,"about:blank"
 ],{stdio:"ignore",windowsHide:true});
 let ws;
-async function until(read,label){
-    for(let i=0;i<120;i++){try{const v=await read();if(v)return v;}catch{} await pause(120);}
+async function until(read,label,checks=120){
+    for(let i=0;i<checks;i++){try{const v=await read();if(v)return v;}catch{} await pause(120);}
     throw Error("Browser check failed: "+label);
 }
 try{ await (async()=>{
@@ -76,7 +76,7 @@ try{ await (async()=>{
         const waitText=(selector,text)=>until(()=>evaluate("Array.from(document.querySelectorAll("+JSON.stringify(selector)+")).some(e=>e.textContent.includes("+JSON.stringify(text)+"))"),text);
         const stage=async(name,action)=>{
             const file=join("target","dashboard-"+id+"-"+name);
-            await until(()=>readFile(file,"utf8"),name+" fixture");
+            await until(()=>readFile(file,"utf8"),name+" fixture",375);
             await action();
             await writeFile(file+".ok","ok");
         };

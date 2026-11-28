@@ -31,7 +31,12 @@ $file = Join-Path $layout 'measure.html'
 [IO.File]::WriteAllText($file,$probe.Replace('PAGES_TO_CHECK', (ConvertTo-Json -Compress -InputObject $pages)))
 $profile = Join-Path $root ('target/edge-exams-' + [guid]::NewGuid().ToString('N'))
 # Use only the four sanitized pages captured from the isolated fixture.
-$output = & $Edge --headless --disable-gpu --disable-extensions --no-first-run --allow-file-access-from-files "--user-data-dir=$profile" --virtual-time-budget=5000 --dump-dom ([uri]$file).AbsoluteUri 2>$null | Out-String
+$pageUri = ([uri]$file).AbsoluteUri
+$dump = Join-Path $layout 'edge-dom.txt'
+$errors = Join-Path $layout 'edge-stderr.log'
+$browser = Start-Process -FilePath $Edge -ArgumentList @('--headless','--disable-gpu','--disable-extensions','--no-first-run','--allow-file-access-from-files',"`"--user-data-dir=$profile`"",'--virtual-time-budget=5000','--dump-dom',$pageUri) -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $dump -RedirectStandardError $errors
+if ($browser.ExitCode -ne 0) { throw "Edge layout probe failed ($($browser.ExitCode)). See $errors" }
+$output = Get-Content -LiteralPath $dump -Raw
 $results = [regex]::Matches($output,'<output>([^<]+)</output>')
 $results | ForEach-Object { $_.Groups[1].Value }
 if ($results.Count -ne 2*$pages.Count -or $output.Contains('FAIL</output>')) { throw 'Incomplete or overflowing exam layout' }
