@@ -570,3 +570,42 @@ Các file production gồm pom.xml, dao/DashboardDao.java (chia sẻ phép kiể
 Reload thực tế của Tomcat bộc lộ lỗi Connector/J: driver của classloader cũ bị container hủy đăng ký và lần login đầu sau reload trả HTTP 503. Listener util/JdbcDeployment.java nạp driver theo classloader mới, dừng cleanup thread và gỡ đúng driver thuộc bản triển khai khi undeploy. Connector/J có trên compile classpath để gọi checkedShutdown, vẫn đóng gói cùng phiên bản 9.6.0. Publisher nội bộ chỉ phân phối hint. Không thay đổi transaction chấm bài.
 
 **Nghiệm thu 7F.3A — COMPLETED.** Build clean package PASS, runner verify-enforcement.ps1 exit 0, MySQL 9.6 cổng 13367, Tomcat 10.1.61 cổng 18085, java.net.http.WebSocket thật. PASS CONNECTED/SUBSCRIBE/UNSUBSCRIBE/PING, từ chối guest/STUDENT/ADMIN-only và origin sai/null/thiếu, quyền sở hữu, đổi chủ, session hết hạn/thu hồi/logout, khóa tài khoản và mất role; JSON sai/quá lớn, phiên bản/lệnh/trường giả và rate limit. PASS hai giảng viên, hai đề, đổi subscription, publisher fixture không rò chéo, tám tab hợp lệ và từ chối tab thứ chín, đóng/mở lặp, đăng ký đồng thời, client ngừng đọc trong khi client khác nhận hint. PASS restart Tomcat, reload webapp cùng JVM, kiểm tra thread ID executor cũ đã kết thúc và login/mở socket trên deployment mới. PASS hồi quy 7F.1/7F.2, 7E.2–4B, autosave, heartbeat sinh viên, submit và Edge 390/1280. NOT RUN TLS/WSS qua reverse proxy thật, load test quy mô lớn, bão hòa mạng/queue tới mức đầy kernel buffer, heap profiling dài hạn. Log target/ws-final.log. Database development không được sử dụng.
+
+## 7F.3B — Phát thay đổi nghiệp vụ sau commit
+
+Nhánh `feature/exam-proctoring`, HEAD đầu kỳ `0e94b2b`. Luồng thực tế đi từ HTTP qua Service và JDBC, chờ MySQL commit và đóng connection rồi mới phân phối Change qua registry của webapp. Các lời gọi transaction lồng nhau trên cùng thread dùng connection ngoài, một lỗi lồng đánh dấu rollback-only cả khi caller bắt exception. Đọc dashboard, claim/ACK và lưu lại cùng lựa chọn đều không sinh thông báo thay đổi nghiệp vụ.
+
+**Phạm vi mã nguồn**
+
+- Thêm `service/DashboardChanges.java`. Cập nhật `service/JdbcUnitOfWork.java` để gom callback theo transaction và cô lập lỗi publisher sau commit.
+- `service/AttemptService.java` báo bắt đầu, thay đổi đáp án, nộp thủ công và chấm hết hạn kể cả worker. `service/AttemptContactService.java` báo heartbeat, timeout, kết nối lại và nhiều phiên.
+- `service/ProctoringService.java` báo sự kiện browser mới, cảnh báo V10/V11 và buộc nộp. `service/ReviewService.java` báo review đã ghi audit. `service/ExamService.java` báo sửa đề, đổi trạng thái và phân công trực tiếp cho cá nhân, lớp, học phần hoặc PUBLIC.
+- `websocket/DashboardSocket.java` và `websocket/DashboardSockets.java` xử lý subscription, bảo vệ hàng đợi, gộp heartbeat/tiến độ, phục hồi khi quá tải và giải phóng tài nguyên lúc dừng Tomcat.
+- Fixture trong `scripts/VerifyAttempts.java`, `VerifyDashboardSocket.java`, `SocketPublisherFixture.java` và `VerifyNestedCommit.java`. `smoke-test.ps1` biên dịch fixture riêng. `verify-attempt-browser.mjs` chờ tín hiệu đồng bộ giữa hai browser test. `verify-exam-layout.ps1` tách stderr của Edge khỏi kết quả đo DOM và kiểm tra exit code.
+- Cập nhật `docs/crud-roadmap.md`, `docs/dashboard-websocket-contract.md` và biên bản này. Thay đổi khoảng trắng V9 đã tồn tại khi bắt đầu.
+
+**Tái lập trên Windows**
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Java\jdk-25.0.2'
+.\mvnw.cmd clean package
+if ($LASTEXITCODE -ne 0) { throw 'Maven build failed' }
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-enforcement.ps1
+```
+
+Runner tạo datadir mới trong target, xác minh @@datadir và cổng MySQL 13367 trước khi tạo schema role_test riêng. Tomcat trên 18085 nhận HTTP và WebSocket từ các session độc lập. Các trigger gây lỗi, named lock làm barrier và fixture giữ worker chỉ phục vụ môi trường này. Kịch bản nghiệp vụ dùng HTTP thật để phát tín hiệu; fixture gọi dispatch trực tiếp phục vụ kiểm thử hạ tầng. Maven kiểm tra biên dịch/đóng gói; các bài kiểm thử tích hợp chạy bằng runner.
+
+**7F.3B — COMPLETED, 28/11/2026.** Maven clean package PASS. Runner verify-enforcement.ps1 kết thúc với exit code 0. Log cục bộ nằm tại `target/verify-7f3b.log`.
+
+| Nhóm kiểm thử | Kết quả quan sát trên MySQL 9.6.0, Tomcat 10.1.61 |
+| --- | --- |
+| Maven, ba API REST, Dashboard thủ công | PASS. Build WAR bằng release 21. Hai phiên giảng viên và sinh viên độc lập, đối chiếu REST với trạng thái lượt, số câu, điểm và cảnh báo trong MySQL. |
+| Ghi và phát thông báo | PASS. Bắt đầu, chọn rồi xóa đáp án, retry giữ nguyên lựa chọn, heartbeat, nhiều phiên, kết nối lại, cảnh báo V10/V11, nộp thủ công, hết giờ, buộc nộp và lưu review. Đổi trạng thái đề và tạo/thu hồi phân công PUBLIC được kiểm chứng qua HTTP và MySQL. |
+| Nguyên tử và lỗi | PASS. Named lock giữ giao dịch ở audit trước commit. Client chưa nhận các hint kết thúc và connection độc lập còn đọc IN_PROGRESS. Gây lỗi ghi event, warning, notification, điểm và audit rồi kiểm tra rollback. Lỗi từ publisher thử nghiệm sau commit vẫn trả đúng kết quả; fixture lồng nhau chứng minh rollback-only. |
+| Đồng thời và phục hồi | PASS. Hai sinh viên lưu đáp án, gửi heartbeat và tạo cảnh báo song song. Cảnh báo cuối cạnh tranh với autosave, submit và timeout; retry sau HTTP timeout giữ đúng điểm. Làm đầy 256 ô chờ khi giữ cả bốn worker; thao tác thu hồi PUBLIC vẫn commit và socket nhận close để tải lại snapshot. |
+| Quyền, restart và reload | PASS. Kiểm tra Origin, vai trò, sở hữu đề, logout, thu hồi session, hai đề và nhiều tab. Giữ worker khi đổi subscription hoặc đổi chủ rồi thả hàng đợi. Socket cũ không nhận hint sai phạm vi. Sau restart, heartbeat cạnh tranh với bộ quét timeout vẫn trả về CONNECTED qua REST. Reload webapp giải phóng các thread executor đã ghi nhận và cho phép mở socket mới. |
+| Hồi quy nghiệp vụ và Edge | PASS. FIXED/RANDOM 40 câu, FIRST/LATEST/HIGHEST, xem xét, cảnh báo, autosave offline, reconnect, xác nhận nộp và kiểm tra Dashboard tại 390/1280 px. |
+
+**Số đo của lần chạy lúc 20:52 ngày 28/11/2026.** Với 25 lần lưu, client đã nhận 7 frame tiến độ ở đề FIXED và 6 frame ở đề RANDOM tại điểm lấy mẫu. Với 3 lần lưu, mỗi đề cho 1 frame. Độ trễ lớn nhất từ lúc publisher ghi timestamp sau commit đến callback WebSocket trong bốn mẫu lần lượt là 554, 342, 222 và 211 ms. Một cặp request autosave trên loopback mất 87 ms khi chưa subscribe và 98 ms khi đã subscribe. Sau khi fixture đưa hai heartbeat quá ngưỡng 90 giây, client nhận đủ hai hint sau 25,508 giây. Đây là số đo trong runner, chưa phải percentile cho tải production.
+
+**NOT RUN.** Load test quy mô lớn, đo băng thông/kernel buffer, đếm truy vấn SQL bằng profiler và TLS qua reverse proxy. Thay đổi roster gián tiếp hoặc do tiến trình PHP thực hiện được phản ánh khi tải lại REST. Danh sách message, ví dụ JSON, vùng REST tương ứng và quy tắc reconnect nằm trong [hợp đồng WebSocket](dashboard-websocket-contract.md).
