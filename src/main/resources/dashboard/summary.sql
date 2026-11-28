@@ -1,4 +1,6 @@
-SELECT JSON_OBJECT('examId',e.id,'examTitle',e.title,'examStatus',e.status,'generatedAtUtc',CONCAT(REPLACE(UTC_TIMESTAMP(3),' ','T'),'Z'),
+SELECT JSON_OBJECT('examId',e.id,'examTitle',e.title,'examStatus',e.status,
+ 'publicExam',CAST(IF(EXISTS(SELECT 1 FROM exam_public_assignments pa WHERE pa.exam_id=e.id),'true','false') AS JSON),
+ 'generatedAtUtc',CONCAT(REPLACE(UTC_TIMESTAMP(3),' ','T'),'Z'),
  'assignedStudentCount',(SELECT COUNT(*) FROM assigned),'notStartedStudentCount',COUNT(IF(attemptStatus='NOT_STARTED',1,NULL)),
  'inProgressStudentCount',COUNT(IF(attemptStatus='IN_PROGRESS',1,NULL)),
  'submittedStudentCount',COUNT(IF(attemptStatus IN ('SUBMITTED','AUTO_SUBMITTED'),1,NULL)),

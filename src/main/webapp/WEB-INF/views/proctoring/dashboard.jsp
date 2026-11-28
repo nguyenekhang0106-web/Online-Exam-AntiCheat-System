@@ -1,4 +1,4 @@
-﻿<%@ page pageEncoding="UTF-8" contentType="text/html; charset=UTF-8" import="java.util.List,vn.edu.onlineexam.dao.DashboardDao.ExamChoice,static vn.edu.onlineexam.util.Html.escape" %>
+<%@ page pageEncoding="UTF-8" contentType="text/html; charset=UTF-8" import="java.util.List,vn.edu.onlineexam.dao.DashboardDao.ExamChoice,static vn.edu.onlineexam.util.Html.escape" %>
 <!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Giám sát cuộc thi | Online Exam</title>
 <link rel="stylesheet" href="<%=request.getContextPath()%>/assets/css/app.css">
@@ -7,12 +7,12 @@
 <% request.setAttribute("pageCrumb","Giám sát cuộc thi"); %>
 <%@ include file="../layout/app-shell-start.jspf" %>
 <% var choices=(List<ExamChoice>)request.getAttribute("exams"); long selected=(Long)request.getAttribute("selectedExam"); %>
-<div id="monitor" data-base="<%=uiBase%>/proctoring/">
+<div id="monitor" data-base="<%=uiBase%>/proctoring/" data-ws="<%=request.getContextPath()%>/ws/teacher/proctoring/dashboard">
 <h1>Giám sát cuộc thi</h1>
 <div class="card picker"><label>Đề thi<select id="exam-choice"><option value="">Chọn đề thi</option>
 <% for(var item:choices){ %><option value="<%=item.id()%>" data-public="<%=item.publicExam()%>" <%=selected==item.id()?"selected":""%>><%=escape(item.title())%> · <%=escape(item.status())%></option><% } %>
 </select></label><button class="btn btn-primary" id="refresh" disabled>Làm mới dữ liệu</button>
-<span id="updated" role="status"></span></div>
+<div class="rt-meta"><span id="rt-status" class="rt-status" role="status" aria-live="polite" hidden></span><span id="rt-stale" class="rt-stale" hidden>Dữ liệu có thể đã cũ</span><span id="updated" role="status"></span></div></div>
 <p id="choose-help"><%=choices.isEmpty()?"Bạn chưa có đề thi để giám sát.":"Chọn một đề thi để xem tình hình làm bài."%></p>
 <div id="reports" hidden>
 <section class="card"><h2>Tổng quan</h2><div id="summary" aria-live="polite"></div></section>

@@ -1,11 +1,19 @@
 #monitor {max-width:100%;min-width:0}
-#monitor [hidden]{display:none}
+#monitor [hidden]{display:none !important}
 #monitor h1{margin-bottom:1rem}
 #monitor h2{font-size:1.18rem;margin:0 0 1rem}
 #monitor .card{margin-bottom:1rem;min-width:0}
 #monitor .picker,#monitor .pager{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
 #monitor .picker label{flex:1 1 18rem;min-width:0}
-#monitor #updated{align-self:center}
+#monitor #updated{align-self:center;font-size:.9rem;color:#4a4f63}
+#monitor .rt-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;flex:1 1 100%;min-width:0}
+#monitor .rt-status{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:.86rem;font-weight:600;background:#eef0f6;color:#33394d}
+#monitor .rt-status::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor;flex:0 0 auto}
+#monitor .rt-status.is-live{background:#e6f6ec;color:#146c3a}
+#monitor .rt-status.is-sync{background:#e5f1ff;color:#17477e}
+#monitor .rt-status.is-warn{background:#fff4e5;color:#8a4b00}
+#monitor .rt-status.is-error{background:#fdecec;color:#9b1c1c}
+#monitor .rt-stale{display:inline-block;padding:3px 9px;border-radius:999px;font-size:.84rem;font-weight:600;background:#fff4e5;color:#8a4b00}
 #monitor .metrics,#monitor form{display:grid;gap:12px}
 #monitor .metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr))}
 #monitor .metric{border-inline-start:3px solid #695cc8;background:#f6f5fb;padding:10px 12px;border-radius:4px}

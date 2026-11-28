@@ -12,6 +12,9 @@ if (!$tomcat) { $tomcat = Join-Path $env:ProgramFiles 'Apache Software Foundatio
 if (!(Test-Path "$tomcat/bin/bootstrap.jar")) { throw 'Set CATALINA_HOME to a readable Tomcat 10.1 installation.' }
 if (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue) { throw "Port $Port is already in use." }
 $env:ONLINE_EXAM_ENV_FILE = (Resolve-Path '.env').Path
+if (!$env:ONLINE_EXAM_WS_ORIGINS) {
+    $env:ONLINE_EXAM_WS_ORIGINS = "http://127.0.0.1:$Port,http://localhost:$Port"
+}
 & .\mvnw.cmd package
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $base = Join-Path $root '.local/tomcat-vscode'
