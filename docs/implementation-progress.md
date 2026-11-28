@@ -609,3 +609,46 @@ Runner tạo datadir mới trong target, xác minh @@datadir và cổng MySQL 13
 **Số đo của lần chạy lúc 20:52 ngày 28/11/2026.** Với 25 lần lưu, client đã nhận 7 frame tiến độ ở đề FIXED và 6 frame ở đề RANDOM tại điểm lấy mẫu. Với 3 lần lưu, mỗi đề cho 1 frame. Độ trễ lớn nhất từ lúc publisher ghi timestamp sau commit đến callback WebSocket trong bốn mẫu lần lượt là 554, 342, 222 và 211 ms. Một cặp request autosave trên loopback mất 87 ms khi chưa subscribe và 98 ms khi đã subscribe. Sau khi fixture đưa hai heartbeat quá ngưỡng 90 giây, client nhận đủ hai hint sau 25,508 giây. Đây là số đo trong runner, chưa phải percentile cho tải production.
 
 **NOT RUN.** Load test quy mô lớn, đo băng thông/kernel buffer, đếm truy vấn SQL bằng profiler và TLS qua reverse proxy. Thay đổi roster gián tiếp hoặc do tiến trình PHP thực hiện được phản ánh khi tải lại REST. Danh sách message, ví dụ JSON, vùng REST tương ứng và quy tắc reconnect nằm trong [hợp đồng WebSocket](dashboard-websocket-contract.md).
+
+## 7F.3C — Real-time Dashboard Integration (28/11/2026)
+
+Nhánh `feature/exam-proctoring`, HEAD đầu kỳ `170b153`. Giao diện Dashboard giảng viên tại `/teacher/proctoring/dashboard` được nối trực tiếp với WebSocket Foundation (7F.3A) và Event Broadcasting (7F.3B), giữ MySQL và ba REST API 7F.1 là nguồn dữ liệu chính thức duy nhất và không sử dụng AJAX polling định kỳ.
+
+**Phạm vi mã nguồn**
+
+- Backend tương thích tối thiểu: `src/main/resources/dashboard/summary.sql` bổ sung trường boolean JSON `publicExam` (`CAST(IF(EXISTS(...),'true','false') AS JSON)`) giúp cập nhật chú thích đề công khai theo `EXAM_UPDATED` mà không cần tải lại toàn trang; không sửa hợp đồng cũ, không thêm migration, không sửa V1–V11 hay DB development.
+- Frontend & giao diện: `WEB-INF/views/proctoring/dashboard.jsp` (thêm `data-ws` theo context path, huy hiệu `#rt-status` và `#rt-stale`), `assets/css/proctoring-dashboard.css` (style trạng thái kết nối và ẩn chắc chắn `[hidden]`), `assets/js/proctoring-dashboard.js` (Native WebSocket client một kết nối/tab, chờ `CONNECTED` → `SUBSCRIBE` → `SUBSCRIBED` → đồng bộ đủ 3 REST snapshot; kiểm tra chặt JSON v1 và phạm vi `examId`; chống trùng `eventId` giới hạn 512 mục; điều phối/gộp REST bằng cờ dirty + `AbortController` + `selectionGen`/`reqGen` + debounce 250 ms thường / 60 ms ưu tiên cho cảnh báo và kết thúc lượt / trần chờ 1000 ms; giữ bộ lọc, sắp xếp, kích thước trang, `<details>` đang mở, tự lùi trang khi trang hiện tại rỗng; hiển thị thời gian heartbeat gần nhất và điểm chi tiết cho lượt đã nộp/buộc nộp; PING/PONG 30 s / timeout 10 s; xử lý `online`/`offline`/`visibilitychange`/`pagehide`/`pageshow`; reconnect exponential backoff có jitter 1 s–30 s; phân biệt close `1008` qua REST `summary` giữa hết phiên/đăng xuất, mất quyền, mất sở hữu đề và server reload/restart; fallback về REST + nút `Làm mới dữ liệu` khi WebSocket không khả dụng từ đầu).
+- Cấu hình chạy local VS Code: `scripts/run-local.ps1` mặc định khai báo `$env:ONLINE_EXAM_WS_ORIGINS = "http://127.0.0.1:$Port,http://localhost:$Port"` khi chưa có biến môi trường, giúp `Ctrl + Shift + B` kết nối WebSocket hợp lệ mà không sửa `.env` hay hardcode origin trong mã Java production.
+- Kiểm thử: cập nhật `scripts/verify-attempt-browser.mjs` (nâng cấp `--dashboard-live` sang cập nhật tự động không bấm Làm mới, đo độ trễ, giữ `<details>` qua `REVIEW_UPDATED`, kiểm tra ảnh 390/1280 px), tạo mới `scripts/verify-dashboard-realtime.mjs` (toàn bộ ca nghiệp vụ thật, fault-injection giao thức, reload webapp và đăng xuất ngoài cửa sổ), và tích hợp vào `scripts/VerifyAttempts.java`. Tài liệu cập nhật: `docs/crud-roadmap.md`, `docs/dashboard-websocket-contract.md` và biên bản này. Thay đổi khoảng trắng V9 đã có sẵn trước khi bắt đầu được bảo toàn nguyên vẹn.
+
+**Tái lập trên Windows**
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Java\jdk-25.0.2'
+.\mvnw.cmd clean package
+if ($LASTEXITCODE -ne 0) { throw 'Maven build failed' }
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-enforcement.ps1
+```
+
+**7F.3C — COMPLETED, 28/11/2026.** Maven `clean package` PASS (release 21, `target/online-exam.war`). Runner `scripts/verify-enforcement.ps1` kết thúc với **exit code 0** trên MySQL 9.6 cô lập (`127.0.0.1:13367`), Tomcat 10.1.61 (`127.0.0.1:18085`) và Edge headless thật. Log đầy đủ lưu tại `target/verify-7f3c-final.log`; ảnh nghiệm thu tại `target/dashboard-390.png` và `target/dashboard-1280.png`.
+
+| Nhóm kiểm thử | Kết quả thực tế trên MySQL 9.6, Tomcat 10.1.61, Edge headless |
+| --- | --- |
+| Build & nâng cấp V11 | PASS `mvnw.cmd clean package` và nâng cấp V10→V11 trên schema cô lập. |
+| Nghiệp vụ Real-time (không bấm Làm mới, không reload) | PASS kết nối đúng `/ws/teacher/proctoring/dashboard` (1 socket/tab, không query token), 0 REST polling trong 2,5 s nhàn rỗi; bật/tắt `PUBLIC` tự cập nhật chú thích và số đủ điều kiện; bắt đầu thi, lưu 5 đáp án (RANDOM 40/50), xóa 1 đáp án (5/40→4/40), cảnh báo V10/V11 lặp, buộc kết thúc (`FORCED_SUBMITTED`, điểm gốc/trừ/cuối), nộp thủ công, tự nộp hết giờ (`AUTO_SUBMITTED`) và cập nhật review (`FALSE_POSITIVE`) giữ nguyên `<details>` đang mở và không đổi điểm. |
+| Heartbeat & nhiều phiên | PASS tự cập nhật `Đang kết nối` + giờ heartbeat UTC, `Nhiều phiên`, tự chuyển `Heartbeat quá hạn / mất kết nối` sau khi quá ngưỡng 90 s, tự khôi phục `Đang kết nối` khi sinh viên gửi lại heartbeat; lượt đã nộp hiển thị `Không áp dụng`; mất kết nối WebSocket phía giảng viên không ảnh hưởng heartbeat sinh viên (HTTP 204). |
+| Bộ lọc, phân trang, offline & reconnect | PASS giữ nguyên bộ lọc `status=IN_PROGRESS`, `sort=oldest`, `pageSize=1`; tự lùi từ Trang 2 về Trang 1 khi sinh viên nộp làm trang 2 rỗng; ngắt mạng Dashboard hiện `Mất kết nối — đang kết nối lại` + `Dữ liệu có thể đã cũ`, sinh viên vẫn thi và bị buộc nộp trong lúc giảng viên offline, khi online lại Dashboard tự reconnect và resync đủ trạng thái cuối; nút `Làm mới dữ liệu` thủ công hoạt động; ảnh 390 px và 1280 px đạt, không tràn ngang, huy hiệu `Dữ liệu có thể đã cũ` ẩn đúng khi đang hoạt động. |
+| Reload, restart & mất quyền | PASS đăng xuất từ phiên khác tự xóa dữ liệu và chuyển về `/login`; mất quyền sở hữu đề trong DB (`1008` + REST `404`) xóa bảng giám sát và báo không thuộc phạm vi; JMX reload webapp trên Tomcat đóng socket, phát hiện session in-memory bị xóa bởi Tomcat, chuyển sạch về `/login` và khôi phục Real-time sau khi đăng nhập lại; khởi động lại Tomcat giữ nguyên trạng thái và điểm. |
+| Fault-injection giao thức & race (tách riêng với nghiệp vụ thật) | PASS bỏ qua JSON lỗi/sai version/sai `examId` (0 REST call); chống trùng `eventId` (2 frame trùng → đúng 1 lượt 3 REST call); bỏ qua hint tiến độ đến muộn sau `FORCED_SUBMITTED`; hint đến khi REST đang chạy kích hoạt lượt fetch bù không mất cập nhật; close `1013` tự reconnect; `ERROR/ACCESS_DENIED` xóa dữ liệu không rò rỉ đề cũ; WebSocket bị chặn từ đầu tự fallback về REST với `Real-time không khả dụng` và nút `Làm mới dữ liệu` vẫn hoạt động; `pagehide` đóng socket và giải phóng timer; chuyển đề nhanh hủy/bỏ response cũ; cô lập lỗi từng panel 400/403/404/500/503/JSON hỏng và không hiện trạng thái xanh khi panel lỗi. |
+| Bảo mật & hồi quy 7A–7F.3B | PASS XSS tên đề (`<img src=x onerror=...>`) và tên sinh viên hiển thị dạng văn bản; Origin sai/null/thiếu 403; STUDENT/guest 403/302; rollback không phát hint; hồi quy FIXED/RANDOM 40/50, autosave offline/retry, 5 detector 7B, cảnh báo 7E.2/V11, review 7E.3, form xác nhận nộp bài 7C và 10/10 bố cục Edge 390/1280 px. |
+
+**Số đo thực tế (lượt chạy cuối ngày 28/11/2026, `target/verify-7f3c-final.log`, loopback cục bộ — không phải độ trễ 0 hay tải production):**
+
+- Độ trễ cập nhật tiến độ: `57 ms` (live 3 câu) và `184 ms` (burst 5 câu gộp thành `2` WS frame → `2` REST call, `0` call `events`).
+- Độ trễ cập nhật cảnh báo: `186 ms` (`6` WS frame gộp thành `3` REST call).
+- Độ trễ cập nhật `FORCED_SUBMITTED`: `106 ms`.
+- Độ trễ cập nhật review `FALSE_POSITIVE`: `406 ms`.
+- Độ trễ `heartbeat timeout` (từ lúc fixture đặt quá 90 s đến khi Dashboard cập nhật qua bộ quét 7C 30 s): `14.585 ms`.
+- Độ trễ `offline → online` reconnect & resync đầy đủ: `205 ms`.
+
+**NOT RUN / Giới hạn chuyển tiếp sang 7F.4:** Kiểm thử tải lớn nhiều giảng viên/nhiều trăm sinh viên đồng thời, kiểm thử trên `online_exam_dev`, triển khai đa node Tomcat, TLS/WSS qua reverse proxy thật, đo profiler SQL và giấc ngủ phần cứng máy tính thật (chỉ kiểm tra bằng sự kiện trình duyệt và ngắt mạng CDP). Thay đổi trực tiếp từ PHP/SQL ngoài JVM hoặc thay đổi gián tiếp (thành viên lớp/ghi danh) cần đồng bộ qua nút `Làm mới dữ liệu` hoặc reconnect. Chưa triển khai 7F.4.
