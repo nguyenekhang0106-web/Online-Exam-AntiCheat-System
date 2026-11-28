@@ -74,10 +74,18 @@ try{ await (async()=>{
     if(process.argv.includes("--dashboard-live")){
         const page="teacher/proctoring/dashboard";
         const waitText=(selector,text)=>until(()=>evaluate("Array.from(document.querySelectorAll("+JSON.stringify(selector)+")).some(e=>e.textContent.includes("+JSON.stringify(text)+"))"),text);
+        const liveNet={wsCreated:0,wsRecv:0,restCalls:0};
+        ws.addEventListener("message",event=>{
+            const msg=JSON.parse(event.data);
+            if(msg.method==="Network.webSocketCreated") liveNet.wsCreated++;
+            else if(msg.method==="Network.webSocketFrameReceived") liveNet.wsRecv++;
+            else if(msg.method==="Network.requestWillBeSent" && msg.params.request?.url?.includes("/teacher/proctoring/dashboard/")) liveNet.restCalls++;
+        });
         const stage=async(name,action)=>{
             const file=join("target","dashboard-"+id+"-"+name);
-            await until(()=>readFile(file,"utf8"),name+" fixture",375);
-            await action();
+            const raw=await until(()=>readFile(file,"utf8"),name+" fixture",375);
+            const t0=Number(raw)||Date.now();
+            await action(t0);
             await writeFile(file+".ok","ok");
         };
         const refresh=()=>evaluate("document.querySelector('#refresh').click()");
@@ -88,13 +96,28 @@ try{ await (async()=>{
         const select=async value=>evaluate("document.querySelector('#exam-choice').value="+JSON.stringify(String(value))+";document.querySelector('#exam-choice').dispatchEvent(new Event('change'))");
         await stage("assigned",async()=>{
             await select(id);
+            await waitText("#rt-status","Real-time đang hoạt động");
             await waitText("#participants tr","Chưa bắt đầu");
+            if(liveNet.wsCreated!==1) throw Error("Expected single WS socket, got "+liveNet.wsCreated);
         });
-        await stage("saved",async()=>{await refresh();await waitText("#participants tr","3/40 câu");});
-        await stage("warned",async()=>{await refresh();await waitText("#participants tr","2/3 cảnh báo");});
-        await stage("forced",async()=>{
-            await refresh();
+        await stage("saved",async(t0)=>{
+            await waitText("#participants tr","3/40 câu");
+            console.log("METRIC 7F.3C live-progress: latency="+(Date.now()-t0)+" ms");
+        });
+        const warnWs0=liveNet.wsRecv, warnRest0=liveNet.restCalls;
+        await stage("warned",async(t0)=>{
+            await waitText("#participants tr","2/3 cảnh báo");
+            console.log("METRIC 7F.3C live-warning: latency="+(Date.now()-t0)+" ms, wsFrames="+(liveNet.wsRecv-warnWs0)+", restCalls="+(liveNet.restCalls-warnRest0));
+        });
+        await stage("forced",async(t0)=>{
             await until(()=>evaluate("Array.from(document.querySelectorAll('#participants tbody tr')).some(r=>r.textContent.includes('Fixture 4') && r.textContent.includes('Buộc kết thúc') && r.textContent.includes('Điểm gốc: 3') && r.textContent.includes('Điểm trừ: 5') && r.textContent.includes('Điểm cuối: 0') && r.textContent.includes('Không áp dụng'))"),"forced score");
+            console.log("METRIC 7F.3C live-forced: latency="+(Date.now()-t0)+" ms");
+            await evaluate("const d=document.querySelector('#participants details');if(d)d.open=true;");
+        });
+        await stage("reviewed",async(t0)=>{
+            await waitText("#events tr","FALSE_POSITIVE");
+            console.log("METRIC 7F.3C live-review: latency="+(Date.now()-t0)+" ms");
+            if(!await evaluate("document.querySelector('#participants details')?.open===true")) throw Error("Live update collapsed open <details>");
         });
         for(const width of [390,1280]){
             await call("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:false});
@@ -109,17 +132,22 @@ try{ await (async()=>{
         await evaluate("document.querySelector('#events tbody a').click()");
         await until(()=>evaluate("location.hash && !!document.getElementById(location.hash.slice(1))"),"review anchored event");
         await navigate(page+"?examId="+id);
+        await waitText("#rt-status","Real-time đang hoạt động");
         await waitText("#participants tr","3/3 cảnh báo");
         await call("Network.emulateNetworkConditions",{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
+        await waitText("#rt-status","Mất kết nối — đang kết nối lại");
+        await waitText("#rt-stale","Dữ liệu có thể đã cũ");
         await refresh();await waitText("#participants","Thử lại");
         await call("Network.emulateNetworkConditions",{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
-        await evaluate("document.querySelector('#participants button').click()");
+        await evaluate("document.querySelector('#participants button')?.click()");
         await waitText("#participants tr","3/3 cảnh báo");
+        await waitText("#rt-status","Real-time đang hoạt động");
         // Test-only transport faults affect one panel while the others read the real server.
         await evaluate("window.realDashboardFetch=window.fetch.bind(window)");
         for (const [status,message] of [[400,"Bộ lọc"],[403,"quyền"],[404,"Không tìm thấy"],[500,"Máy chủ"],[503,"tạm thời"],[200,"không hợp lệ"]]){
             await evaluate("window.fetch=(url,opts)=>String(url).includes('/dashboard/events?')?Promise.resolve(new Response('invalid',{status:"+status+",headers:{'Content-Type':'application/json'}})):window.realDashboardFetch(url,opts)");
             await refresh();await waitText("#events p",message);await waitText("#participants tr","3/3 cảnh báo");
+            if(await evaluate("document.querySelector('#rt-status')?.textContent==='Real-time đang hoạt động'")) throw Error("Green status shown despite REST panel error "+status);
         }
         await evaluate("window.fetch=window.realDashboardFetch");
         const other=await evaluate("Array.from(document.querySelector('#exam-choice').options).find(o=>o.value && o.value!==document.querySelector('#exam-choice').value).value");
@@ -130,7 +158,7 @@ try{ await (async()=>{
         if(!await evaluate("!!document.querySelector('#summary .metrics') && document.querySelector('#exam-choice').value==="+JSON.stringify(String(id)))) throw Error("stale dashboard response");
         await call("Network.clearBrowserCookies");await refresh();
         await until(()=>evaluate("location.pathname.endsWith('/login')"),"expired session login");
-        console.log("PASS teacher live dashboard menu, manual refresh through attempt lifecycle, filters, review, offline retry, session expiry and 390/1280");return;
+        console.log("PASS teacher live real-time dashboard (zero-click WS updates, details preserved, filters, review, offline resync, error isolation, session expiry and 390/1280)");return;
     }
     if(process.argv.includes("--force-review")){
         await navigate("teacher/proctoring/reviews/detail?attempt="+id);

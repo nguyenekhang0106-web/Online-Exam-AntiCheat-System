@@ -12,6 +12,12 @@ class VerifyAttempts {
     public static void main(String[] args)throws Exception{
         String url=System.getenv("DB_URL");
         check(url!=null && url.matches("jdbc:mysql://127[.]0[.]0[.]1:13367/role_test_[0-9a-f]{32}"),"scratch URL");
+        try(var files=java.nio.file.Files.list(java.nio.file.Path.of("target"))){
+            for(var f:files.toList()){
+                String n=f.getFileName().toString();
+                if(java.nio.file.Files.isRegularFile(f) && (n.startsWith("dashboard-") && !n.endsWith(".png") || n.startsWith("rt-"))) java.nio.file.Files.deleteIfExists(f);
+            }
+        }
         var factory=ConnectionFactory.fromEnvironment();
         if(args.length==2 && args[1].equals("restart")){
             AcceptAuth.base=java.net.URI.create("http://127.0.0.1:"+Integer.parseInt(args[0])+"/online-exam/");
@@ -40,6 +46,7 @@ class VerifyAttempts {
                     wire.expect("ATTEMPT_SUBMITTED");
                 }
                 VerifyDashboardSocket.run(c,teacher,student);
+                if("1".equals(System.getenv("ATTEMPT_BROWSER")))verifyRealtimeReloadAndLogout(exam);
             }
             System.out.println("PASS restarted Tomcat retains terminal status and score");return;
         }
@@ -307,7 +314,134 @@ class VerifyAttempts {
         }
         verifyEnforcement(c,teacher,a,parallel,b,tc,false);
         verifyEnforcement(c,teacher,a,parallel,b,tc,true);
+        if("1".equals(System.getenv("ATTEMPT_BROWSER")))verifyRealtimeDashboard(c,teacher,a,parallel,b,tc);
         return parallel;
+    }
+    static void realtimeStep(long exam,String step)throws Exception{
+        var marker=java.nio.file.Path.of("target","rt-"+exam+"-"+step);
+        var ack=marker.resolveSibling(marker.getFileName()+".ok");
+        java.nio.file.Files.deleteIfExists(ack);
+        java.nio.file.Files.writeString(marker,String.valueOf(System.currentTimeMillis()));
+        for(int n=0;n<600 && !java.nio.file.Files.exists(ack);n++) Thread.sleep(100);
+        check(java.nio.file.Files.exists(ack),"realtime browser "+step);
+    }
+    static Process startRealtimeBrowser(long exam,AcceptAuth teacher,String mode)throws Exception{
+        var process=new ProcessBuilder("node","scripts/verify-dashboard-realtime.mjs").redirectOutput(ProcessBuilder.Redirect.INHERIT).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        try(var out=process.outputWriter()){
+            out.write("{\"base\":\""+AcceptAuth.base+"\",\"exam\":"+exam+",\"fixtureCookie\":\""+teacher.id()+"\",\"mode\":\""+mode+"\"}");
+        }
+        return process;
+    }
+    static void verifyRealtimeReloadAndLogout(long exam)throws Exception{
+        var firstTeacher=VerifyRoles.login("teacher@attempt.invalid");
+        String csrf="csrf="+AcceptAuth.csrf(firstTeacher.send("teacher/account",null).body());
+        var proc=startRealtimeBrowser(exam,firstTeacher,"reload");
+        try{
+            realtimeStep(exam,"ready-logout");
+            check(firstTeacher.send("logout",csrf).statusCode()==302,"external logout");
+            realtimeStep(exam,"loggedout");
+
+            var secondTeacher=VerifyRoles.login("teacher@attempt.invalid");
+            java.nio.file.Files.writeString(java.nio.file.Path.of("target","rt-"+exam+"-cookie"),secondTeacher.id());
+            realtimeStep(exam,"relogin");
+
+            var vm=com.sun.tools.attach.VirtualMachine.attach(System.getenv("WS_FIXTURE_TOMCAT_PID"));
+            String address;
+            try{address=vm.startLocalManagementAgent();}finally{vm.detach();}
+            try(var jmx=javax.management.remote.JMXConnectorFactory.connect(new javax.management.remote.JMXServiceURL(address))){
+                var server=jmx.getMBeanServerConnection();
+                var app=server.queryNames(new javax.management.ObjectName("Catalina:j2eeType=WebModule,*"),null).stream()
+                    .filter(n->n.getKeyProperty("name").endsWith("/online-exam")).findFirst().orElseThrow();
+                server.invoke(app,"reload",new Object[0],new String[0]);
+            }
+            var postReloadTeacher=VerifyRoles.login("teacher@attempt.invalid");
+            java.nio.file.Files.writeString(java.nio.file.Path.of("target","rt-"+exam+"-postcookie"),postReloadTeacher.id());
+            realtimeStep(exam,"reloaded");
+            check(proc.waitFor(90,TimeUnit.SECONDS) && proc.exitValue()==0,"realtime reload+logout browser");
+        }finally{proc.destroyForcibly();}
+    }
+    static void verifyRealtimeDashboard(Connection c,AcceptAuth teacher,AcceptAuth a,AcceptAuth parallel,AcceptAuth b,String tc)throws Exception{
+        String settings="&subject=1&title=%3Cimg%20src%3Dx%20onerror%3Dwindow.__xss%3D1%3E%20RT&duration=30&attempts=3&pass=50&policy=701";
+        long exam=VerifyQuestionCatalog.save(teacher,"teacher/exams",tc+"&action=create"+settings);
+        sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) SELECT ?,id,1,id FROM question_versions WHERE id BETWEEN 100 AND 149",exam);
+        VerifyQuestionCatalog.save(teacher,"teacher/exams",VerifyExams.form(teacher,exam,tc)+"&action=edit"+settings+"&mode=RANDOM_PER_ATTEMPT&count=40");
+        VerifyQuestionCatalog.save(teacher,"teacher/exams",VerifyExams.form(teacher,exam,tc)+"&action=customizePolicy&policyName=RealtimePolicy&focus=on&tabs=2&fullscreen=on&exits=0");
+        VerifyQuestionCatalog.save(teacher,"teacher/exams",VerifyExams.form(teacher,exam,tc)+"&action=enforcement&enforced=on&limit=3&penalty=5");
+        VerifyQuestionCatalog.save(teacher,"teacher/exams",VerifyExams.form(teacher,exam,tc)+"&action=PUBLISHED");
+        sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,max_attempts_override,assigned_by) VALUES(?,3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,3,2),(?,4,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,3,2)",exam,exam);
+        var proc=startRealtimeBrowser(exam,teacher,"business");
+        try{
+            realtimeStep(exam,"ready");
+            String pubParams="&scope=PUBLIC&target="+exam+"&confirmOverlap=yes&opens=2090-01-01T09:00&closes=2090-01-01T12:00";
+            VerifyQuestionCatalog.save(teacher,"teacher/exams",VerifyExams.form(teacher,exam,tc)+"&action=assign"+pubParams);
+            realtimeStep(exam,"public-on");
+            VerifyQuestionCatalog.save(teacher,"teacher/exams",VerifyExams.form(teacher,exam,tc)+"&action=cancel"+pubParams);
+            realtimeStep(exam,"public-off");
+
+            String ta=csrf(a), tp=csrf(parallel), tb=csrf(b);
+            status(a,ta+"&action=start&exam="+exam+"&previous=0",303);
+            long aid=scalar(c,"SELECT id FROM exam_attempts WHERE student_id=3 AND exam_id=?",exam);
+            realtimeStep(exam,"started");
+
+            long lastQ=0;
+            try(var p=c.prepareStatement("SELECT aq.id,o.id FROM attempt_questions aq JOIN attempt_option_orders ord ON ord.attempt_question_id=aq.id JOIN question_version_options o ON o.id=ord.option_id AND o.is_correct=1 WHERE aq.attempt_id=? ORDER BY aq.id LIMIT 5")){
+                p.setLong(1,aid);
+                try(var r=p.executeQuery()){while(r.next()){
+                    long q=r.getLong(1); lastQ=q;
+                    long rev=scalar(c,"SELECT COALESCE(MAX(id),0) FROM audit_logs WHERE target_type='attempt_questions' AND target_id=?",q);
+                    status(a,ta+"&action=save&id="+aid+"&revision="+rev+"&question="+q+"&option="+r.getLong(2),303);
+                }}
+            }
+            realtimeStep(exam,"saved-burst");
+
+            long clearRev=scalar(c,"SELECT COALESCE(MAX(id),0) FROM audit_logs WHERE target_type='attempt_questions' AND target_id=?",lastQ);
+            status(a,ta+"&action=save&id="+aid+"&revision="+clearRev+"&question="+lastQ,303);
+            realtimeStep(exam,"cleared-answer");
+
+            check(a.send(heartbeat,ta+"&attempt="+aid).statusCode()==204,"rt heartbeat");
+            realtimeStep(exam,"heartbeat");
+            check(parallel.send(heartbeat,tp+"&attempt="+aid).statusCode()==204,"rt concurrent heartbeat");
+            realtimeStep(exam,"concurrent");
+            sql(c,"UPDATE attempt_sessions SET opened_at=UTC_TIMESTAMP(3)-INTERVAL 2 MINUTE,last_seen_at=UTC_TIMESTAMP(3)-INTERVAL 91 SECOND WHERE attempt_id=?",aid);
+            realtimeStep(exam,"timeout");
+            check(a.send(heartbeat,ta+"&attempt="+aid).statusCode()==204,"rt reconnect heartbeat");
+            realtimeStep(exam,"reconnected");
+
+            status(b,tb+"&action=start&exam="+exam+"&previous=0",303);
+            long bid=scalar(c,"SELECT id FROM exam_attempts WHERE student_id=4 AND exam_id=?",exam);
+            realtimeStep(exam,"second-started");
+            status(a,ta+"&action=submit&id="+aid,303);
+            realtimeStep(exam,"manual-submitted");
+
+            sql(c,"UPDATE exam_attempts SET started_at=UTC_TIMESTAMP()-INTERVAL 2 MINUTE,deadline_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE id=?",bid);
+            realtimeStep(exam,"auto-submitted");
+
+            status(a,ta+"&action=start&exam="+exam+"&previous="+aid,303);
+            long aid2=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE student_id=3 AND exam_id=?",exam);
+            realtimeStep(exam,"go-offline");
+            // While teacher dashboard is offline: student heartbeat, 2 saves, 3 warnings -> FORCED_SUBMITTED
+            check(a.send(heartbeat,ta+"&attempt="+aid2).statusCode()==204,"student heartbeat unaffected by teacher WS offline");
+            try(var p=c.prepareStatement("SELECT aq.id,o.id FROM attempt_questions aq JOIN attempt_option_orders ord ON ord.attempt_question_id=aq.id JOIN question_version_options o ON o.id=ord.option_id AND o.is_correct=1 WHERE aq.attempt_id=? ORDER BY aq.id LIMIT 2")){
+                p.setLong(1,aid2);
+                try(var r=p.executeQuery()){while(r.next()){
+                    long q=r.getLong(1);
+                    long rev=scalar(c,"SELECT COALESCE(MAX(id),0) FROM audit_logs WHERE target_type='attempt_questions' AND target_id=?",q);
+                    status(a,ta+"&action=save&id="+aid2+"&revision="+rev+"&question="+q+"&option="+r.getLong(2),303);
+                }}
+            }
+            for(int i=0;i<3;i++) check(a.send("student/proctoring/events",ta+"&attempt="+aid2+"&code=FULLSCREEN_EXIT&key="+UUID.randomUUID()).statusCode()==201,"offline forced trigger");
+            check(scalar(c,"SELECT status='FORCED_SUBMITTED' AND raw_score=2 AND penalty_score=5 AND total_score=0 FROM exam_attempts WHERE id=?",aid2)==1,"offline forced persisted");
+            realtimeStep(exam,"go-online");
+
+            try{
+                sql(c,"UPDATE exams SET created_by=1 WHERE id=?",exam);
+                realtimeStep(exam,"ownership-revoked");
+            }finally{
+                sql(c,"UPDATE exams SET created_by=2 WHERE id=?",exam);
+            }
+            realtimeStep(exam,"fault-setup");
+            check(proc.waitFor(120,TimeUnit.SECONDS) && proc.exitValue()==0,"realtime business+fault browser");
+        }finally{proc.destroyForcibly();}
     }
     static String dashboard(AcceptAuth teacher,long exam,String view,String filters)throws Exception {
         long start=System.nanoTime();
@@ -319,8 +453,9 @@ class VerifyAttempts {
     // File markers synchronize one open teacher browser with the existing student fixture.
     static void dashboardStep(long exam,String step) throws Exception {
         var marker=java.nio.file.Path.of("target","dashboard-"+exam+"-"+step);
-        java.nio.file.Files.writeString(marker,"ready");
         var ack=marker.resolveSibling(marker.getFileName()+".ok");
+        java.nio.file.Files.deleteIfExists(ack);
+        java.nio.file.Files.writeString(marker,String.valueOf(System.currentTimeMillis()));
         for(int n=0;n<400 && !java.nio.file.Files.exists(ack);n++) Thread.sleep(100);
         check(java.nio.file.Files.exists(ack),"teacher browser "+step);
     }
@@ -428,7 +563,7 @@ class VerifyAttempts {
                 check(scalar(c,"SELECT status='FORCED_SUBMITTED' AND raw_score="+correct+" AND total_score="+Math.max(0,correct-5)+" AND max_score=40 AND penalty_score=5 AND trigger_warning_id IS NOT NULL FROM exam_attempts WHERE id=?",id)==1,"forced score");
                 check(dashboard(teacher,exam,"participants","&status=FORCED_SUBMITTED&warned=true").contains("\"warningCount\":3"),"forced dashboard warning count after retry");
                 check(dashboard(teacher,exam,"events","&pageSize=1").contains("\"hasMore\":true"),"dashboard event page");
-                if(live){dashboardStep(exam,"forced");observer.get(45,TimeUnit.SECONDS);}
+                if(live)dashboardStep(exam,"forced");
                 long accepted=scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=?",id);
                 long notices=scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",id);
                 dashboard(teacher,exam,"summary","");
@@ -448,6 +583,7 @@ class VerifyAttempts {
                     check(teacher.send("teacher/proctoring/reviews/submit",tc+"&decision=FALSE_POSITIVE&reason=fixture&attempt="+id+"&event="+event).statusCode()==302,"review forced result");
                     check(scalar(c,"SELECT raw_score=3 AND penalty_score=5 AND total_score=0 FROM exam_attempts WHERE id=?",id)==1,"review preserves penalty");
                     wire.awaitTypes(id,Map.of("REVIEW_UPDATED",1));
+                    if(live){dashboardStep(exam,"reviewed");observer.get(60,TimeUnit.SECONDS);}
                 }
             }
         }
