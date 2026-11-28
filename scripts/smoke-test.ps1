@@ -42,6 +42,17 @@ foreach ($file in @('web.xml', 'catalina.properties')) {
 </Server>
 "@ | Set-Content -Encoding UTF8 (Join-Path $base 'conf/server.xml')
 Copy-Item $war (Join-Path $base 'webapps/online-exam.war')
+if ($AttemptMysql -and $env:DB_URL -match '^jdbc:mysql://127\.0\.0\.1:13367/role_test_[a-f0-9]{32}$') {
+    $env:ONLINE_EXAM_WS_ORIGINS="http://127.0.0.1:$Port"
+    $env:WS_FIXTURE_MARKER=Join-Path $base ("signal-"+[guid]::NewGuid())
+    $fixture=Join-Path $base 'fixture'
+    $classes=Join-Path $fixture 'WEB-INF/classes'
+    New-Item -ItemType Directory -Force $classes | Out-Null
+    & "$env:JAVA_HOME/bin/javac.exe" -cp "$TomcatHome/lib/*;$root/target/classes" -d $classes "$root/scripts/SocketPublisherFixture.java"
+    if($LASTEXITCODE){throw 'Cannot compile socket fixture'}
+    & "$env:JAVA_HOME/bin/jar.exe" uf "$base/webapps/online-exam.war" -C $fixture WEB-INF
+    if($LASTEXITCODE){throw 'Cannot package scratch socket fixture'}
+}
 $classpath = (Join-Path $TomcatHome 'bin/bootstrap.jar') + ';' + (Join-Path $TomcatHome 'bin/tomcat-juli.jar')
 $classpath += ";$root/target/online-exam/WEB-INF/lib/*"
 $javaArgs = @('-Djdbc.drivers=com.mysql.cj.jdbc.Driver', "-Dcatalina.home=`"$TomcatHome`"", "-Dcatalina.base=`"$base`"",
@@ -100,7 +111,7 @@ try {
         $classes = Join-Path $root 'target/role-check'
         New-Item -ItemType Directory -Force $classes | Out-Null
         $cp = "$root/target/classes;$root/target/online-exam/WEB-INF/lib/*;$classes"
-        & "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 -cp $cp -d $classes "$root/scripts/VerifyRoles.java" "$root/scripts/AcceptAuth.java" "$root/scripts/VerifySubjects.java" "$root/scripts/VerifyOfferings.java" "$root/scripts/VerifyEnrollments.java" "$root/scripts/VerifyClasses.java" "$root/scripts/VerifyQuestionCatalog.java" "$root/scripts/VerifyExams.java" "$root/scripts/VerifyAttempts.java"
+        & "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 -cp $cp -d $classes "$root/scripts/VerifyRoles.java" "$root/scripts/AcceptAuth.java" "$root/scripts/VerifySubjects.java" "$root/scripts/VerifyOfferings.java" "$root/scripts/VerifyEnrollments.java" "$root/scripts/VerifyClasses.java" "$root/scripts/VerifyQuestionCatalog.java" "$root/scripts/VerifyExams.java" "$root/scripts/VerifyAttempts.java" "$root/scripts/VerifyDashboardSocket.java"
         if ($LASTEXITCODE) { throw 'Role test compilation failed' }
         $suite = if ($SubjectMysql -or $OfferingMysql -or $EnrollmentMysql -or $ClassMysql -or $CatalogMysql) { 'VerifySubjects' } else { 'VerifyRoles' }
         $options = @("$Port")
@@ -113,6 +124,7 @@ try {
             $suite = 'VerifyAttempts'; $options = @("$Port")
             if ($VerifyRestart) { $options += 'restart' }
         }
+        $env:WS_FIXTURE_TOMCAT_PID=$process.Id.ToString()
         & "$env:JAVA_HOME/bin/java.exe" -cp $cp $suite @options
         if ($LASTEXITCODE) { throw 'Role acceptance failed' }
     }

@@ -22,6 +22,7 @@ class VerifyAttempts {
                 status(student,csrf(student)+"&action=submit&id="+id,303);
                 check(scalar(c,"SELECT raw_score=3 AND penalty_score=5 AND total_score=0 FROM exam_attempts WHERE id=?",id)==1,"restart preserves score");
             }
+            try(var c=factory.open()){VerifyDashboardSocket.run(c);}
             System.out.println("PASS restarted Tomcat retains terminal status and score");return;
         }
         try(var c=factory.open();var s=c.createStatement();var r=s.executeQuery("SELECT DATABASE(),@@port,(SELECT COUNT(*) FROM users),(SELECT COUNT(*) FROM roles),(SELECT COUNT(*) FROM exams)")){
@@ -46,6 +47,7 @@ class VerifyAttempts {
             sql(c,"INSERT INTO exams(subject_id,created_by,title,duration_minutes,max_attempts,pass_percentage) VALUES(1,2,'Exam4',20,2,50)");
         }
         AcceptAuth.base=java.net.URI.create("http://127.0.0.1:"+Integer.parseInt(args[0])+"/online-exam/");
+
         run(VerifyRoles.login("admin@attempt.invalid"),VerifyRoles.login("teacher@attempt.invalid"),VerifyRoles.login("student@subject.invalid"),2,3,factory);
     }
     static void status(AcceptAuth client,String body,int expected)throws Exception{

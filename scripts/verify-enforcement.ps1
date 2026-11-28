@@ -1,4 +1,4 @@
-# Run in a separate PowerShell process from the repository root after clean package.
+﻿# Run in a separate PowerShell process from the repository root after clean package.
 param(
     [string]$MysqlBin='C:\Program Files\MySQL\MySQL Server 9.6\bin',
     [string]$TomcatHome='C:\Program Files\Apache Software Foundation\Tomcat 10.1'
@@ -6,6 +6,7 @@ param(
 $ErrorActionPreference='Stop'
 if(!$env:JAVA_HOME -or !(Test-Path "$env:JAVA_HOME/bin/javac.exe")){throw 'Set JAVA_HOME to JDK 21+ first'}
 if(!(Test-Path 'target/online-exam.war')){throw 'Build WAR first'}
+$env:ONLINE_EXAM_WS_ORIGINS="http://127.0.0.1:18085"
 $env:ONLINE_EXAM_WARNINGS_FROM_UTC=[datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
 $dir=Join-Path (Resolve-Path target) ('scratch-'+[guid]::NewGuid().ToString('N'))
 if(netstat -ano -p tcp | Select-String ':(13367|18085)\s+\S+\s+LISTENING'){throw 'Busy test port'}
