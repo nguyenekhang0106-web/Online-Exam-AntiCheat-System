@@ -36,12 +36,15 @@ public final class DashboardDao {
         }
     }
 
-    public DashboardResponse read(Connection c, long owner, String view, DashboardQuery f) throws SQLException {
+    public boolean owns(Connection c,long owner,long examId) throws SQLException {
         try (var check = c.prepareStatement("SELECT id FROM exams WHERE id=? AND created_by=?")) {
-            check.setLong(1,f.examId());
+            check.setLong(1,examId);
             check.setLong(2,owner);
-            try (var rows=check.executeQuery()) { if (!rows.next()) throw new NoSuchElementException(); }
+            try (var rows=check.executeQuery()) { return rows.next(); }
         }
+    }
+    public DashboardResponse read(Connection c, long owner, String view, DashboardQuery f) throws SQLException {
+        if (!owns(c,owner,f.examId())) throw new NoSuchElementException();
         List<Object> params = new ArrayList<>(List.of(f.examId(),owner));
         String query = SUMMARY;
         boolean summary = view.equals("summary");
