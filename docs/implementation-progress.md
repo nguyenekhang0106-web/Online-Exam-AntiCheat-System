@@ -652,3 +652,61 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-enforcement.p
 - Độ trễ `offline → online` reconnect & resync đầy đủ: `205 ms`.
 
 **NOT RUN / Giới hạn chuyển tiếp sang 7F.4:** Kiểm thử tải lớn nhiều giảng viên/nhiều trăm sinh viên đồng thời, kiểm thử trên `online_exam_dev`, triển khai đa node Tomcat, TLS/WSS qua reverse proxy thật, đo profiler SQL và giấc ngủ phần cứng máy tính thật (chỉ kiểm tra bằng sự kiện trình duyệt và ngắt mạng CDP). Thay đổi trực tiếp từ PHP/SQL ngoài JVM hoặc thay đổi gián tiếp (thành viên lớp/ghi danh) cần đồng bộ qua nút `Làm mới dữ liệu` hoặc reconnect. Chưa triển khai 7F.4.
+# 7E.5 — Cấu hình chính sách giám sát trên website Java
+
+Trạng thái COMPLETED ngày 29/11/2026. Runner `verify-enforcement.ps1` kết thúc với mã 0. Sau khi khởi động lại Tomcat, trạng thái buộc nộp và điểm vẫn đúng. Dashboard xử lý đăng xuất và reload ứng dụng. Năm màn hình bắt đầu, làm bài, xác nhận nộp, lịch sử thi và lịch sử giám sát đạt kiểm tra bố cục ở 390 và 1280 px. Xem [bảng audit, danh sách thành phần thay đổi và hướng dẫn cấu hình](anti-cheat-configuration.md).
+
+| Hạng mục | Kết quả thực tế |
+|---|---|
+| Maven Wrapper `clean package` | PASS, tạo WAR. |
+| Cấu hình qua giao diện | PASS, tạo đề chưa có mẫu, tạo mẫu giới hạn ẩn trang 2 và thoát toàn màn hình 1, lưu ngưỡng 3 và điểm trừ 2, công bố và tạo lịch công khai. |
+| Sinh viên | PASS, đọc quy định, bắt đầu thi, thấy số cảnh báo do server trả về, reload vẫn thấy số đã lưu. Năm lần thay đổi visibility mô phỏng dẫn tới buộc nộp. Kiểm tra trạng thái và điểm sau trừ trực tiếp trong MySQL cô lập. |
+| Hồi quy | PASS trên các kịch bản FIXED/RANDOM 40/50, hai sinh viên, autosave, xác nhận nộp, rollback, tranh chấp đồng thời, claim/ACK, dashboard giảng viên và reconnect. Kiểm tra dashboard/review dùng fixture riêng. |
+| Detector | Edge chạy thật. Fullscreen dùng API trình duyệt, copy bằng lệnh trình duyệt. Blur/paste và chuỗi visibility đánh ngưỡng có dùng sự kiện mô phỏng. Hai profile độc lập thực sự gửi heartbeat. Timeout dùng fault injection bằng cách làm cũ phiên thử nghiệm. |
+| Giới hạn | NOT RUN với Alt+Tab vật lý, extension của người dùng và mất kết nối phần cứng. Audit development chỉ đọc. |
+
+Ảnh sau khi lưu quy định nằm ở `target/policy-390.png` và `target/policy-1280.png`. Build sạch tiếp theo sẽ xóa các ảnh này.
+
+## UX.1 · CRUD bất đồng bộ cho trang đề thi
+
+Nhánh `feature/exam-proctoring`, HEAD ban đầu `355ac0c`. Đã triển khai lưu tại chỗ cho cấu hình, quy định, mẫu giám sát, câu hỏi và phân công. Tạo đề và chuyển trạng thái điều hướng sau commit. [Audit action, hợp đồng fragment, các file và hướng dẫn kiểm thử](async-crud-ui-contract.md).
+
+Ngày 29/11/2026, Maven clean package tạo WAR thành công. Trên Edge headless, Tomcat 10.1 và MySQL 9.6 cô lập, chuỗi thêm → đổi điểm/thứ tự → loại → thêm câu thực hiện 8 request, 0 lần chuyển document. Nút thêm lệch 0 px, giữ focus; một lần đo từ thao tác đến quan sát DOM là 133 ms, bao gồm thời gian polling của runner. Tên đề nhập dở vẫn còn. Kiểm thử đã quan sát 409 thật trên stamp cũ, một POST khi bấm đúp, giữ bộ lọc sau lỗi tạo đề, tạo bằng PRG khi tắt JavaScript, cập nhật chính sách và lịch công khai. Mất response sau commit, mạng ngắt trước POST, lỗi fragment, JSON sai và 503 ở client được kiểm tra bằng fault injection trong Edge.
+
+**Nghiệm thu chức năng UX.1: COMPLETED.** Runner hồi quy đầy đủ và runner riêng `-ExamUiOnly` đều kết thúc với mã 0. Sau các tinh chỉnh cuối về bộ chọn câu, giữ bản nhập và phục hồi GET, WAR được đóng gói lại và chạy lại bộ riêng.
+
+| Phạm vi | Kết quả |
+|---|---|
+| Tạo đề, lỗi nhập, JavaScript tắt | PASS. Native POST/PRG mở đúng đề. Lỗi tạo giữ bộ lọc và dữ liệu nhập. Double-click tạo đúng một đề trong MySQL. |
+| Cấu hình, mẫu và nội dung đề | PASS. Tên chứa markup hiển thị như văn bản. Khi đổi mẫu làm bản nhập ở form cấu hình xung đột, form giữ giá trị và yêu cầu đối chiếu. Câu đã chọn biến mất khỏi bộ chọn và xuất hiện lại sau khi loại. |
+| Lịch thi | PASS. Tạo, cập nhật, thu hồi lịch PUBLIC; tạo và thu hồi lịch lớp học phần, cá nhân, lớp hành chính. Giữ panel đang mở. |
+| Bảo mật và nhất quán | PASS. CSRF sai trả 403, mất session về login, student bị từ chối, fragment kiểm tra quyền sở hữu. Hai phiên giảng viên cùng ghi chỉ một phiên thành công. Lỗi audit rollback cả thay đổi câu. |
+| Trên Edge, WAR cuối | 138 ms cho một thao tác thêm, lệch 0 px tại nút, focus giữ đúng. Chuỗi bốn thao tác có 8 request, 0 lần chuyển document và 0 lỗi JavaScript không được xử lý trên window. Tổng layout-shift quan sát được trong chuỗi là 0,623; phép đo gộp cả việc thêm và loại hàng. Chưa tách riêng phần đóng góp của toast hoặc từng vùng. |
+| HTTP và mạng | PASS với 409 thật, 503 mô phỏng, JSON sai, lỗi trước khi gửi và mất phản hồi sau commit. Nút đồng bộ gửi GET khi fragment thất bại. |
+| Hồi quy | PASS. FIXED/RANDOM, điểm và chính sách chọn lượt, cảnh báo, autosave, heartbeat, review, buộc nộp, dashboard, reconnect, Tomcat restart, xác nhận nộp. Bố cục trang đề và các màn hình lượt thi được kiểm tra ở 390/1280 px. |
+| Chưa đo | Không có baseline độ trễ trên cùng fixture cho WAR cũ. Chưa đo mạng vật lý bị ngắt, thời gian chờ đủ 30 giây hoặc độ lệch từng nút trên mọi kích thước màn hình. |
+## UX.2 và UX.3 · nghiệm thu ngày 29/11/2026
+
+| Giai đoạn | Thay đổi | Các file triển khai |
+| --- | --- | --- |
+| UX.2 | Lưu ngân hàng, nội dung câu hỏi, các đáp án, đáp án đúng, chủ đề và độ khó trên form đang mở. Công bố hoặc lưu trữ cập nhật vùng chi tiết câu hỏi. | `QuestionCatalogServlet.java`, `question/form.jsp`, `question/detail.jsp`, `assets/js/question-editor.js` |
+| UX.3 | Sửa hồ sơ sinh viên hoặc giảng viên tại chỗ. Khóa/mở khóa cập nhật kết quả trong danh bạ đang lọc. Cấp/thu hồi quyền cập nhật các thẻ vai trò, giữ bước xác nhận thu hồi ADMIN. | `UserManagementServlet.java`, `admin/users.jsp`, `admin/user-form.jsp`, `admin/user-roles.jsp` |
+
+Cả hai dùng `assets/js/async-form.js` của UX.1 cho loading, toast, ngăn nhấn lặp và đồng bộ lại sau commit. Servlet gọi các service nghiệp vụ hiện có. Tạo bản ghi chuyển sang trang đích sau khi server xác nhận. Chức năng mở bản nháp mới từ câu đã công bố tiếp tục tạo bản ghi độc lập. Cách chạy lại nằm trong `docs/async-crud-ui-contract.md`.
+
+Kiểm thử dùng `scripts/VerifyAttempts.java`, `scripts/verify-attempt-browser.mjs` và `scripts/verify-enforcement.ps1`. Các fixture học phần trong `VerifyOfferings.java`, `VerifyEnrollments.java` và `VerifyClasses.java` dùng năm học liên tiếp và mã học kỳ đã được service chấp nhận.
+
+**PASS trên Edge headless, Tomcat thật và MySQL loopback cô lập.** UX.2 sửa ngân hàng, tạo câu hỏi, sửa liên tiếp, công bố, lưu trữ và kiểm tra ba phiên bản nội dung trong MySQL. UX.3 tạo tài khoản, khóa/mở khóa trong danh sách đang lọc, giữ từ khóa nhập dở, sửa hồ sơ hai lần và cấp/thu hồi TEACHER. SQL xác nhận trạng thái ACTIVE và số điện thoại sau lần lưu cuối. Cả hai đã thử conflict, mất kết nối trước POST, GET lỗi sau commit và hết phiên.
+
+| Thao tác đo trên Edge | Rộng | Độ trễ quan sát | Request | Navigation | Lệch nút lưu | Focus |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Sửa câu hỏi | 390 / 1280 px | 945 / 593 ms | 2 | 0 | 0 px | Giữ |
+| Sửa hồ sơ | 390 / 1280 px | 304 / 343 ms | 2 | 0 | 0 px | Giữ |
+
+Mỗi số độ trễ là một mẫu cục bộ, có cả thời gian công cụ phát hiện DOM đã cập nhật. Hồi quy UX.1 thêm/sửa/loại/thêm câu ghi nhận 8 request và 0 document navigation. Thao tác thêm câu lệch 0 px. PASS Maven clean package.
+
+**UX.2 — COMPLETED.** PASS hồi quy quyền sở hữu ngân hàng, quyền đọc đáp án, validation, phân trang, ghi đồng thời, rollback và tính bất biến của câu đã tham chiếu.
+
+**UX.3 — COMPLETED.** PASS hồi quy quyền ADMIN, CSRF, hiển thị tên có ký tự HTML, khóa/mở khóa, thu hồi phiên, thu hồi quyền đồng thời, audit và rollback. Bộ hồi quy đầy đủ cũng PASS sau khi tăng thời gian bộ thử Edge chờ Java chuẩn bị fixture buộc nộp bài. Các log của lần nghiệm thu nằm ở `target/ux-final-ui.log`, `target/ux-rerun-catalog.log` và `target/ux-rerun-full.log`.
+
+**Giới hạn đo.** Tạo mới, xem chi tiết và duyệt kết quả tìm kiếm có chuyển trang chủ đích. Các phép đo độ trễ và vị trí ở trên chỉ áp dụng cho hai form đã nêu. NOT RUN kiểm thử tải nhiều người dùng trên môi trường triển khai thực tế.
