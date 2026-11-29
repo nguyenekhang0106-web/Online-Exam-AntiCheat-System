@@ -84,7 +84,7 @@ class VerifyClasses {
         long linked;
         try(var c=factory.open();var p=c.prepareStatement("SELECT subject_id,teacher_id FROM course_offerings WHERE id=1");var r=p.executeQuery()){
             check(r.next(),"offering fixture");
-            linked=new OfferingManagementService(jdbc).create(actor,ref,r.getLong(1),id,r.getLong(2),"2026","1");
+            linked=new OfferingManagementService(jdbc).create(actor,ref,r.getLong(1),id,r.getLong(2),"2026-2027","1");
         }
         check(teacher.send("teacher/classes/detail?id="+id,null).body().contains("Hidden Peer"),"assigned full roster");
         version=VerifySubjects.version(admin.send(detail,null).body());

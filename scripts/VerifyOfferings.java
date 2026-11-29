@@ -70,7 +70,7 @@ class VerifyOfferings {
                 try{return m.invoke(real,a);}catch(java.lang.reflect.InvocationTargetException ex){throw ex.getCause();}
             });
         }));
-        try{broken.create(actor,ref,subject,1,teacherId,"2026","test");throw new AssertionError("rollback");}
+        try{broken.create(actor,ref,subject,1,teacherId,"2026-2027","HE");throw new AssertionError("rollback");}
         catch(SQLException expected){check("Injected failure".equals(expected.getMessage()),"failure location");}
         check(admin.send(base,null).body().contains("3 lớp học phần"),"rolled back insert");
         String original=VerifySubjects.version(admin.send(base+"/edit?id=1",null).body());

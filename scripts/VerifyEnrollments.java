@@ -21,7 +21,7 @@ class VerifyEnrollments {
         var subjects=new SubjectManagementService(jdbc);
         var offerings=new OfferingManagementService(jdbc);
         long subject=subjects.create(actor,ref,new Input("ENR","Môn <mới>",null));
-        long offering=offerings.create(actor,ref,subject,1,teacherId,"2026","2");
+        long offering=offerings.create(actor,ref,subject,1,teacherId,"2026-2027","2");
         String base="admin/enrollments",create=base+"/new";
         var form=admin.send(create,null);
         check(form.statusCode()==200,"admin form");
@@ -58,10 +58,10 @@ class VerifyEnrollments {
         check(student.send("student/subjects/detail?id="+subject,null).statusCode()==404 &&
               student.send("student/offerings/detail?id="+offering,null).statusCode()==404,"withdrawn scope");
         check(admin.send(base+"/complete",body).statusCode()==409 && admin.send(create,body).statusCode()==409,"terminal state");
-        long next=offerings.create(actor,ref,subject,1,teacherId,"2026","3");
+        long next=offerings.create(actor,ref,subject,1,teacherId,"2026-2027","HE");
         long otherTeacher;
         try(var c=factory.open()){otherTeacher=scalar(c,"SELECT id FROM users WHERE email='other@offering.invalid' AND id<>?",teacherId);}
-        long unrelated=offerings.create(actor,ref,subject,1,otherTeacher,"2026","4");
+        long unrelated=offerings.create(actor,ref,subject,1,otherTeacher,"2027-2028","1");
         var service=new EnrollmentManagementService(jdbc);
         service.change(actor,ref,unrelated,studentId,"ENROLLED");
         check(teacher.send("teacher/enrollments?offering="+unrelated+"&teacher_id="+otherTeacher,null).body().contains("0 ghi danh phù hợp"),"teacher roster scope");
