@@ -42,6 +42,7 @@ public final class ExamServlet extends HttpServlet {
                 else {
                     id=number(r,"id");long stamp=number(r,"stamp");
                     switch(action){
+                        case "webcam" -> nextStamp=service.webcam(access,id,stamp,p(r,"cameraMode"), "on".equals(p(r,"noFace")), Integer.parseInt(Objects.requireNonNullElse(r.getParameter("noFaceSeconds"),"5")), "on".equals(p(r,"manyFaces")), Integer.parseInt(Objects.requireNonNullElse(r.getParameter("manyFaceSeconds"),"3")));
                         case "enforcement" -> {
                             boolean enabled="on".equals(p(r,"enforced"));
                             try{
@@ -96,7 +97,7 @@ public final class ExamServlet extends HttpServlet {
                 if(async){
                     if(!"TEACHER".equals(access.role()))throw new SecurityException();
                     String part=p(r,"part");
-                    if(!Set.of("edit","enforcement","customizePolicy","add","remove","revise","assign","reschedule","cancel").contains(part))throw new IllegalArgumentException();
+                    if(!Set.of("edit","webcam","enforcement","customizePolicy","add","remove","revise","assign","reschedule","cancel").contains(part))throw new IllegalArgumentException();
                     if(number(r,"expected")!=((Number)detail.exam().get("stamp")).longValue())throw new IllegalStateException();
                     r.setAttribute("part",part);
                     s.setHeader("X-Exam-Fragment",part);

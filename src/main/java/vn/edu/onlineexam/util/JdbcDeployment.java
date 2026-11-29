@@ -15,6 +15,7 @@ public final class JdbcDeployment implements ServletContextListener {
         catch(ClassNotFoundException e){throw new IllegalStateException("Connector/J unavailable",e);}
     }
     public void contextDestroyed(ServletContextEvent event){
+        ConnectionFactory.closeAll();
         var loader=getClass().getClassLoader();
         if(AbandonedConnectionCleanupThread.class.getClassLoader()==loader)
             AbandonedConnectionCleanupThread.checkedShutdown();

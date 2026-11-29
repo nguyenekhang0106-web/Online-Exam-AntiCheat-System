@@ -75,6 +75,40 @@ class VerifyAttempts {
         }
         AcceptAuth.base=java.net.URI.create("http://127.0.0.1:"+Integer.parseInt(args[0])+"/online-exam/");
 
+        if("1".equals(System.getenv("WEBCAM_UI_ONLY"))){
+            var teacher=VerifyRoles.login("teacher@attempt.invalid");
+            var student=VerifyRoles.login("student@subject.invalid");
+            try(var c=factory.open()){
+                sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(1,1,1,1)");
+                String cameraPost="csrf="+AcceptAuth.csrf(teacher.send("teacher/account",null).body())+"&id=1&stamp=0&action=webcam&cameraMode=OPTIONAL&noFace=on&manyFaces=on";
+                for(String bad : List.of("0","121","abc","-1")){
+                    check(teacher.send("teacher/exams",cameraPost+"&noFaceSeconds="+bad+"&manyFaceSeconds=3").statusCode()==400,"invalid no-face threshold");
+                    check(teacher.send("teacher/exams",cameraPost+"&noFaceSeconds=5&manyFaceSeconds="+bad).statusCode()==400,"invalid multiple-face threshold");
+                }
+                browser(1,0,0,0,teacher,"--webcam-policy");
+                check(scalar(c,"SELECT COUNT(*) FROM exams WHERE id=? AND status='PUBLISHED' AND JSON_VALUE(policy_snapshot_json,'$.webcam.mode')='REQUIRED' AND JSON_VALUE(policy_snapshot_json,'$.webcam.no_seconds')=5 AND JSON_VALUE(policy_snapshot_json,'$.webcam.many_seconds')=3",1)==1,"immutable webcam setting");
+                sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(1,3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)");
+                check(student.send("student/attempts","csrf="+AcceptAuth.csrf(student.send("student/account",null).body())+"&action=start&exam=1&previous=0").statusCode()==409,"required preflight");
+                sql(c,"INSERT INTO exams(subject_id,created_by,title,status,duration_minutes,pass_percentage,policy_snapshot_json) VALUES(1,2,'Historical camera flag','PUBLISHED',15,50,JSON_OBJECT('require_camera',1))");
+                long legacy=scalar(c,"SELECT MAX(id) FROM exams WHERE created_by=?",2);
+                sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(?,3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)",legacy);
+                var legacyPage=student.send("student/attempts?action=start&exam="+legacy,null);
+                check(legacyPage.statusCode()==200 && !legacyPage.body().contains("webcam.js") && !legacyPage.body().contains("data-webcam"),"old snapshot defaults off");
+                long[] dormant=new long[2];
+                int index=0;
+                for(String mode:List.of("OFF","OPTIONAL")){
+                    sql(c,"INSERT INTO exams(subject_id,created_by,title,status,duration_minutes,pass_percentage,policy_snapshot_json) VALUES(1,2,?,'PUBLISHED',15,50,JSON_OBJECT('webcam',JSON_OBJECT('version',2,'mode',?,'no_face',1,'no_seconds',5)))","Dormant "+mode,mode);
+                    long exam=scalar(c,"SELECT MAX(id) FROM exams WHERE created_by=?",2);
+                    sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(?,1,1,1)",exam);
+                    sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(?,3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)",exam);
+                    check(student.send("student/attempts","csrf="+AcceptAuth.csrf(student.send("student/account",null).body())+"&action=start&exam="+exam+"&previous=0").statusCode()==303,"admission without camera");
+                    dormant[index++]=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",exam);
+                }
+                browser(1,dormant[0],dormant[1],0,student,"--webcam-device");
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id>? AND event_code LIKE '%CAMERA%'",0)==0,"camera generated no disciplinary events");
+            }
+            return;
+        }
         if("1".equals(System.getenv("EXAM_UI_ONLY"))){
             var teacher=VerifyRoles.login("teacher@attempt.invalid");
             try(var c=factory.open()){
@@ -182,7 +216,7 @@ class VerifyAttempts {
             String cookie=existing==null?"":",\"fixtureCookie\":\""+existing.id()+"\"";
             out.write("{\"base\":\""+AcceptAuth.base+"\",\"id\":"+id+",\"question\":"+question+",\"correct\":"+correct+",\"wrong\":"+wrong+",\"password\":\""+VerifyRoles.password+"\""+cookie+"}");
         }
-        if(!process.waitFor(90,TimeUnit.SECONDS)){process.destroyForcibly();throw new AssertionError("browser timeout");}
+        if(!process.waitFor(mode.equals("--webcam-device")?180:90,TimeUnit.SECONDS)){process.destroyForcibly();throw new AssertionError("browser timeout");}
         check(process.exitValue()==0,"live browser");
     }
     static void verifyWarnings(Connection c,AcceptAuth client,AcceptAuth other,AcceptAuth teacher,long id)throws Exception{

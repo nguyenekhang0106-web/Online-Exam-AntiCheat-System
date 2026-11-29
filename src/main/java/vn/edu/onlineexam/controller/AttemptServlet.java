@@ -33,7 +33,7 @@ public final class AttemptServlet extends HttpServlet {
             }
             String location=r.getContextPath()+r.getServletPath();long id;
             switch(action){
-                case "start" -> {id=service.start(a,number(r,"exam"),number(r,"previous"));location+="?action=take&id="+id;}
+                case "start" -> {id=service.start(a,number(r,"exam"),number(r,"previous"),"ready".equals(r.getParameter("cameraReady")));location+="?action=take&id="+id;}
                 case "save" -> {
                     id=number(r,"id");long question=number(r,"question");var selected=new HashSet<Long>();
                     for(String value:Objects.requireNonNullElse(r.getParameterValues("option"),new String[0]))if(!selected.add(Long.valueOf(value)))throw new IllegalArgumentException();

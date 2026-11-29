@@ -14,9 +14,9 @@ public final class AttemptService {
     private final AuthDao auth=new AuthDao();
     private final AttemptDao dao=new AttemptDao();
     public AttemptService(JdbcUnitOfWork jdbc){this.jdbc=jdbc;}
-    public record Admission(String title,long previous,int used,Integer limit,long open,String message,String enforcement){}
+    public record Admission(String title,long previous,int used,Integer limit,long open,String message,String enforcement,String webcam){}
     public record Item(Map<String,Object> question,List<Map<String,Object>> options){}
-    public record Paper(long id,String title,String state,long seconds,List<Item> items,boolean focus,boolean fullscreen,boolean paste){}
+    public record Paper(long id,String title,String state,long seconds,List<Item> items,boolean focus,boolean fullscreen,boolean paste,String webcam,int noFaceSeconds,int manyFaceSeconds){}
     private static boolean policy(Map<String,Object> row,String key){return Set.of("true","1").contains(String.valueOf(row.get(key)));}
     private <T>T run(Access a,boolean student,JdbcUnitOfWork.Work<T> task)throws SQLException{
         if(a==null || a.actor()==null || (student && !"STUDENT".equals(a.role())) || !a.actor().roles().contains(a.role()))throw new SecurityException();
@@ -47,7 +47,18 @@ public final class AttemptService {
         }
         int next=attempts.isEmpty()?1:Math.toIntExact(num(attempts.getFirst(),"attempt_no")+1);
         if(next>Short.MAX_VALUE && open==0)message="Đã hết số thứ tự lượt thi.";
-        return new Context(new Admission((String)e.get("title"),previous,attempts.size(),limit,open,message,enforcementNotice(e)),next,now,end,e,active.size()==1?active.getFirst():Map.of());
+        return new Context(new Admission((String)e.get("title"),previous,attempts.size(),limit,open,message,enforcementNotice(e),webcam(e)),next,now,end,e,active.size()==1?active.getFirst():Map.of());
+    }
+    private static int threshold(Map<String,Object> row,String flag,String seconds){
+        if(!policy(row,flag))return 0;
+        try{
+            int n=Integer.parseInt(String.valueOf(row.get(seconds)));
+            return n>=1 && n<=120?n:0;
+        }catch(NumberFormatException invalid){return 0;}
+    }
+    private static String webcam(Map<String,Object> row){
+        String mode=String.valueOf(row.get("webcam_mode"));
+        return Set.of("REQUIRED","OPTIONAL").contains(mode)?mode:"OFF";
     }
     private static String enforcementNotice(Map<String,Object> exam){
         String system="Hệ thống ghi nhận sao chép trong câu hỏi, liên lạc và các phiên thi đồng thời. ";
@@ -60,7 +71,7 @@ public final class AttemptService {
         return notice+("1".equals(exam.get("enforced"))?"Đạt "+exam.get("warn_limit")+" cảnh báo sẽ kết thúc lượt, chấm đáp án đã lưu và trừ "+exam.get("penalty")+" điểm (thấp nhất 0).":"Đề chỉ nhắc nhở, bạn được tiếp tục làm bài.");
     }
     public Admission preview(Access a,long exam)throws SQLException{return run(a,true,c->admission(c,exam,a.actor().id()).admission);}
-    public long start(Access a,long exam,long expected)throws SQLException{
+    public long start(Access a,long exam,long expected,boolean cameraReady)throws SQLException{
         return run(a,true,c->{
             long student=a.actor().id();var context=admission(c,exam,student);var p=context.admission;
             if(p.open!=0){
@@ -72,6 +83,7 @@ public final class AttemptService {
                 if(!dao.originalGrant(c,p.open,context.grant))throw new IllegalStateException("Phân công của lượt thi đã thay đổi.");
                 return p.open;
             }
+            if("REQUIRED".equals(p.webcam()) && !cameraReady)throw new IllegalStateException("Hãy kiểm tra webcam trước khi bắt đầu.");
             if(p.previous!=expected)throw new IllegalStateException("Yêu cầu bắt đầu đã cũ. Hãy xem lại lịch sử lượt thi.");
             var deadline=context.now.plusMinutes(num(context.exam,"duration_minutes"));
             long id=dao.create(c,exam,student,context.nextNumber,context.now,deadline.isBefore(context.end)?deadline:context.end);
@@ -101,16 +113,17 @@ public final class AttemptService {
                 else{
                     entitled(c,attempt,a.actor().id(),now);
                     seconds=(Duration.between(now,(LocalDateTime)attempt.get("deadline_at")).toMillis()+999)/1000;
-                    for(var question:dao.questions(c,id))items.add(new Item(question,dao.options(c,id,num(question,"id"))));
+                    var optionsByQuestion=dao.allOptions(c,id);
+                    for(var question:dao.questions(c,id))items.add(new Item(question,optionsByQuestion.getOrDefault(num(question,"id"),List.of())));
                 }
             }
-            return new Paper(id,(String)attempt.get("title"),state,seconds,items,policy(attempt,"monitor_focus"),policy(attempt,"monitor_fullscreen"),policy(attempt,"monitor_paste"));
+            return new Paper(id,(String)attempt.get("title"),state,seconds,items,policy(attempt,"monitor_focus"),policy(attempt,"monitor_fullscreen"),policy(attempt,"monitor_paste"),webcam(attempt),threshold(attempt,"no_face","no_seconds"),threshold(attempt,"many_faces","many_seconds"));
         });
     }
     public static final class ForcedSubmission extends IllegalStateException {
         public final Paper paper;
         ForcedSubmission(long id,String title){
-            paper=new Paper(id,title,"FORCED_SUBMITTED",0,List.of(),false,false,false);
+            paper=new Paper(id,title,"FORCED_SUBMITTED",0,List.of(),false,false,false,"OFF",0,0);
         }
     }
     public long save(Access a,long id,long question,long revision,Set<Long> selected)throws SQLException{

@@ -1,0 +1,13 @@
+<%@ page pageEncoding="UTF-8" %>
+<section class="card" data-webcam="<%=p.webcam()%>" aria-label="Kiểm tra webcam">
+  <h2>Webcam · <%="REQUIRED".equals(p.webcam())?"Bắt buộc":"Tùy chọn"%></h2>
+  <p>Bạn có thể kiểm tra hình ảnh để chuẩn bị cho việc giám sát lượt thi. Hình ảnh chỉ hiển thị trên thiết bị của bạn. Hệ thống không ghi hình, thu âm hoặc gửi video.</p>
+  <video muted playsinline hidden style="max-width:100%;width:220px;height:auto"></video>
+  <p role="status">Chưa kiểm tra camera.</p>
+<% var facePaper=(vn.edu.onlineexam.service.AttemptService.Paper)request.getAttribute("paper"); if(facePaper!=null && (facePaper.noFaceSeconds()>0 || facePaper.manyFaceSeconds()>0)){ %>
+<p id="face-state" role="status" data-none="<%=facePaper.noFaceSeconds()%>" data-many="<%=facePaper.manyFaceSeconds()%>">Chờ webcam.</p>
+<% } %>
+  <button type="button" data-camera-start>Bật webcam</button>
+  <button type="button" data-camera-stop hidden>Tắt webcam</button>
+</section>
+<script type="module" src="<%=request.getContextPath()%>/assets/js/webcam.js"></script>

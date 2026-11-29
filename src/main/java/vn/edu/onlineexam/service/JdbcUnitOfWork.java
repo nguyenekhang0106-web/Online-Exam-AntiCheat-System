@@ -17,7 +17,7 @@ public final class JdbcUnitOfWork {
     }
 
     public <T> T read(Work<T> work) throws SQLException {
-        try (Connection connection = connections.open()) {
+        try (Connection connection = connections.openReadOnly()) {
             connection.setReadOnly(true);
             return work.execute(connection);
         }

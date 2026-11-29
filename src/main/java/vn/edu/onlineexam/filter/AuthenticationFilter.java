@@ -27,7 +27,10 @@ public class AuthenticationFilter implements Filter {
         if(req.getContentLengthLong()<0 || req.getContentLengthLong()>1024){res.sendError(413);return;}
         if(req.getQueryString()!=null || req.getContentType()==null ||
                 !req.getContentType().split(";",2)[0].equalsIgnoreCase("application/x-www-form-urlencoded")){res.sendError(400);return;}
-        if(!eventSlots.tryAcquire()){res.sendError(429);return;}
+        boolean acquired;
+        try { acquired = eventSlots.tryAcquire(3, java.util.concurrent.TimeUnit.SECONDS); }
+        catch (InterruptedException ie) { Thread.currentThread().interrupt(); res.sendError(503); return; }
+        if(!acquired){res.setHeader("Retry-After","1");res.sendError(429);return;}
         try{
             var session=req.getSession(false);
             if(session==null){res.sendError(heartbeat?401:403);return;}
@@ -43,7 +46,7 @@ public class AuthenticationFilter implements Filter {
             authenticated(request,response,chain);
         }finally{eventSlots.release();}
     }
-    private final java.util.concurrent.Semaphore eventSlots=new java.util.concurrent.Semaphore(4);
+    private final java.util.concurrent.Semaphore eventSlots=new java.util.concurrent.Semaphore(64,true);
     private void authenticated(ServletRequest request,ServletResponse response,FilterChain chain) throws IOException,ServletException {
         var req=(HttpServletRequest)request;
         var res=(HttpServletResponse)response;
@@ -76,7 +79,11 @@ public class AuthenticationFilter implements Filter {
             String hash=session==null ? null : (String)session.getAttribute("sessionRef");
             if (hash==null) { res.sendRedirect(req.getContextPath()+"/login"); return; }
             try {
-                var user=auth.current(hash,!path.startsWith("/student/proctoring/") && !path.equals("/teacher/proctoring/dashboard") && !path.startsWith("/teacher/proctoring/dashboard/"));
+                boolean dashboardRead = "GET".equals(req.getMethod())
+                        && (path.equals("/teacher/proctoring/dashboard") || path.startsWith("/teacher/proctoring/dashboard/"));
+                var user = dashboardRead
+                        ? auth.currentReadOnly(hash)
+                        : auth.current(hash, !path.startsWith("/student/proctoring/"));
                 if (user==null) { session.invalidate(); res.sendRedirect(req.getContextPath()+"/login"); return; }
                 if (!user.roles().contains(required)) { res.sendError(403); return; }
                 req.setAttribute("roleLabel",required);

@@ -19,7 +19,7 @@ public final class AttemptExpiry implements ServletContextListener {
         contacts.scheduleWithFixedDelay(()->{
             try{contact.inspect();}
             catch(SQLException | RuntimeException failure){event.getServletContext().log("Attempt contact inspection temporarily unavailable.");}
-        },30,30,TimeUnit.SECONDS);
+        },2,2,TimeUnit.SECONDS);
         timer=Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon(true).name("online-exam-deadlines").factory());
         timer.scheduleWithFixedDelay(()->{
             try{cursor=service.expireBatch(cursor);}

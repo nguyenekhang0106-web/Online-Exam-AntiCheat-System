@@ -24,7 +24,7 @@ public final class DashboardSocket {
         }
     }
     private final AuthenticationService auth=AuthenticationService.configured();
-    private final JdbcUnitOfWork jdbc=new JdbcUnitOfWork(()->ConnectionFactory.fromEnvironment().open());
+    private final JdbcUnitOfWork jdbc=new JdbcUnitOfWork(ConnectionFactory.lazyFromEnvironment());
     private final DashboardDao dao=new DashboardDao();
     private Session ws;
     private HttpSession http;
@@ -46,14 +46,16 @@ public final class DashboardSocket {
     private int messages;
     private final Instant connectedAt=Instant.now();
     private Instant lastActivity=connectedAt;
+    private long lastRevalidatedNanos;
     private boolean closed,sending;
-    private record Frame(Subscription subscription,String data){}
+    private record Frame(Subscription subscription,DashboardSockets.Kind kind,String data){}
     private final ArrayDeque<Frame> queue=new ArrayDeque<>();
 
     @OnOpen public synchronized void open(Session session,EndpointConfig cfg){
         ws=session;
         ws.setMaxIdleTimeout(120000);
         ws.setMaxTextMessageBufferSize(1024);
+        ws.setMaxBinaryMessageBufferSize(1024);
         ws.getAsyncRemote().setSendTimeout(3000);
         try{
             http=(HttpSession)cfg.getUserProperties().get("http");
@@ -72,10 +74,14 @@ public final class DashboardSocket {
         if(closed)return false;
         try{
             if(!ref.equals(http.getAttribute("sessionRef")))throw new IllegalStateException();
-            var actor=auth.current(ref,false);
-            if(actor==null || actor.id()!=owner || !actor.roles().contains("TEACHER") || (subscription.exam()!=0 && !owns(subscription.exam())))throw new IllegalStateException();
+            long exam=subscription.exam();
+            if(!jdbc.read(c->dao.authorized(c,ref,owner,exam)))throw new IllegalStateException();
+            lastRevalidatedNanos=System.nanoTime();
             return true;
         }catch(SQLException|RuntimeException e){disconnect();return false;}
+    }
+    @OnMessage(maxMessageSize=1024) public synchronized void binary(byte[] ignored){
+        disconnect(CloseReason.CloseCodes.CANNOT_ACCEPT,"Text JSON only");
     }
     @OnMessage(maxMessageSize=1024) public synchronized void message(String text){
         long now=System.nanoTime();
@@ -107,22 +113,44 @@ public final class DashboardSocket {
     boolean subscribedTo(long id){return id>0 && subscription.exam()==id;}
     synchronized void deliver(DashboardSockets.Change change,Subscription expected){
         if(subscription!=expected || closed)return;
-        enqueue(expected,"{\"version\":1,\"type\":\""+change.kind()+"\",\"eventId\":\""+change.eventId()+"\",\"examId\":"+change.examId()
-                +",\"attemptId\":"+change.attemptId()+",\"serverTimeUtc\":\""+change.observedAt()+"\"}");
+        enqueue(expected,change.kind(),formatChange(change));
     }
-    private void enqueue(String data){enqueue(null,data);}
-    private void enqueue(Subscription expected,String data){
+    synchronized void deliverBatch(List<DashboardSockets.Change> changes,Subscription expected){
+        if(subscription!=expected || closed || changes.isEmpty())return;
+        if(!revalidate())return;
+        for(var change:changes){
+            if(closed || subscription!=expected)return;
+            enqueue(expected,change.kind(),formatChange(change),false);
+        }
+    }
+    private static String formatChange(DashboardSockets.Change change){
+        return "{\"version\":1,\"type\":\""+change.kind()+"\",\"eventId\":\""+change.eventId()+"\",\"examId\":"+change.examId()
+                +",\"attemptId\":"+change.attemptId()+",\"serverTimeUtc\":\""+change.observedAt()+"\"}";
+    }
+    private void enqueue(String data){enqueue(null,null,data,false);}
+    private void enqueue(Subscription expected,DashboardSockets.Kind kind,String data){enqueue(expected,kind,data,true);}
+    private void enqueue(Subscription expected,DashboardSockets.Kind kind,String data,boolean requireCheck){
         if(closed)return;
-        if(queue.size()>=16){disconnect(CloseReason.CloseCodes.TRY_AGAIN_LATER,"Reload dashboard snapshot");return;}
-        queue.add(new Frame(expected,data));if(!sending)next();
+        // Under heavy single-exam fan-out, coalesce redundant queued progress/heartbeat frames
+        // when the socket already has >= 16 frames queued and a matching hint is waiting.
+        if(expected!=null && queue.size()>=16 && (kind==DashboardSockets.Kind.ATTEMPT_PROGRESS_UPDATED || kind==DashboardSockets.Kind.HEARTBEAT_UPDATED)){
+            for(var f:queue){
+                if(f.subscription()==expected && f.kind()==kind)return;
+            }
+        }
+        if(queue.size()>=128){disconnect(CloseReason.CloseCodes.TRY_AGAIN_LATER,"Reload dashboard snapshot");return;}
+        queue.add(new Frame(expected,kind,data));if(!sending)next(requireCheck);
     }
-    private synchronized void next(){
+    private synchronized void next(boolean freshBurst){
         while(!queue.isEmpty() && queue.peek().subscription()!=null && queue.peek().subscription()!=subscription)queue.remove();
         if(closed || queue.isEmpty()){sending=false;return;}
-        if(queue.peek().subscription()!=null && !revalidate())return;
+        if(queue.peek().subscription()!=null){
+            boolean needCheck=freshBurst || (System.nanoTime()-lastRevalidatedNanos>=1_000_000_000L);
+            if(needCheck && !revalidate())return;
+        }
         sending=true;
         try{
-            ws.getAsyncRemote().sendText(queue.remove().data(),result->{if(result.isOK())next();else disconnect();});
+            ws.getAsyncRemote().sendText(queue.remove().data(),result->{if(result.isOK())next(false);else disconnect();});
         }catch(RuntimeException failed){disconnect();}
     }
     void disconnect(){disconnect(CloseReason.CloseCodes.VIOLATED_POLICY,"Connection ended");}

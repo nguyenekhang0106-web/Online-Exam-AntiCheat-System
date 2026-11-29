@@ -17,7 +17,7 @@ public final class DashboardService {
 
     public DashboardResponse read(AuthUser actor,String view,DashboardQuery query) throws SQLException {
         if (actor==null || !actor.roles().contains("TEACHER")) throw new SecurityException();
-        try (var c=factory.open()) {
+        try (var c=factory.openReadOnly()) {
             c.setReadOnly(true);
             c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
             c.setAutoCommit(false);

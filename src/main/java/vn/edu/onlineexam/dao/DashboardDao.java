@@ -43,6 +43,24 @@ public final class DashboardDao {
             try (var rows=check.executeQuery()) { return rows.next(); }
         }
     }
+    public boolean authorized(Connection c,String sessionRef,long owner,long examId) throws SQLException {
+        String sql = """
+                SELECT 1 FROM login_sessions s
+                JOIN users u ON u.id=s.user_id
+                JOIN user_roles ur ON ur.user_id=u.id
+                JOIN roles r ON r.id=ur.role_id
+                WHERE s.session_hash=? AND s.user_id=?
+                  AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(3)
+                  AND s.last_seen_at>UTC_TIMESTAMP(3)-INTERVAL 30 MINUTE
+                  AND u.status='ACTIVE' AND r.role_code='TEACHER'
+                """ + (examId > 0 ? " AND EXISTS(SELECT 1 FROM exams e WHERE e.id=? AND e.created_by=u.id)" : "") + " LIMIT 1";
+        try (var check = c.prepareStatement(sql)) {
+            check.setString(1,sessionRef);
+            check.setLong(2,owner);
+            if (examId > 0) check.setLong(3,examId);
+            try (var rows=check.executeQuery()) { return rows.next(); }
+        }
+    }
     public DashboardResponse read(Connection c, long owner, String view, DashboardQuery f) throws SQLException {
         if (!owns(c,owner,f.examId())) throw new NoSuchElementException();
         List<Object> params = new ArrayList<>(List.of(f.examId(),owner));

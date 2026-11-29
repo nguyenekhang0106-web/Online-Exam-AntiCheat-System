@@ -26,6 +26,7 @@
     <p class="alert alert-danger"><%=escape(p.message())%></p>
   <% } %>
 
+  <% if(!"OFF".equals(p.webcam()) && p.message().isEmpty() && p.open()==0){ %><%@ include file="webcam.jspf" %><% } %>
   <div class="form-actions">
     <% if(p.open()!=0){ %>
       <a class="btn btn-primary" href="?action=take&amp;id=<%=p.open()%>">Mở lượt hiện tại</a>
@@ -34,7 +35,8 @@
         <input type="hidden" name="csrf" value="${sessionScope.csrf}">
         <input type="hidden" name="exam" value="${exam}">
         <input type="hidden" name="previous" value="<%=p.previous()%>">
-        <button class="btn-primary" name="action" value="start">Bắt đầu lượt thi</button>
+        <% if("REQUIRED".equals(p.webcam())){ %><input type="hidden" name="cameraReady"><% } %>
+        <button <%="REQUIRED".equals(p.webcam())?"disabled":""%> class="btn-primary" name="action" value="start">Bắt đầu lượt thi</button>
       </form>
     <% } %>
     <a class="btn" href="schedule">Lịch thi</a>

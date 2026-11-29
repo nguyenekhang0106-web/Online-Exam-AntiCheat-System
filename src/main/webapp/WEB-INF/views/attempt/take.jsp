@@ -19,6 +19,8 @@
   </div>
 </div>
 
+<% if(!"OFF".equals(p.webcam())){ %><%@ include file="webcam.jspf" %>
+<% } %>
 <p id="warning-count" aria-live="polite"></p>
 <p id="attempt-warning" class="card" role="status" hidden data-attempt="<%=p.id()%>"></p>
 <section id="monitor" aria-label="Giám sát trình duyệt" data-focus="<%=p.focus()%>" data-fullscreen="<%=p.fullscreen()%>" data-paste="<%=p.paste()%>">

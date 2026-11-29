@@ -11,7 +11,7 @@ import vn.edu.onlineexam.util.ConnectionFactory;
 
 @WebServlet("/teacher/proctoring/dashboard")
 public final class DashboardPageServlet extends HttpServlet {
-    private final DashboardService service=new DashboardService(()->ConnectionFactory.fromEnvironment().open());
+    private final DashboardService service=new DashboardService(ConnectionFactory.lazyFromEnvironment());
 
     protected void doGet(HttpServletRequest req,HttpServletResponse res) throws IOException,ServletException {
         res.setHeader("Cache-Control","no-store");

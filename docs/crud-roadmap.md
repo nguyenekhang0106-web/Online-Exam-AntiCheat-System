@@ -26,6 +26,6 @@ Giai đoạn 1 chuẩn bị DataSource từ cấu hình ngoài WAR, Filter phiê
 
 ## Dashboard 7F — kiến trúc REST và WebSocket
 
-7F.1 cung cấp ba API đọc chính thức. Dashboard 7F.2 tải REST theo thao tác. 7F.3A quản lý kết nối có xác thực và subscription theo đề. 7F.3B nối transaction thi với publisher sau commit và dùng bộ quét 7C để báo thay đổi liên lạc. 7F.3C đã tích hợp giao diện Dashboard với WebSocket client native, điều phối/gộp REST theo từng khu vực, cập nhật động trạng thái PUBLIC và tự động đồng bộ lại sau reconnect mà không dùng AJAX polling định kỳ. 7F.4 dành cho nghiệm thu hiệu năng và bảo mật. Xem [hợp đồng WebSocket](dashboard-websocket-contract.md).
+7F.1 cung cấp ba API đọc chính thức. Dashboard 7F.2 tải REST theo thao tác. 7F.3A quản lý kết nối có xác thực và subscription theo đề. 7F.3B nối transaction thi với publisher sau commit và dùng bộ quét 7C để báo thay đổi liên lạc. 7F.3C đã tích hợp giao diện Dashboard với WebSocket client native, điều phối/gộp REST theo từng khu vực, cập nhật động trạng thái PUBLIC và tự động đồng bộ lại sau reconnect mà không dùng AJAX polling định kỳ. 7F.4 đã hoàn tất nghiệm thu hiệu năng (30/50/100 SV × 1/3/5 GV), tối ưu pool JDBC, khóa đọc/ghi, truy vấn SQL, độ trễ timeout heartbeat, bảo mật và HTTPS/WSS qua reverse proxy cục bộ. Xem [hợp đồng WebSocket](dashboard-websocket-contract.md).
 
 7E.5 bổ sung cấu hình mẫu ngay tại đề nháp, tóm tắt chính sách và bộ đếm cảnh báo khi làm bài. Xem [audit và hướng dẫn](anti-cheat-configuration.md).

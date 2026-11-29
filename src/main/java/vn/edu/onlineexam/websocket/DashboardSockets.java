@@ -11,8 +11,8 @@ public final class DashboardSockets implements ServletContextListener {
     static final String KEY=DashboardSockets.class.getName();
     private final Set<DashboardSocket> connections=ConcurrentHashMap.newKeySet();
     private final ScheduledExecutorService health=Executors.newSingleThreadScheduledExecutor();
-    private final ExecutorService delivery=new ThreadPoolExecutor(4,4,0,TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(256),new ThreadPoolExecutor.AbortPolicy());
+    private final ExecutorService delivery=new ThreadPoolExecutor(8,8,0,TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(1024),new ThreadPoolExecutor.AbortPolicy());
     private volatile boolean stopping;
     private record Key(long exam, Long attempt, Kind kind) {}
     private final Map<Key, Change> pending=new LinkedHashMap<>();
@@ -27,11 +27,20 @@ public final class DashboardSockets implements ServletContextListener {
         List<Change> ready;
         synchronized(pending){ready=List.copyOf(pending.values());pending.clear();}
         connections.forEach(DashboardSocket::recoverOverflow);
-        ready.forEach(this::distribute);
+        if(ready.isEmpty())return;
+        var byExam=new HashMap<Long,List<Change>>();
+        for(var ch:ready)byExam.computeIfAbsent(ch.examId(),k->new ArrayList<>()).add(ch);
+        for(var socket:connections){
+            var subscription=socket.subscription();
+            var batchChanges=byExam.get(subscription.exam());
+            if(batchChanges==null || batchChanges.isEmpty())continue;
+            try{delivery.execute(()->socket.deliverBatch(batchChanges,subscription));}
+            catch(RejectedExecutionException full){socket.overflow();}
+        }
     }
     public void contextInitialized(ServletContextEvent event){
         DashboardChanges.listen(this::committed);
-        batch.scheduleWithFixedDelay(this::flush,500,500,TimeUnit.MILLISECONDS);
+        batch.scheduleWithFixedDelay(this::flush,200,200,TimeUnit.MILLISECONDS);
         event.getServletContext().setAttribute(KEY,this);
         health.scheduleWithFixedDelay(()->connections.forEach(DashboardSocket::revalidate),15,15,TimeUnit.SECONDS);
     }
@@ -52,7 +61,7 @@ public final class DashboardSockets implements ServletContextListener {
         if(change.kind()==Kind.ATTEMPT_PROGRESS_UPDATED || change.kind()==Kind.HEARTBEAT_UPDATED){
             var key=new Key(change.examId(),change.attemptId(),change.kind());
             synchronized(pending){
-                if(pending.size()<512 || pending.containsKey(key)){pending.put(key,change);return;}
+                if(pending.size()<1024 || pending.containsKey(key)){pending.put(key,change);return;}
             }
             connections.forEach(s->{if(s.subscribedTo(change.examId()))s.overflow();});
         }else distribute(change);

@@ -54,25 +54,30 @@ public final class AttemptContactService {
         });
     }
     public void inspect()throws SQLException {
-        var candidates=jdbc.transaction(sessions::pending);
-        for(var item:candidates){
-            jdbc.transaction(c->{
-                c.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
-                long attempt=AttemptDao.num(item,"attempt"), id=AttemptDao.num(item,"id");
-                var row=attempts.lock(c,attempt,AttemptDao.num(item,"student_id"));
-                String reason;
-                try{reason=sessions.reason(c,id);}catch(NoSuchElementException changed){return null;}
-                if(reason==null)return null;
-                sessions.close(c,id,reason,attempts.now(c));
-                if(!"ENDED".equals(reason))jdbc.changed(c,Kind.CONNECTION_STATUS_CHANGED,AttemptDao.num(row,"exam_id"),attempt);
-                switch(reason){
-                    case "TIMEOUT" -> sessions.event(c,attempt,id,"HEARTBEAT_TIMEOUT","DERIVED");
-                    case "REVOKED" -> sessions.event(c,attempt,id,"SESSION_REVOKED","SERVER");
-                    case "ACCESS_CHANGED" -> sessions.event(c,attempt,id,"SESSION_ACCESS_CHANGED","SERVER");
-                    case "EXPIRED" -> sessions.event(c,attempt,id,"SESSION_EXPIRED","SERVER");
-                }
-                return null;
-            });
+        for(int batch=0;batch<10;batch++){
+            var candidates=jdbc.transaction(sessions::pending);
+            int closedCount=0;
+            for(var item:candidates){
+                boolean closed=jdbc.transaction(c->{
+                    c.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                    long attempt=AttemptDao.num(item,"attempt"), id=AttemptDao.num(item,"id");
+                    var row=attempts.lock(c,attempt,AttemptDao.num(item,"student_id"));
+                    String reason;
+                    try{reason=sessions.reason(c,id);}catch(NoSuchElementException changed){return false;}
+                    if(reason==null)return false;
+                    sessions.close(c,id,reason,attempts.now(c));
+                    if(!"ENDED".equals(reason))jdbc.changed(c,Kind.CONNECTION_STATUS_CHANGED,AttemptDao.num(row,"exam_id"),attempt);
+                    switch(reason){
+                        case "TIMEOUT" -> sessions.event(c,attempt,id,"HEARTBEAT_TIMEOUT","DERIVED");
+                        case "REVOKED" -> sessions.event(c,attempt,id,"SESSION_REVOKED","SERVER");
+                        case "ACCESS_CHANGED" -> sessions.event(c,attempt,id,"SESSION_ACCESS_CHANGED","SERVER");
+                        case "EXPIRED" -> sessions.event(c,attempt,id,"SESSION_EXPIRED","SERVER");
+                    }
+                    return true;
+                });
+                if(closed)closedCount++;
+            }
+            if(candidates.size()<50 || closedCount==0)break;
         }
     }
 }

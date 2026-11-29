@@ -72,7 +72,7 @@
 <% } %>
 </div>
 <% } %>
-<% if(part==null || Set.of("edit","customizePolicy","enforcement").contains(part)){ %>
+<% if(part==null || Set.of("edit","customizePolicy","enforcement","webcam").contains(part)){ %>
 <div data-exam-region="policy" style="display:contents">
 <section class="card" id="anti-cheat">
   <h2>Cấu hình chống gian lận</h2>
@@ -81,12 +81,33 @@
     <li>Chuyển tab và rời cửa sổ: <%=focus?"đang theo dõi":"tắt"%>. <% if(focus){ %>Cho phép chuyển tab <%=escape(rules.get("max_tab_switches"))%> lần. Rời cửa sổ chỉ ghi nhận sự kiện.<% } %></li>
     <li>Thoát toàn màn hình: <%=fullscreen?"đang theo dõi, giới hạn "+escape(rules.get("max_fullscreen_exits"))+" lần":"tắt"%>.</li>
     <li>Sao chép trong câu hỏi luôn được ghi nhận. Theo dõi dán: <%=paste?"bật":"tắt"%>.</li>
+    <li>Webcam: <%="REQUIRED".equals(e.get("webcam_mode"))?"bắt buộc trước khi bắt đầu":"OPTIONAL".equals(e.get("webcam_mode"))?"sinh viên có thể bật":"tắt"%>.</li>
+    <% if(!"OFF".equals(e.get("webcam_mode"))){ %>
+    <li>Không có khuôn mặt: <%="1".equals(e.get("no_face"))?escape(e.get("no_seconds"))+" giây":"tắt"%>. Nhiều khuôn mặt: <%="1".equals(e.get("many_faces"))?escape(e.get("many_seconds"))+" giây":"tắt"%>.</li><% } %>
     <li>Heartbeat mỗi 30 giây. Hệ thống ghi nhận mất liên lạc sau 90 giây, kết nối lại và các phiên đăng nhập đồng thời.</li>
   </ul>
   <p>Tự động kết thúc: <%="1".equals(e.get("enforced"))?"sau "+escape(e.get("warn_limit"))+" cảnh báo, trừ "+escape(e.get("penalty"))+" điểm":"tắt"%>.</p>
 </section>
 </div>
 <% } %>
+<% if(part==null || Set.of("edit","customizePolicy","enforcement").contains(part)){ %>
+<% } %>
+<% if(part==null || "webcam".equals(part)){ %>
+<div data-exam-region="webcam" style="display:contents">
+<% if(draft){ %>
+<form data-exam-write method="post" class="card stack-form">
+  <%@ include file="keys.jspf" %>
+  <label>Webcam cho đề này<select name="cameraMode">
+    <option value="OFF">Tắt</option>
+    <option value="OPTIONAL" <%="OPTIONAL".equals(e.get("webcam_mode"))?"selected":""%>>Sinh viên có thể bật</option>
+    <option value="REQUIRED" <%="REQUIRED".equals(e.get("webcam_mode"))?"selected":""%>>Bắt buộc kiểm tra trước khi bắt đầu</option>
+  </select></label>
+  <label><input type="checkbox" name="noFace" <%="1".equals(e.get("no_face"))?"checked":""%>> Phát hiện không có khuôn mặt</label>
+  <label>Thời gian liên tục (giây)<input type="number" name="noFaceSeconds" min="1" max="120" required value="<%=escape(Objects.requireNonNullElse(e.get("no_seconds"),5))%>"></label>
+  <label><input type="checkbox" name="manyFaces" <%="1".equals(e.get("many_faces"))?"checked":""%>> Phát hiện nhiều khuôn mặt</label>
+  <label>Thời gian liên tục (giây)<input type="number" name="manyFaceSeconds" min="1" max="120" required value="<%=escape(Objects.requireNonNullElse(e.get("many_seconds"),3))%>"></label>
+  <button name="action" value="webcam">Lưu cấu hình webcam</button>
+</form><% } %></div><% } %>
 <% if(part==null || Set.of("edit","customizePolicy","enforcement").contains(part)){ %>
 <div data-exam-region="enforcement" style="display:contents">
 <% if(draft){ %>

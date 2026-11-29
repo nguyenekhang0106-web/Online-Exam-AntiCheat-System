@@ -773,3 +773,107 @@ Audit toàn bộ `<form>` và `<script>` trên mọi JSP của ADMIN, TEACHER v�
 | Hồi quy UX.1–UX.4 (đề thi, ngân hàng/câu hỏi, người dùng, môn/chủ đề/lớp/học phần/ghi danh) | PASS (`target/ux5-ui.log`, `target/ux5-catalog.log`). |
 | Hồi quy Anti-Cheat 7A–7E.5 (autosave, heartbeat, cảnh báo, fullscreen, xác nhận nộp), Real-time Dashboard 7F.3C, Tomcat restart, 10/10 bố cục Edge 390/1280 px | PASS (`target/ux5-full.log`). |
 | **NOT RUN** | Kiểm thử tải nhiều người dùng đồng thời trên môi trường triển khai thật, kiểm thử trực tiếp trên `online_exam_dev`, kiểm thử screen-reader phần mềm (NVDA/JAWS) ngoài kiểm tra thuộc tính ARIA/keyboard tự động, và các hạng mục 7F.4 / webcam / AI (ngoài phạm vi UX.4–UX.5). |
+
+## 7F.4 — Performance & Security Validation (29/11/2026)
+
+Nhánh `feature/exam-proctoring`, thực hiện toàn bộ kiểm thử tải, SQL `EXPLAIN ANALYZE`, đo độ trễ phát hiện timeout heartbeat, kiểm thử bảo mật và reverse proxy HTTPS/WSS trên môi trường MySQL 9.6 cô lập (`127.0.0.1:13368`) và Tomcat 10.1.61 (`127.0.0.1:18086`), không đụng `online_exam_dev`, `.env` hay migration V1–V11.
+
+### 1. Nút thắt phát hiện từ Baseline (`target/7f4-baseline.log`) và tối ưu thực hiện
+
+1. **Chưa có JDBC Connection Pool (`ConnectionFactory.java`, `JdbcDeployment.java`):** Baseline mở mới `+4.766` kết nối TCP MySQL trong 55 giây ở mức 100 SV (`MaxUsed=117`). → Bổ sung pool nội bộ tách riêng Write Pool (mặc định 48, cấu hình qua `ONLINE_EXAM_DB_POOL_MAX`) và Read Pool (32) cho Dashboard/WS/read-only auth, chạy `SET SESSION time_zone = '+00:00'` một lần/kết nối vật lý và đóng sạch trong `JdbcDeployment.contextDestroyed`.
+2. **Khóa ghi toàn đề `FOR UPDATE` trên bảng `exams` (`AttemptDao.java`, `ProctoringEventDao.java`, `ViolationReviewDao.java`):** Mọi thao tác `start`, `take`, `save`, `heartbeat`, `events`, `submit` của 100 SV bị tuần tự hóa trên cùng 1 dòng `exams`, gây `+923` `Innodb_row_lock_waits` và `start`/`take` p95 lên `14,8–15,9 giây`. → Đổi sang `FOR UPDATE OF a FOR SHARE OF e` và `FOR SHARE` trên bảng dùng chung (giữ nguyên khóa độc quyền theo từng `exam_attempts` và từng sinh viên qua `AuthDao.active`, vẫn chặn mọi thao tác sửa/đóng đề của giảng viên).
+3. **`AuthenticationFilter.eventSlots = Semaphore(4)` không chờ (`AuthenticationFilter.java`):** Gây `78` / `106` / `376` lỗi `429` (22% tỷ lệ lỗi) khi 30–100 SV gửi heartbeat/sự kiện đồng thời. → Nâng lên `Semaphore(64, true)` với thời gian chờ có cận trên `3 giây` (giữ nguyên hạn mức 120 req/phút/phiên, 30 sự kiện/lượt và trần payload 1024 byte).
+4. **N+1 query ở `AttemptService.paper()` và insert rời rạc ở `snapshot()`/`grade()` (`AttemptDao.java`, `AttemptService.java`):** `paper()` chạy 21 truy vấn cho 20 câu; `snapshot()` chạy ~120 câu SQL tuần tự; `grade()` chạy 20 `INSERT` rời rạc. → Gom `allOptions` (21 → 2 truy vấn, `13,58 ms` → `1,40 ms`), multi-row `INSERT` cho `snapshot()` (120 → 3 truy vấn) và `grade()` (22 → 3 truy vấn).
+5. **WebSocket fan-out, `revalidate()` 2 kết nối/frame & khóa đọc ở `AuthenticationService` (`DashboardSocket.java`, `DashboardSockets.java`, `DashboardDao.java`, `AuthenticationService.java`, `AuthDao.java`):** Baseline bị `19` lần ngắt `1013` và `ws_delivery p95 = 4.587 ms`. → Gộp kiểm tra phiên+vai trò+quyền sở hữu vào 1 truy vấn `DashboardDao.authorized(...)` trên Read Pool, tách `currentReadOnly` cho Dashboard GET, debounce `AuthDao.touch` 10 giây, nâng `DashboardSockets.delivery` lên 8 worker cố định / queue 1024, `flush` 200 ms gửi `deliverBatch`, queue socket 128 frame có gộp hint thừa, đồng thời bổ sung chặn **binary WebSocket frame (`1003 CANNOT_ACCEPT`)**.
+6. **3 lỗi Full Table Scan (`type=ALL`) trong truy vấn Dashboard (`dashboard/base.sql`, `dashboard/events.sql`):** `EXPLAIN` phát hiện quét toàn bảng `attempt_sessions`, `proctoring_warnings` và `proctoring_events`. → Dùng `STRAIGHT_JOIN` đi từ `attempt` qua `ix_attempt_sessions_1`, `ix_warning_rule`, `uq_proctoring_events_1` (không đổi schema/migration).
+7. **Chu kỳ quét heartbeat timeout 30 giây (`AttemptExpiry.java`, `AttemptContactService.java`):** Gây trễ bổ sung trung vị `28.766 ms` dù `AttemptSessionDao.pending` chỉ tốn `<1 ms`. → Giảm chu kỳ quét xuống `2 giây` và xả tối đa 10 lô/nhịp, **giữ nguyên hoàn toàn ngưỡng timeout 90 giây**.
+
+### 2. So sánh hiệu năng Trước / Sau (`target/7f4-baseline.log` vs `target/7f4-final.log`)
+
+| Mức tải | Chỉ số | Baseline (trước) | Final (sau) | Cải thiện |
+| --- | --- | ---: | ---: | --- |
+| **30 SV + 1 GV** (`30SV_1T`) | Throughput / Lỗi (`5xx`/`429`) | 16,1 req/s · `0`/`104` | **79,7 req/s · `0`/`0`** | **+395%**, 0 lỗi |
+| | `start` / `take` / `save` / `submit` p95 | 7188 / 7882 / 1693 / 2052 ms | **210 / 153 / 35 / 76 ms** | **27×–51×** |
+| | `dash_summary` / `participants` / `ws_delivery` p95 | 2008 / 2013 / 2621 ms | **65 / 67 / 207 ms** | **13×–31×** |
+| | `close1013` / `RowLockWaits` / `NewConns` | 2 / +223 / +714 | **0 / +1 / +15** | Hết overflow & lock |
+| **50 SV + 3 GV** (`50SV_3T`) | Throughput / Lỗi (`5xx`/`429`) | 34,3 req/s · `0`/`167` (`5 netErr`) | **151,1 req/s · `0`/`0`** | **+340%**, 0 lỗi |
+| | `start` / `take` / `save` / `submit` p95 | 5152 / 4892 / 2555 / 1555 ms | **28 / 16 / 19 / 69 ms** | **22×–305×** |
+| | `dash_summary` / `participants` / `ws_delivery` p95 | 1399 / 1566 / 6803 ms | **24 / 28 / 158 ms** | **43×–58×** |
+| | `close1013` / `RowLockWaits` / `NewConns` | 0 / +340 / +1422 | **0 / +8 / +5** | -98% lock & conn |
+| **100 SV + 5 GV (5 phòng)** (`100SV_5T_MULTI`) | Throughput / Lỗi (`5xx`/`429`) | 44,8 req/s · `0`/`363` (`1 netErr`) | **244,6 req/s · `0`/`0`** | **+446%**, 0 lỗi |
+| | `start` / `take` / `save` / `submit` p95 | 6385 / 6693 / 3681 / 3806 ms | **22 / 14 / 18 / 158 ms** | **24×–478×** |
+| | `dash_summary` / `participants` / `ws_delivery` p95 | 1787 / 1898 / 9308 ms | **19 / 19 / 152 ms** | **61×–100×** |
+| | `close1013` / `RowLockWaits` | 7 / +761 | **0 / +15** | Hết overflow |
+| **100 SV + 5 WS (1 phòng)** (`100SV_5WS_SINGLE`) | Throughput / Lỗi (`5xx`/`429`) | 30,6 req/s · `0`/`376` (`5 netErr`) | **247,1 req/s · `0`/`0`** | **+707%**, 0 lỗi |
+| | `start` / `take` / `save` / `heartbeat` / `submit` p95 | 15862 / 14824 / 9107 / 4069 / 5894 ms | **25 / 14 / 18 / 12 / 125 ms** | **47×–1059×** |
+| | `dash_summary` / `participants` / `events` p95 | 832 / 888 / 625 ms | **22 / 28 / 32 ms** | **20×–38×** |
+| | `ws_delivery` p50 / p95 / max (3.196 frame → 91 REST) | 1784 / 4587 / 5814 ms | **2 / 155 / 226 ms** | **30×** |
+| | `dash_e2e` p50 / p95 (commit → debounce → REST) | 3155 / 5479 ms | **607 / 1035 ms** | **5,3×** (trần debounce 1s) |
+| | `close1013` / `MaxUsed` / `NewConns` / `RowLockWaits` | 19 / 117 / +4766 / +923 | **0 / 60 / +2 / +45** | 0 overflow, -95% lock |
+| | Tài nguyên Tomcat cuối mức 100 SV | Heap 54 MB, RSS 316 MB, GC +479 ms | **Heap 50/4024 MB, RSS 236 MB, GC +13 ms, CPU 12,0%** | Ổn định, không rò rỉ |
+| **Heartbeat Timeout Lag** (sau mốc 90 giây) | Độ trễ bổ sung DB / WS (3 mẫu) | Trung vị `28.766 ms` (max `28.771 ms`) | **Trung vị `613 / 614 ms`** (min `561`, max `1796 ms`) | **47× nhanh hơn** |
+
+*(Ghi chú trung thực: trong lượt `100SV_5WS_SINGLE` cuối, `dash_e2e p95 = 1035 ms` do client chủ động áp dụng trần debounce `MAX_WAIT_MS = 1000 ms` trong cơn burst liên tục 247 req/s cộng ~25 ms REST; `dash_e2e p50 = 607 ms` và `ws_delivery p95 = 155 ms`. Dưới tải disk I/O nền cao của Windows với `innodb_flush_log_at_trx_commit=1`, độ trễ cục bộ có thể biến thiên theo tốc độ `FlushFileBuffers` của ổ đĩa máy chủ.)*
+
+### 3. Kết quả SQL `EXPLAIN ANALYZE` (100 SV hoạt động) & Đề xuất Index mới (chờ duyệt, chưa tạo migration)
+
+- `Dashboard summary`: `2,53 ms` thực thi (9,04 ms gồm plan); `participants` mặc định: `4,25 ms`; `participants` có lọc+cảnh báo: `3,81 ms`; `events`: `7,84 ms`; `AttemptSessionDao.pending`: `0,86 ms`.
+- **Đề xuất 4 index cho quy mô dữ liệu lịch sử lớn (>100.000 dòng, chờ phê duyệt trước khi viết migration V12):**
+  1. `CREATE INDEX ix_attempt_sessions_open ON attempt_sessions (closed_at, close_reason, last_seen_at)` — tránh `PRIMARY` index scan ở `AttemptSessionDao.pending` khi bảng có nhiều phiên đã đóng.
+  2. `CREATE INDEX ix_proctoring_events_attempt_time_id ON proctoring_events (attempt_id, server_received_at DESC, id DESC)` — loại bỏ `Using filesort` ở subquery sự kiện mới nhất của `participants.sql`.
+  3. `CREATE INDEX ix_violation_reviews_event_attempt_time ON violation_reviews (related_event_id, attempt_id, reviewed_at DESC, id DESC)` — loại bỏ `Using filesort` ở subquery `reviewStatus` của `events.sql`.
+  4. `CREATE INDEX ix_exam_attempts_exam_status ON exam_attempts (exam_id, status, id)` — tăng tốc truy vấn Dashboard và bộ quét hết hạn trên bảng `exam_attempts` lớn.
+
+### 4. Nghiệm thu Bảo mật, HTTPS/WSS và Hồi quy toàn hệ thống
+
+**7F.4 — COMPLETED, 29/11/2026.** Build cuối `.\mvnw.cmd -o clean package` PASS (`111` file Java, release 21). Toàn bộ 4 bộ kiểm thử trên chính bản WAR cuối cùng đều kết thúc với **exit code 0**:
+
+| Hạng mục | Log / Runner | Kết quả |
+| --- | --- | --- |
+| Tải 30 / 50 / 100 SV (đa phòng & đơn phòng) + `EXPLAIN` + Heartbeat Lag | `scripts/verify-7f4.ps1 -Label final` (`target/7f4-final.log`) | **PASS.** 0 lỗi `5xx`/`429`, 0 `close1013`, 100% toàn vẹn MySQL (0 mất lượt, 0 cảnh báo trùng, 0 lệch điểm, 0 rò rỉ chéo đề). |
+| Bảo mật 10/10 (Origin, `X-Forwarded-*` spoofing, query param, Auth/RBAC/IDOR, CSRF 7 mutation, SQLi/XSS/413, WS malformed/duplicate key/>1KiB/binary `1003`/flood 60/phút, giới hạn 8 tab/GV, rollback 0 WS hint, replay race, login 429, logout đóng WS, quét log/response không lộ secret) | `Verify7F4.java` (`target/7f4-final.log`) | **PASS 10/10.** |
+| HTTPS/WSS qua reverse proxy TLS cục bộ (`https://127.0.0.1:18443` → Tomcat `18086`) + Edge thật | `scripts/verify-7f4-https.mjs` (`target/7f4-final.log`) | **PASS.** Từ chối Origin giả `403` dù có `X-Forwarded-Host`; Edge tự chọn `wss://127.0.0.1:18443/...` và vào trạng thái `Real-time đang hoạt động`. |
+| Hồi quy toàn hệ thống (7A–7E.5, UX.1, 7F.1–7F.3C, `saturate`, `revocation wins`, webapp reload, Tomcat restart, 10/10 Edge 390/1280) | `scripts/verify-enforcement.ps1` (`target/7f4-reg-full.log`) | **PASS.** `heartbeat-timeout` giảm từ `18.396 ms` → `2.317 ms`; `Dashboard REST` `5–8 ms`; `WS max latency` `20–161 ms`. |
+| Hồi quy UX.1–UX.5 và 6 suite backend tài khoản/danh mục | `-ExamUiOnly` (`target/7f4-final-ui.log`), `-CatalogRegression` (`target/7f4-final-catalog.log`) | **PASS.** |
+| **NOT RUN / Giới hạn** | — | Triển khai đa node Tomcat (WS registry nằm trong 1 JVM), soak test nhiều giờ >500 SV, mạng vật lý mất gói/độ trễ WAN, Nginx/Apache TLS production thật (đã kiểm thử qua Node TLS proxy cục bộ), và kiểm thử trên `online_exam_dev`. |
+
+
+## 7D.1 · Webcam cục bộ (29/11/2026)
+
+Đã triển khai ba chế độ theo đề nháp, lưu tại chỗ qua UX.1 và cố định khi công bố. Snapshot cũ mặc định OFF. Preflight chờ khung hình video thực nhận trước khi bật nút bắt đầu ở chế độ REQUIRED. Trang làm bài sử dụng cùng module, tách riêng tài nguyên camera khỏi xử lý bài thi. Thiết kế, giới hạn của xác nhận phía client và cách chạy bộ test nằm ở [hợp đồng webcam](webcam-proctoring-contract.md).
+
+Các file triển khai gồm ExamServlet, ExamService, ExamDao, AttemptServlet, AttemptService, AttemptDao, exam/detail.jsp, attempt/start.jsp, attempt/take.jsp, attempt/webcam.jspf và assets/js/webcam.js. Kịch bản nghiệm thu chuyên biệt nằm trong scripts/VerifyAttempts.java và scripts/verify-attempt-browser.mjs.
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Maven clean package, đóng gói lại sau khi bảo vệ việc khôi phục stream bất đồng bộ | PASS |
+| Edge + Tomcat + MySQL cô lập, chuyển OFF → OPTIONAL → REQUIRED qua AJAX và công bố; đọc lại snapshot, từ chối cấp lượt mới thiếu xác nhận, snapshot cũ không render module | PASS |
+| Edge với camera giả: từ chối/cấp quyền, nhận khung hình, vào bài, reload, track ended, thử lại, giải phóng track trước khi nộp, 390/1280 px | PASS |
+| Lỗi thiếu thiết bị và camera bận bằng DOMException mô phỏng | PASS |
+| Camera giả trên loopback HTTP với ứng dụng thật và HTTPS với module độc lập, chứng thư thử nghiệm | PASS |
+| Hồi quy autosave, heartbeat, fullscreen, cảnh báo, forced submission, Dashboard WebSocket, khởi động lại Tomcat và responsive | PASS |
+| Camera vật lý, webcam trên thiết bị di động thật, toàn bộ ứng dụng sau reverse proxy HTTPS production | NOT RUN |
+| Quan sát trực tiếp track của một camera đang mở đúng thời điểm hết giờ hoặc forced submission | NOT RUN; bộ hồi quy đã kiểm tra các luồng kết thúc độc lập |
+
+Log trong target/webcam-device.log và target/webcam-regression.log. 7D.2 mới có đề xuất Face Detector chạy tại trình duyệt và nguyên tắc đếm thời gian bất thường; chưa tải mô hình hoặc lưu bằng chứng.
+
+## 7D.2 — Phát hiện số khuôn mặt tại trình duyệt (2026-11-29)
+
+Đã nghiệm thu tự động trên Edge, Tomcat và MySQL cô lập. Giảng viên có thể lưu riêng hai quy tắc trên đề nháp bằng AJAX. Ngưỡng mặc định là 5 giây cho NO_FACE và 3 giây cho MULTIPLE_FACES, giới hạn phía server là 1–120 giây. Snapshot cũ mặc định tắt cả hai quy tắc.
+
+Các thay đổi nằm ở ExamServlet, ExamService, ExamDao, AttemptService, AttemptDao, exam/detail.jsp, attempt/take.jsp, attempt/webcam.jspf, webcam.js, face-monitor.js, face-worker.js và assets/vendor/mediapipe/. Bộ thử gồm scripts/VerifyAttempts.java, scripts/verify-attempt-browser.mjs và scripts/fixtures/astronaut.png. Phiên bản, nguồn tài nguyên, hợp đồng sự kiện và hướng dẫn chạy nằm trong [hợp đồng webcam](webcam-proctoring-contract.md).
+
+| Hạng mục | Kết quả thực tế |
+|---|---|
+| Maven clean package và đóng gói lại WAR sau điều chỉnh tương thích | PASS |
+| Ba chế độ webcam, lưu AJAX, kiểm tra ngưỡng, công bố, snapshot cũ, OFF và OPTIONAL chưa bật camera | PASS trên Tomcat/MySQL cô lập |
+| Model thật trên Edge, lần lượt ảnh trống, một mặt, hai mặt, ảnh tối và che một phần | PASS cho ba ca đếm chuẩn. Hai biến thể cuối đều trả về 1 trên ảnh mẫu NASA |
+| Ngưỡng liên tục, chống phát lặp và trở lại bình thường | PASS bằng chuỗi số đếm và thời điểm giả lập |
+| Reload, gián đoạn, thử lại, tải model thất bại, giải phóng khi chuyển sang nộp bài, responsive 390/1280 | PASS trên Edge với camera giả lập |
+| Hết giờ và forced submission | PASS kiểm tra giải phóng bằng sự kiện vòng đời giả lập. Bộ hồi quy độc lập kiểm tra nghiệp vụ kết thúc lượt |
+| Autosave, heartbeat, anti-cheat, Dashboard WebSocket và khởi động lại Tomcat | PASS bộ hồi quy. Autosave khi AI đang chạy mất 142 ms trong lần đo |
+| Camera qua HTTPS | PASS cho preview trong fixture TLS cục bộ. Chạy toàn bộ bài thi qua HTTPS và dùng camera vật lý: NOT RUN |
+
+Trên 22 khung hình camera giả lập, tốc độ quan sát 3,63 FPS và thời gian suy luận trung bình 13,5 ms. Nhóm tiến trình Edge thử nghiệm dùng 756,9 MiB bộ nhớ private và CPU tương đương 75% một lõi. Số liệu bao gồm trình duyệt cùng bộ dựng hình phần mềm. Độ trễ riêng của năm khung hình ảnh mẫu lần lượt là 11, 17, 5, 6 và 7 ms. Chưa đo đối chứng khi tắt AI hoặc đánh giá độ chính xác trên người dùng thực tế.
+
+Nhật ký cục bộ: target/face-device.log và target/face-regression.log. Phạm vi kết thúc tại tín hiệu DOM cục bộ của 7D.2.

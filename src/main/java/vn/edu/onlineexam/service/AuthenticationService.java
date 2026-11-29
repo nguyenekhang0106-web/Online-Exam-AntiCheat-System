@@ -16,7 +16,7 @@ public final class AuthenticationService {
 
     public static AuthenticationService configured() {
         // Resolve deployment configuration only when a database operation is needed.
-        return new AuthenticationService(new JdbcUnitOfWork(() -> ConnectionFactory.fromEnvironment().open()),new AuthDao());
+        return new AuthenticationService(new JdbcUnitOfWork(ConnectionFactory.lazyFromEnvironment()),new AuthDao());
     }
 
     public AuthUser login(String email,char[] password,String sessionHash) throws SQLException {
@@ -34,13 +34,23 @@ public final class AuthenticationService {
 
     public AuthUser current(String hash) throws SQLException { return current(hash,true); }
 
+    public AuthUser currentReadOnly(String hash) throws SQLException {
+        return jdbc.read(c -> {
+            var active = dao.activeReadOnly(c, hash);
+            if (active == null) return null;
+            var roles = dao.roles(c, active.userId());
+            if (roles.isEmpty()) return null;
+            return new AuthUser(active.userId(), roles);
+        });
+    }
+
     public AuthUser current(String hash,boolean userActivity) throws SQLException {
         return jdbc.transaction(c -> {
             Long id=dao.active(c,hash);
             if (id==null) return null;
             var roles=dao.roles(c,id);
             if (roles.isEmpty()) return null;
-            if(userActivity)dao.touch(c,hash);
+            if (userActivity) dao.touch(c,hash);
             return new AuthUser(id,roles);
         });
     }

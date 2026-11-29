@@ -15,22 +15,22 @@ public final class AttemptDao extends QuestionCatalogDao {
         try(var p=c.prepareStatement("SELECT UTC_TIMESTAMP(3)");var r=p.executeQuery()){r.next();return r.getObject(1,LocalDateTime.class);}
     }
     public Map<String,Object> exam(Connection c,long id)throws SQLException{
-        return one(c,"SELECT id,title,status,policy_snapshot_json->>'$.max_tab_switches' tabs,policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,policy_snapshot_json->>'$.max_fullscreen_exits' exits,policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,policy_snapshot_json->>'$.enforcement.version' policy_version,policy_snapshot_json->>'$.enforcement.enabled' enforced,policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,policy_snapshot_json->>'$.enforcement.penalty_points' penalty,max_attempts,duration_minutes,grading_policy,policy_snapshot_json,shuffle_questions,shuffle_options FROM exams WHERE id=? FOR UPDATE",id);
+        return one(c,"SELECT id,title,status,JSON_VALUE(policy_snapshot_json,'$.webcam.mode') webcam_mode,policy_snapshot_json->>'$.max_tab_switches' tabs,policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,policy_snapshot_json->>'$.max_fullscreen_exits' exits,policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,policy_snapshot_json->>'$.enforcement.version' policy_version,policy_snapshot_json->>'$.enforcement.enabled' enforced,policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,policy_snapshot_json->>'$.enforcement.penalty_points' penalty,max_attempts,duration_minutes,grading_policy,policy_snapshot_json,shuffle_questions,shuffle_options FROM exams WHERE id=? FOR SHARE",id);
     }
     public List<Map<String,Object>> windows(Connection c,long exam,long student)throws SQLException{
-        var personal=rows(c,"SELECT id grant_id,opens_at,closes_at,max_attempts_override,'PERSONAL' scope FROM exam_student_assignments WHERE exam_id=? AND student_id=? FOR UPDATE",exam,student);
+        var personal=rows(c,"SELECT id grant_id,opens_at,closes_at,max_attempts_override,'PERSONAL' scope FROM exam_student_assignments WHERE exam_id=? AND student_id=? FOR SHARE",exam,student);
         personal.addAll(rows(c,"""
             SELECT a.id grant_id,a.opens_at,a.closes_at,a.max_attempts_override,'COURSE' scope FROM exam_course_assignments a
             JOIN course_offerings o ON o.id=a.offering_id JOIN course_enrollments n ON n.offering_id=o.id
             JOIN exams e ON e.id=a.exam_id AND e.subject_id=o.subject_id
-            WHERE a.exam_id=? AND n.student_id=? AND n.status='ENROLLED' AND o.status='ACTIVE' FOR UPDATE
+            WHERE a.exam_id=? AND n.student_id=? AND n.status='ENROLLED' AND o.status='ACTIVE' FOR SHARE
             """,exam,student));
         personal.addAll(rows(c,"""
             SELECT a.id grant_id,a.opens_at,a.closes_at,a.max_attempts_override,'CLASS' scope FROM exam_class_assignments a
             JOIN classes cl ON cl.id=a.class_id JOIN class_students cs ON cs.class_id=cl.id
-            WHERE a.exam_id=? AND cs.student_id=? AND cs.status='ACTIVE' AND cl.status='ACTIVE' FOR UPDATE
+            WHERE a.exam_id=? AND cs.student_id=? AND cs.status='ACTIVE' AND cl.status='ACTIVE' FOR SHARE
             """,exam,student));
-        personal.addAll(rows(c,"SELECT id grant_id,opens_at,closes_at,max_attempts_override,'PUBLIC' scope FROM exam_public_assignments WHERE exam_id=? FOR UPDATE",exam));
+        personal.addAll(rows(c,"SELECT id grant_id,opens_at,closes_at,max_attempts_override,'PUBLIC' scope FROM exam_public_assignments WHERE exam_id=? FOR SHARE",exam));
         return personal;
     }
     public List<Map<String,Object>> previous(Connection c,long exam,long student)throws SQLException{
@@ -41,8 +41,8 @@ public final class AttemptDao extends QuestionCatalogDao {
             SELECT a.*,e.title,e.status exam_status,e.pass_percentage,e.grading_policy,
             e.policy_snapshot_json->>'$.warn_on_focus_loss' monitor_focus,
             e.policy_snapshot_json->>'$.require_fullscreen' monitor_fullscreen,
-            e.policy_snapshot_json->>'$.detect_paste' monitor_paste FROM exam_attempts a JOIN exams e ON e.id=a.exam_id
-            WHERE a.id=? AND a.student_id=? FOR UPDATE
+            JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_face') no_face,JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_seconds') no_seconds,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_faces') many_faces,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_seconds') many_seconds,JSON_VALUE(e.policy_snapshot_json,'$.webcam.mode') webcam_mode,e.policy_snapshot_json->>'$.detect_paste' monitor_paste FROM exam_attempts a JOIN exams e ON e.id=a.exam_id
+            WHERE a.id=? AND a.student_id=? FOR UPDATE OF a FOR SHARE OF e
             """,id,student);
     }
     public long audit(Connection c,Long student,String type,long id,String action)throws SQLException{
@@ -92,18 +92,56 @@ public final class AttemptDao extends QuestionCatalogDao {
             if(!shuffleQuestions)items.sort(Comparator.comparingLong(row->num(row,"fixed_order")));
         }else if(shuffleQuestions)Collections.shuffle(items,RANDOM);
         int order=0;BigDecimal total=BigDecimal.ZERO;
+        if(items.isEmpty())throw new IllegalStateException("Tổng điểm đề chưa hợp lệ.");
+        var versionIds=items.stream().map(i->i.get("question_version_id")).distinct().toList();
+        var optionsByVersion=new HashMap<Long,List<Map<String,Object>>>();
+        String inPlaceholders=String.join(",",Collections.nCopies(versionIds.size(),"?"));
+        for(var opt:rows(c,"SELECT question_version_id,id,CAST(is_correct AS UNSIGNED) correct FROM question_version_options WHERE question_version_id IN ("+inPlaceholders+") ORDER BY question_version_id,display_order",versionIds.toArray())){
+            optionsByVersion.computeIfAbsent(num(opt,"question_version_id"),k->new ArrayList<>()).add(opt);
+        }
+        var preparedOptions=new ArrayList<List<Map<String,Object>>>(items.size());
         for(var item:items){
             if(num(item,"same_subject")!=1 || num(item,"attachment")!=0)throw new IllegalStateException("Nội dung đề chưa đủ điều kiện.");
-            var options=rows(c,"SELECT id,CAST(is_correct AS UNSIGNED) correct FROM question_version_options WHERE question_version_id=? ORDER BY display_order",item.get("question_version_id"));
+            var options=new ArrayList<>(optionsByVersion.getOrDefault(num(item,"question_version_id"),List.of()));
             long correct=options.stream().filter(o->num(o,"correct")==1).count();
             if(options.size()<2 || options.size()>32768 || correct==0 || ("SINGLE_CHOICE".equals(item.get("question_type")) && correct!=1))throw new IllegalStateException("Cấu hình phương án chưa hợp lệ.");
             if(shuffleOptions)Collections.shuffle(options,RANDOM);
-            long aq=insert(c,"INSERT INTO attempt_questions(attempt_id,exam_question_id,display_order,points_snapshot) VALUES(?,?,?,?)",attempt,item.get("id"),++order,item.get("points"));
-            int optionOrder=0;
-            for(var opt:options)update(c,"INSERT INTO attempt_option_orders(attempt_question_id,option_id,display_order) VALUES(?,?,?)",aq,opt.get("id"),optionOrder++);
+            preparedOptions.add(options);
             total=total.add((BigDecimal)item.get("points"));
         }
         if(total.signum()<=0 || total.compareTo(new BigDecimal("9999999.99"))>0)throw new IllegalStateException("Tổng điểm đề chưa hợp lệ.");
+        // Single multi-row INSERT for attempt_questions + single multi-row INSERT for attempt_option_orders
+        var aqSql=new StringBuilder("INSERT INTO attempt_questions(attempt_id,exam_question_id,display_order,points_snapshot) VALUES ");
+        for(int i=0;i<items.size();i++){if(i>0)aqSql.append(',');aqSql.append("(?,?,?,?)");}
+        long[] aqIds=new long[items.size()];
+        try(var ps=c.prepareStatement(aqSql.toString(),Statement.RETURN_GENERATED_KEYS)){
+            int p=1;
+            for(var item:items){
+                ps.setLong(p++,attempt);ps.setObject(p++,item.get("id"));ps.setInt(p++,++order);ps.setObject(p++,item.get("points"));
+            }
+            ps.executeUpdate();
+            try(var keys=ps.getGeneratedKeys()){
+                for(int i=0;i<items.size();i++){
+                    if(!keys.next())throw new SQLException("Missing generated attempt_question key");
+                    aqIds[i]=keys.getLong(1);
+                }
+            }
+        }
+        int totalOptRows=preparedOptions.stream().mapToInt(List::size).sum();
+        if(totalOptRows>0){
+            var optSql=new StringBuilder("INSERT INTO attempt_option_orders(attempt_question_id,option_id,display_order) VALUES ");
+            for(int i=0;i<totalOptRows;i++){if(i>0)optSql.append(',');optSql.append("(?,?,?)");}
+            try(var ps=c.prepareStatement(optSql.toString())){
+                int p=1;
+                for(int i=0;i<items.size();i++){
+                    int optionOrder=0;
+                    for(var opt:preparedOptions.get(i)){
+                        ps.setLong(p++,aqIds[i]);ps.setObject(p++,opt.get("id"));ps.setInt(p++,optionOrder++);
+                    }
+                }
+                ps.executeUpdate();
+            }
+        }
     }
     private static final String ITEMS="""
         FROM attempt_questions aq JOIN exam_attempts a ON a.id=aq.attempt_id
@@ -118,6 +156,14 @@ public final class AttemptDao extends QuestionCatalogDao {
     public List<Map<String,Object>> options(Connection c,long attempt,long question)throws SQLException{
         return rows(c,"SELECT o.id,o.option_content,CAST(ch.option_id IS NOT NULL AS UNSIGNED) selected "+ITEMS+
             " JOIN attempt_option_orders ord ON ord.attempt_question_id=aq.id JOIN question_version_options o ON o.id=ord.option_id AND o.question_version_id=v.id LEFT JOIN attempt_answers ans ON ans.attempt_question_id=aq.id LEFT JOIN attempt_answer_choices ch ON ch.answer_id=ans.id AND ch.option_id=o.id WHERE aq.attempt_id=? AND aq.id=? ORDER BY ord.display_order",attempt,question);
+    }
+    public Map<Long,List<Map<String,Object>>> allOptions(Connection c,long attempt)throws SQLException{
+        var grouped=new HashMap<Long,List<Map<String,Object>>>();
+        for(var row:rows(c,"SELECT aq.id attempt_question_id,o.id,o.option_content,CAST(ch.option_id IS NOT NULL AS UNSIGNED) selected "+ITEMS+
+            " JOIN attempt_option_orders ord ON ord.attempt_question_id=aq.id JOIN question_version_options o ON o.id=ord.option_id AND o.question_version_id=v.id LEFT JOIN attempt_answers ans ON ans.attempt_question_id=aq.id LEFT JOIN attempt_answer_choices ch ON ch.answer_id=ans.id AND ch.option_id=o.id WHERE aq.attempt_id=? ORDER BY aq.display_order,ord.display_order",attempt)){
+            grouped.computeIfAbsent(num(row,"attempt_question_id"),k->new ArrayList<>()).add(row);
+        }
+        return grouped;
     }
     public void save(Connection c,long attempt,long question,Set<Long> choices,LocalDateTime now)throws SQLException{
         update(c,"INSERT INTO attempt_answers(attempt_question_id,last_saved_at) VALUES(?,?) ON DUPLICATE KEY UPDATE last_saved_at=?",question,now,now);
@@ -143,14 +189,29 @@ public final class AttemptDao extends QuestionCatalogDao {
                  WHERE o.question_version_id=v.id AND o.is_correct<>(ch.option_id IS NOT NULL)) AS UNSIGNED) correct
             """+ITEMS+" WHERE aq.attempt_id=?",id);
         BigDecimal max=BigDecimal.ZERO,total=BigDecimal.ZERO;
-        for(var item:items){
-            long keys=num(item,"key_count"),count=num(item,"option_count");
-            if(count<2 || num(item,"snapshot_count")!=count || keys==0 || ("SINGLE_CHOICE".equals(item.get("question_type")) && keys!=1))
-                throw new IllegalStateException("Phiên bản câu hỏi không đủ điều kiện chấm.");
-            boolean correct=num(item,"correct")==1;
-            var points=(BigDecimal)item.get("points_snapshot");var award=correct?points:BigDecimal.ZERO;
-            update(c,"INSERT INTO attempt_answers(attempt_question_id,last_saved_at,graded_at,is_correct,awarded_points) VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE graded_at=?,is_correct=?,awarded_points=?",item.get("id"),now,now,correct,award,now,correct,award);
-            max=max.add(points);total=total.add(award);
+        if(!items.isEmpty()){
+            var ansSql=new StringBuilder("INSERT INTO attempt_answers(attempt_question_id,last_saved_at,graded_at,is_correct,awarded_points) VALUES ");
+            var awards=new ArrayList<Object[]>(items.size());
+            for(int i=0;i<items.size();i++){
+                var item=items.get(i);
+                long keys=num(item,"key_count"),count=num(item,"option_count");
+                if(count<2 || num(item,"snapshot_count")!=count || keys==0 || ("SINGLE_CHOICE".equals(item.get("question_type")) && keys!=1))
+                    throw new IllegalStateException("Phiên bản câu hỏi không đủ điều kiện chấm.");
+                boolean correct=num(item,"correct")==1;
+                var points=(BigDecimal)item.get("points_snapshot");var award=correct?points:BigDecimal.ZERO;
+                max=max.add(points);total=total.add(award);
+                if(i>0)ansSql.append(',');
+                ansSql.append("(?,?,?,?,?)");
+                awards.add(new Object[]{item.get("id"),now,now,correct,award});
+            }
+            ansSql.append(" AS new_ans ON DUPLICATE KEY UPDATE graded_at=new_ans.graded_at,is_correct=new_ans.is_correct,awarded_points=new_ans.awarded_points");
+            try(var ps=c.prepareStatement(ansSql.toString())){
+                int p=1;
+                for(var row:awards){
+                    for(var val:row)ps.setObject(p++,val);
+                }
+                ps.executeUpdate();
+            }
         }
         if(max.signum()<=0)throw new IllegalStateException("Lượt thi thiếu điểm tối đa.");
         var raw=total;

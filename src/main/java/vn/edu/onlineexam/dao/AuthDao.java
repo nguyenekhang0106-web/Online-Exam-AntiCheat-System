@@ -46,8 +46,17 @@ public class AuthDao {
         }
     }
 
+    public record ActiveSession(long userId, boolean staleTouch) {}
+
+    public ActiveSession activeReadOnly(Connection c,String hash) throws SQLException {
+        try (var q=c.prepareStatement("SELECT s.user_id, s.last_seen_at < UTC_TIMESTAMP(3)-INTERVAL 10 SECOND stale FROM login_sessions s JOIN users u ON u.id=s.user_id WHERE s.session_hash=? AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(3) AND s.last_seen_at>UTC_TIMESTAMP(3)-INTERVAL 30 MINUTE AND u.status='ACTIVE'")) {
+            q.setString(1,hash);
+            try (var r=q.executeQuery()) { if (!r.next()) return null; return new ActiveSession(r.getLong(1), r.getBoolean(2)); }
+        }
+    }
+
     public void touch(Connection c,String hash) throws SQLException {
-        try (var q=c.prepareStatement("UPDATE login_sessions SET last_seen_at=UTC_TIMESTAMP(3) WHERE session_hash=?")) {
+        try (var q=c.prepareStatement("UPDATE login_sessions SET last_seen_at=UTC_TIMESTAMP(3) WHERE session_hash=? AND last_seen_at<UTC_TIMESTAMP(3)-INTERVAL 10 SECOND")) {
             q.setString(1,hash); q.executeUpdate();
         }
     }

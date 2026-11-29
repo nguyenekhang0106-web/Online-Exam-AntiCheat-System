@@ -193,6 +193,6 @@ public final class ViolationReviewDao extends QuestionCatalogDao {
                 JOIN exams e ON e.id = a.exam_id
                 JOIN users u ON u.id = a.student_id
                 WHERE a.id = ? AND e.created_by = ?
-                """ + (lock ? " FOR UPDATE OF a,e" : ""), attemptId, ownerId);
+                """ + (lock ? " FOR UPDATE OF a FOR SHARE OF e" : ""), attemptId, ownerId);
     }
 }

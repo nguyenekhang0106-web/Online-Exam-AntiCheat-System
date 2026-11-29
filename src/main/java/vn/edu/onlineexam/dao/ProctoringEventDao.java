@@ -14,7 +14,7 @@ public final class ProctoringEventDao extends QuestionCatalogDao {
             e.policy_snapshot_json->>'$.enforcement.penalty_points' penalty_points,
             e.policy_snapshot_json->>'$.enforcement.enabled' enforcement_enabled,a.status,a.started_at,a.deadline_at,e.policy_snapshot_json->>'$.max_tab_switches' max_tabs,e.policy_snapshot_json->>'$.max_fullscreen_exits' max_exits,e.policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,
             e.policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,e.policy_snapshot_json->>'$.detect_paste' paste_policy
-            FROM exam_attempts a JOIN exams e ON e.id=a.exam_id WHERE a.id=? AND a.student_id=? FOR UPDATE
+            FROM exam_attempts a JOIN exams e ON e.id=a.exam_id WHERE a.id=? AND a.student_id=? FOR UPDATE OF a FOR SHARE OF e
             """,attempt,student);
     }
     public List<Map<String,Object>> previous(Connection c,long attempt,String key)throws SQLException{

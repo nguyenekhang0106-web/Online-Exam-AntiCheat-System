@@ -1,4 +1,6 @@
-import {spawn} from "node:child_process";
+import https from "node:https";
+import {randomUUID} from "node:crypto";
+import {spawnSync,spawn} from "node:child_process";
 import {once} from "node:events";
 import {mkdtemp,readFile,writeFile} from "node:fs/promises";
 import {join} from "node:path";
@@ -11,7 +13,8 @@ const origin=new URL(base);
 if(origin.protocol!=="http:" || origin.hostname!=="127.0.0.1" || !/^jdbc:mysql:\/\/127\.0\.0\.1:13367\/role_test_[\da-f]{32}$/.test(process.env.DB_URL||"")) throw Error("Scratch fixture required");
 const profile=await mkdtemp(join(process.cwd(),"target","attempt-edge-"));
 const edge=spawn(join(process.env["ProgramFiles(x86)"],"Microsoft","Edge","Application","msedge.exe"),[
-    "--headless","--disable-gpu","--disable-extensions","--no-first-run","--remote-debugging-port=0",
+    ...(process.argv.includes("--webcam-device")?["--use-fake-device-for-media-stream"]:[]),
+    "--headless",...(process.argv.includes("--webcam-device")?["--enable-unsafe-swiftshader"]:["--disable-gpu"]),"--disable-extensions","--no-first-run","--remote-debugging-port=0",
     "--remote-debugging-address=127.0.0.1","--user-data-dir="+profile,"about:blank"
 ],{stdio:"ignore",windowsHide:true});
 let ws;
@@ -42,6 +45,183 @@ try{ await (async()=>{
     await until(()=>evaluate("!!document.querySelector('input[type=password]')"),"login form");
     await evaluate("document.querySelector('input[name=email]').value='student@subject.invalid';document.querySelector('input[type=password]').value="+JSON.stringify(password)+";document.querySelector('form').requestSubmit()");
     await until(()=>evaluate("location.pathname.endsWith('/account')"),"student login");
+    }
+    if(process.argv.includes("--webcam-policy")){
+        await navigate("teacher/exams?id="+id);
+        const field="document.querySelector('[name=cameraMode]')";
+        await until(()=>evaluate("!!document.querySelector('.exam-toast') && "+field+"?.value==='OFF'"),"default OFF");
+        for(const mode of ["OPTIONAL","REQUIRED"]){
+            await evaluate("window.previous="+field+";previous.value="+JSON.stringify(mode)+";previous.form.elements.noFace.checked=true;previous.form.elements.manyFaces.checked=true;previous.form.querySelector('button').click()");
+            await until(()=>evaluate(field+"!==window.previous && "+field+"?.value==="+JSON.stringify(mode)),"save mode "+mode);
+        }
+        await evaluate("document.querySelector('button[value=PUBLISHED]').click()");
+        await until(()=>evaluate("!"+field+" && document.querySelector('#anti-cheat')?.textContent.includes('bắt buộc')"),"published policy");
+        console.log("PASS webcam OFF/OPTIONAL/REQUIRED teacher AJAX and publication");return;
+    }
+    if(process.argv.includes("--webcam-device")){
+        await call("Page.addScriptToEvaluateOnNewDocument",{source:`
+            window.workerStats={samples:[],times:[],active:0};
+            const OriginalWorker=window.Worker;
+            window.Worker=class extends OriginalWorker {
+                constructor(url,...args){
+                    super(window.missingModelWorker && String(url).endsWith("/face-worker.js")?window.missingModelWorker:url,...args);
+                    if(!String(url).endsWith("/face-worker.js"))return;
+                    this.faceFixture=true;
+                    workerStats.active++;
+                    this.addEventListener("message",({data})=>{
+                        if(data.type==="count"){workerStats.samples.push(data.ms);workerStats.times.push(performance.now());}
+                    });
+                }
+                terminate(){if(this.faceFixture){this.faceFixture=false;workerStats.active--;}super.terminate();}
+            };
+        `});
+        for(const [attempt,optional] of [[question,false],[correct,true]]){
+            await navigate("student/attempts?action=take&id="+attempt);
+            await until(()=>evaluate("location.search.endsWith('id="+attempt+"') && document.readyState==='complete' && !!document.querySelector('#remaining')"),"dormant paper");
+            await pause(500);
+            const dormant=await evaluate("({panel:!!document.querySelector('[data-webcam]'),active:workerStats.active,source:!!document.querySelector('video')?.srcObject,loaded:performance.getEntriesByType('resource').some(e=>/face-monitor|face-worker|mediapipe/.test(e.name))})");
+            if(dormant.panel!==optional || dormant.active || dormant.source || dormant.loaded)throw Error("dormant policy loaded camera or AI");
+        }
+        await navigate("student/attempts?action=start&exam="+id);
+        const ready="document.querySelector('video')?.videoWidth>0 && !document.querySelector('[data-camera-stop]').hidden";
+        await until(()=>evaluate("document.readyState==='complete' && document.querySelector('button[value=start]')?.disabled"),"preflight");
+        const permission=setting=>call("Browser.setPermission",{permission:{name:"camera"},setting,origin:origin.origin});
+        await permission("denied");
+        await evaluate("document.querySelector('[data-camera-start]').click()");
+        await until(()=>evaluate("document.querySelector('[data-webcam] [role=status]').textContent.includes('Bạn chưa cấp quyền')"),"denied permission");
+        for(const [name,message] of [["NotFoundError","Không tìm thấy"],["NotReadableError","Camera đang bận"]]){
+            await evaluate("window.getCamera ??=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);navigator.mediaDevices.getUserMedia=()=>Promise.reject(new DOMException('fixture',"+JSON.stringify(name)+"));document.querySelector('[data-camera-start]').click()");
+            await until(()=>evaluate("document.querySelector('[data-webcam] [role=status]').textContent.includes("+JSON.stringify(message)+")"),name);
+        }
+        await evaluate("navigator.mediaDevices.getUserMedia=window.getCamera");
+        await permission("granted");
+        await evaluate("document.querySelector('[data-camera-start]').click()");
+        await until(()=>evaluate(ready),"fake preview");
+        await evaluate("document.querySelector('button[value=start]').click()");
+        await until(()=>evaluate("!!document.querySelector('#remaining') && "+ready),"active webcam");
+        try{await until(()=>evaluate("window.workerStats.samples.length>=8"),"real detector on generated camera frames",240);}catch(e){console.log(await evaluate("({state:document.querySelector('#face-state')?.textContent,frames:window.workerStats?.samples.length})"));throw e;}
+        const version=await(await fetch("http://127.0.0.1:"+port+"/json/version")).json();
+        const browserSocket=new WebSocket(version.webSocketDebuggerUrl);
+        await once(browserSocket,"open");
+        async function resources(){
+            const result=once(browserSocket,"message");
+            browserSocket.send(JSON.stringify({id:1,method:"SystemInfo.getProcessInfo"}));
+            const [event]=await result;
+            const processes=JSON.parse(event.data).result.processInfo;
+            const ids=processes.map(p=>Number(p.id)).filter(n=>n>0);
+            const mem=spawnSync("powershell",["-NoProfile","-Command","(Get-Process -Id "+ids.join(",")+" -ErrorAction SilentlyContinue | Measure-Object PrivateMemorySize64 -Sum).Sum"],{encoding:"utf8",windowsHide:true});
+            return {cpu:processes.reduce((total,p)=>total+p.cpuTime,0),ramMiB:Number(mem.stdout.trim())/1048576,time:Date.now()};
+        }
+        try{
+            const before=await resources();
+            await pause(3000);
+            const after=await resources();
+            const latency=await evaluate("({meanMs:workerStats.samples.reduce((a,b)=>a+b,0)/workerStats.samples.length, fps:1000*(workerStats.times.length-1)/(workerStats.times.at(-1)-workerStats.times[0]),frames:workerStats.samples.length})");
+            console.log("Edge synthetic camera metrics", {...latency,cpuCorePercent:(after.cpu-before.cpu)*100000/(after.time-before.time),edgePrivateMiB:after.ramMiB});
+        }finally{browserSocket.close();}
+        await evaluate("window.answerStart=performance.now();document.querySelector('.answer [name=option]').click()");
+        await until(()=>evaluate("document.querySelector('.answer output').textContent==='Đã lưu'"),"autosave with AI");
+        console.log("Observed autosave ms with AI",await evaluate("Math.round(performance.now()-answerStart)"));
+        const sample=await readFile("scripts/fixtures/astronaut.png");
+        const verifyFaces=async function(url,image){
+            const {faceTimeline}=await import(new URL("assets/js/face-monitor.js",url));
+            const t=faceTimeline(5,3);
+            let signals=[];
+            for(let n=0;n<70;n++){
+                const count=n<12?0:n<13?1:n<28?2:n<29?1:n<53?0:1;
+                const signal=t.observe(count,250*n);
+                if(signal)signals.push(signal);
+            }
+            if(signals.join()!=="NORMAL,MULTIPLE_FACES,NORMAL,NO_FACE,NORMAL")throw Error("continuous thresholds");
+            const gap=faceTimeline(1,1);
+            for(const tick of [0,500,2000,2600])if(gap.observe(0,tick))throw Error("stale frames advanced threshold");
+            if(gap.observe(0,3000)!=="NO_FACE" || gap.observe(0,3200)!==undefined)throw Error("threshold debounce");
+            gap.reset();if(gap.observe(0,3500)!==undefined)throw Error("interruption failed to reset");
+            const img=new Image();img.src=image;await img.decode();
+            const worker=new Worker(new URL("assets/js/face-worker.js",url));
+            function exchange(data,transfer=[]){return new Promise((resolve,reject)=>{
+                const timeout=setTimeout(()=>reject(Error("worker timeout")),20000);
+                worker.onerror=()=>{clearTimeout(timeout);reject(Error("worker error"))};
+                worker.onmessage=e=>{clearTimeout(timeout);resolve(e.data)};
+                worker.postMessage(data,transfer);
+            });}
+            try{
+                if((await exchange({type:"init"})).type!=="ready")throw Error("model load");
+                const counts=[],latencies=[];
+                for(const scene of ["blank","single","double","dark","occluded"]){
+                    const canvas=document.createElement("canvas");canvas.width=384;canvas.height=192;
+                    const ctx=canvas.getContext("2d");ctx.fillStyle="#444";ctx.fillRect(0,0,384,192);
+                    if(scene!=="blank")ctx.drawImage(img,145,30,164,164,16,0,192,192);
+                    if(scene==="double")ctx.drawImage(img,145,30,164,164,198,0,182,192);
+                    if(scene==="dark"){ctx.fillStyle="rgba(0,0,0,.8)";ctx.fillRect(0,0,384,192);}
+                    if(scene==="occluded"){ctx.fillStyle="#333";ctx.fillRect(40,115,136,44);}
+                    const bitmap=await createImageBitmap(canvas);
+                    const res=await exchange({type:"frame",time:performance.now(),frame:bitmap},[bitmap]);
+                    counts.push(res.count);latencies.push(Math.round(res.ms));
+                }
+                return {counts,latencies};
+            }finally{worker.terminate();}
+        };
+        const metrics=await evaluate("("+verifyFaces.toString()+")("+JSON.stringify(origin.href)+","+JSON.stringify("data:image/png;base64,"+sample.toString("base64"))+")");
+        console.log("Real detector blank/single/double/dark/occluded",metrics);
+        if(metrics.counts.slice(0,3).join()!=="0,1,2")throw Error("unexpected real model counts");
+        await call("Page.reload");
+        await until(()=>evaluate(ready),"restored stream");
+        for(const width of [390,1280]){
+            await call("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:false});
+            if(!await evaluate("document.documentElement.scrollWidth<=innerWidth && document.querySelector('video').getBoundingClientRect().width<=220"))throw Error("preview layout");
+        }
+        await evaluate("window.cam=document.querySelector('video').srcObject;cam.getVideoTracks()[0].dispatchEvent(new Event('ended'))");
+        await until(()=>evaluate("cam.getTracks().every(t=>t.readyState==='ended') && !document.querySelector('video').srcObject"),"track ended");
+        await evaluate("document.querySelector('[data-camera-start]').click()");
+        await until(()=>evaluate(ready),"restart camera");
+        await until(()=>evaluate("workerStats.active===1"),"single worker after interruption");
+        await evaluate("document.querySelector('[data-camera-stop]').click()");
+        await until(()=>evaluate("workerStats.active===0"),"released worker");
+        const failing=await evaluate("(async()=>{const path=new URL('../assets/js/face-worker.js',location.href);const src=(await(await fetch(path)).text()).replace('self.location.href',JSON.stringify(path.href));const fail='const realFetch=self.fetch.bind(self);self.fetch=(url,...args)=>String(url).includes(\".tflite\")?Promise.reject(TypeError(\"missing fixture model\")):realFetch(url,...args);';return URL.createObjectURL(new Blob([fail,src],{type:'text/javascript'}))})()");
+        await evaluate("window.missingModelWorker="+JSON.stringify(failing)+";document.querySelector('[data-camera-start]').click()");
+        await until(()=>evaluate("document.querySelector('#face-state').textContent.includes('không khả dụng') && workerStats.active===0"),"missing model");
+        await evaluate("URL.revokeObjectURL(window.missingModelWorker);delete window.missingModelWorker;document.querySelector('[data-camera-stop]').click();document.querySelector('[data-camera-start]').click()");
+        await until(()=>evaluate(ready),"camera after model failure");
+        await evaluate("window.cam=document.querySelector('video').srcObject;window.dispatchEvent(new Event('attempt:leaving'))");
+        if(!await evaluate("cam.getAudioTracks().length===0 && cam.getTracks().every(t=>t.readyState==='ended')"))throw Error("camera cleanup");
+        // A disposable loopback TLS origin exercises secure-context camera permission.
+        const pfxPath=join(profile,"fixture.p12"),passphrase=randomUUID();
+        const key=spawnSync(join(process.env.JAVA_HOME,"bin","keytool.exe"),["-genkeypair","-alias","fixture","-keyalg","RSA","-storetype","PKCS12","-keystore",pfxPath,"-storepass",passphrase,"-dname","CN=localhost","-ext","SAN=IP:127.0.0.1,DNS:localhost","-validity","1"],{stdio:"ignore"});
+        if(key.status!==0)throw Error("TLS fixture certificate");
+        for(const terminal of ["forced","timeout"]){
+            await evaluate("document.querySelector('[data-camera-start]').click()");
+            await until(()=>evaluate(ready+" && workerStats.active===1"),"worker before "+terminal);
+            await evaluate("window.terminalCam=document.querySelector('video').srcObject");
+            if(terminal==="forced")await evaluate("window.dispatchEvent(new Event('attempt:contact-ended'))");
+            else await evaluate("document.querySelector('#timeout').dispatchEvent(new Event('submit',{cancelable:true}))");
+            if(!await evaluate("workerStats.active===0 && terminalCam.getTracks().every(t=>t.readyState==='ended')"))throw Error("terminal cleanup "+terminal);
+        }
+        const markup=await evaluate("document.querySelector('[data-webcam]').outerHTML");
+        await evaluate("document.querySelector('[data-camera-start]').click()");
+        await until(()=>evaluate(ready),"camera before submission");
+        await evaluate("window.cam=document.querySelector('video').srcObject;window.addEventListener('pagehide',()=>sessionStorage.setItem('fixtureCameraReleased',String(cam.getTracks().every(t=>t.readyState==='ended'))));document.querySelector('#confirm').click()");
+        await until(()=>evaluate("!!document.querySelector('button[value=submit]') && sessionStorage.getItem('fixtureCameraReleased')==='true'"),"release at confirmation");
+        await evaluate("document.querySelector('button[value=submit]').click()");
+        await until(()=>evaluate("!document.querySelector('button[value=submit]') && !document.querySelector('[data-webcam]')"),"submitted");
+        const module=await readFile("src/main/webapp/assets/js/webcam.js");
+        const tls=https.createServer({pfx:await readFile(pfxPath),passphrase},(req,res)=>{
+            const script=req.url==="/webcam.js";
+            res.setHeader("Content-Type",script?"text/javascript":"text/html;charset=utf-8");
+            res.end(script?module:markup+'<script type="module" src="/webcam.js"></script>');
+        });
+        tls.listen(0,"127.0.0.1");await once(tls,"listening");
+        try{
+            const secure="https://127.0.0.1:"+tls.address().port;
+            await call("Security.setIgnoreCertificateErrors",{ignore:true});
+            await call("Browser.setPermission",{permission:{name:"camera"},setting:"granted",origin:secure});
+            await navigate(secure);
+            await until(()=>evaluate("location.protocol==='https:' && document.readyState==='complete' && !!document.querySelector('[data-camera-start]')"),"TLS page");
+            await evaluate("document.querySelector('[data-camera-start]').click()");
+            await until(()=>evaluate(ready),"TLS video frame");
+        }finally{tls.closeAllConnections();tls.close();}
+        console.log("PASS HTTPS isolated module and simulated absent/busy camera");
+        console.log("PASS Edge synthetic camera: denial, consent, video frame, admission, reload, interruption, cleanup, 390/1280");return;
     }
     async function verifyRejectedWrites(form, versionField, staleValue){
         await evaluate("(()=>{const f="+form+";window.savedVersion=f.elements["+JSON.stringify(versionField)+"].value;f.elements["+JSON.stringify(versionField)+"].value="+JSON.stringify(staleValue)+";f.querySelector('.btn-primary').click()})()");

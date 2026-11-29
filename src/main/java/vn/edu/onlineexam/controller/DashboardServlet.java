@@ -11,7 +11,7 @@ import vn.edu.onlineexam.util.ConnectionFactory;
 
 @WebServlet({"/teacher/proctoring/dashboard/summary","/teacher/proctoring/dashboard/participants","/teacher/proctoring/dashboard/events"})
 public final class DashboardServlet extends HttpServlet {
-    private final DashboardService service=new DashboardService(()->ConnectionFactory.fromEnvironment().open());
+    private final DashboardService service=new DashboardService(ConnectionFactory.lazyFromEnvironment());
     private static String param(HttpServletRequest r,String name,String fallback) {
         return Objects.requireNonNullElse(r.getParameter(name),fallback);
     }
