@@ -3,6 +3,7 @@
   var member = (Membership) request.getAttribute("membership");
   request.setAttribute("pageCrumb", "Vai trò tài khoản");
 %>
+<% boolean partial="crud-form".equals(request.getHeader("X-Partial-Update")); if(!partial){ %>
 <!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -27,6 +28,8 @@
 
 <p class="alert alert-info">Sau khi đổi vai trò, các phiên hiện tại của tài khoản sẽ bị thu hồi và người dùng cần đăng nhập lại.</p>
 
+<% } %>
+<div data-crud-region="membership">
 <div class="role-grid">
 <% for (var role : member.choices()) { %>
   <section class="role-card">
@@ -38,7 +41,7 @@
       <span class="<%=uiBadge(role.code())%>"><%=Html.escape(role.code())%></span>
     </div>
     <% if (UserManagementService.MANAGED_ROLES.contains(role.code())) { %>
-    <form class="stack-form" method="post" action="roles">
+    <form class="stack-form" data-crud-write method="post" action="roles">
       <input type="hidden" name="csrf" value="<%=Html.escape(session.getAttribute("csrf"))%>">
       <input type="hidden" name="id" value="<%=member.id()%>">
       <input type="hidden" name="role" value="<%=Html.escape(role.code())%>">
@@ -52,6 +55,10 @@
 <% } %>
 </div>
 
+</div>
+<% if(!partial){ %>
+<script defer src="<%=request.getContextPath()%>/assets/js/async-form.js"></script>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>
 </html>
+<% } %>

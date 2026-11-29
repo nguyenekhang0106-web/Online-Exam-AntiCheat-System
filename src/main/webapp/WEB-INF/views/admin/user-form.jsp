@@ -6,6 +6,7 @@
   String title=create?"Thêm tài khoản":"Chỉnh sửa tài khoản";
   request.setAttribute("pageCrumb", title);
 %>
+<% boolean partial="crud-form".equals(request.getHeader("X-Partial-Update")); if(!partial){ %>
 <!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -27,8 +28,10 @@
 
 <% if(request.getAttribute("error")!=null){ %><p role="alert"><%=value(request.getAttribute("error"))%></p><% } %>
 
+<% } %>
+<div data-crud-region="profile">
 <div class="card form-card">
-  <form class="stack-form" method="post" action="<%=create?"new":"edit"%>">
+  <form class="stack-form" data-crud-write method="post" action="<%=create?"new":"edit"%>">
     <input type="hidden" name="csrf" value="<%=value(session.getAttribute("csrf"))%>">
     <% if(!create){ %>
       <input type="hidden" name="id" value="<%=value(request.getParameter("id"))%>">
@@ -77,6 +80,10 @@
   </form>
 </div>
 
+</div>
+<% if(!partial){ %>
+<script defer src="<%=request.getContextPath()%>/assets/js/async-form.js"></script>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>
 </html>
+<% } %>

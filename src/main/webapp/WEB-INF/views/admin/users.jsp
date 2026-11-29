@@ -4,6 +4,7 @@
   var q=d.query();
   request.setAttribute("pageCrumb", "Quản lý người dùng");
 %>
+<% boolean partial="crud-form".equals(request.getHeader("X-Partial-Update")); if(!partial){ %>
 <!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -66,6 +67,8 @@
   </form>
 </div>
 
+<% } %>
+<div data-crud-region="directory">
 <div class="results">
   <table>
     <caption><%=d.total()%> tài khoản phù hợp</caption>
@@ -82,7 +85,7 @@
     </thead>
     <tbody>
     <% for(var row:d.rows()) { %>
-      <tr>
+      <tr data-row-key="<%=row.id()%>">
         <td><strong><%=Html.escape(row.code())%></strong></td>
         <td class="cell-main"><%=Html.escape(row.name())%></td>
         <td><%=Html.escape(row.email())%></td>
@@ -103,7 +106,7 @@
             <details class="confirm-box <%=lock?"":"is-positive"%>">
               <summary><%=lock?"Khóa":"Mở khóa"%></summary>
               <div class="confirm-panel">
-                <form method="post" action="users/<%=lock?"lock":"unlock"%>">
+                <form data-crud-write method="post" action="users/<%=lock?"lock":"unlock"%>">
                   <input type="hidden" name="csrf" value="<%=Html.escape(session.getAttribute("csrf"))%>">
                   <input type="hidden" name="id" value="<%=row.id()%>">
                   <input type="hidden" name="version" value="<%=row.version()%>">
@@ -135,6 +138,10 @@
   </nav>
 <% } %>
 
+</div>
+<% if(!partial){ %>
+<script defer src="<%=request.getContextPath()%>/assets/js/async-form.js"></script>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>
 </html>
+<% } %>

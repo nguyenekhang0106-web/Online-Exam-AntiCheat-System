@@ -15,6 +15,10 @@ public final class UserManagementServlet extends HttpServlet {
             new JdbcUnitOfWork(() -> ConnectionFactory.fromEnvironment().open()));
     protected void doGet(HttpServletRequest req,HttpServletResponse res) throws IOException,ServletException {
         res.setHeader("Cache-Control","no-store");
+        if (partial(req)) {
+            String route = req.getServletPath();
+            res.setHeader("X-CRUD-Region", route.endsWith("/roles") ? "membership" : route.endsWith("/users") ? "directory" : "profile");
+        }
         try {
             var actor=(AuthUser)req.getAttribute("authenticatedUser");
             UserManagementService.requireAdmin(actor);
@@ -49,6 +53,10 @@ public final class UserManagementServlet extends HttpServlet {
         catch (IllegalArgumentException invalid) { res.sendError(400,"Tham số tìm kiếm không hợp lệ."); }
         catch (SQLException | IllegalStateException unavailable) { res.sendError(503); }
     }
+    private static boolean partial(HttpServletRequest req) {
+        return "crud-form".equals(req.getHeader("X-Partial-Update"));
+    }
+
     private long id(HttpServletRequest req) {
         try { return Long.parseLong(req.getParameter("id")); }
         catch(NumberFormatException e) { throw new IllegalArgumentException("ID không hợp lệ."); }
@@ -76,12 +84,22 @@ public final class UserManagementServlet extends HttpServlet {
                 try { users.create(actor,p,password,confirm,req.getParameter("role")); }
                 finally { java.util.Arrays.fill(password,'\0'); java.util.Arrays.fill(confirm,'\0'); }
             } else { users.update(actor,id(req),p,req.getParameter("version")); }
+            if (partial(req)) {
+                if (create) res.setHeader("X-CRUD-Location", req.getContextPath()+"/admin/users");
+                res.setStatus(204);
+                return;
+            }
             req.getSession().setAttribute("userSaved",true);
             res.setStatus(303); res.setHeader("Location",req.getContextPath()+"/admin/users");
         } catch (SecurityException e) { res.sendError(403); }
         catch (java.util.NoSuchElementException e) { res.sendError(404); }
         catch (IllegalArgumentException | UserManagementService.Conflict e) {
             res.setStatus(e instanceof UserManagementService.Conflict ? 409 : 400);
+            if (partial(req)) {
+                res.setContentType("text/plain;charset=UTF-8");
+                res.getWriter().print(e.getMessage());
+                return;
+            }
             req.setAttribute("error",e.getMessage()); showForm(req,res);
         } catch (SQLException | IllegalStateException e) { res.sendError(503); }
     }
@@ -97,6 +115,7 @@ public final class UserManagementServlet extends HttpServlet {
             long target = id(req);
             var session = req.getSession(false);
             users.changeRole(actor, (String) session.getAttribute("sessionRef"), target, code, grant);
+            if (partial(req)) { res.setStatus(204); return; }
             session.setAttribute("statusMessage", grant ? "Đã cấp vai trò. Tài khoản cần đăng nhập lại."
                     : "Đã thu hồi vai trò và các phiên đăng nhập.");
             res.setStatus(303);
@@ -119,6 +138,7 @@ public final class UserManagementServlet extends HttpServlet {
             boolean lock=req.getServletPath().endsWith("/lock");
             var actor=(AuthUser)req.getAttribute("authenticatedUser");
             users.changeStatus(actor,id(req),lock,req.getParameter("version"));
+            if (partial(req)) { res.setStatus(204); return; }
             req.getSession().setAttribute("statusMessage",lock?"Đã khóa tài khoản và thu hồi các phiên.":"Đã mở khóa. Người dùng cần đăng nhập lại.");
             var query=new java.util.StringJoiner("&");
             for(String key:java.util.List.of("q","role","status","page","pageSize","sort","direction")) {
