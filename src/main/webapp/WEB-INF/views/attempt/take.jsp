@@ -19,6 +19,7 @@
   </div>
 </div>
 
+<p id="warning-count" aria-live="polite"></p>
 <p id="attempt-warning" class="card" role="status" hidden data-attempt="<%=p.id()%>"></p>
 <section id="monitor" aria-label="Giám sát trình duyệt" data-focus="<%=p.focus()%>" data-fullscreen="<%=p.fullscreen()%>" data-paste="<%=p.paste()%>">
 <p>Bài thi đang ghi nhận tín hiệu trình duyệt. Thao tác sao chép trong phần câu hỏi được ghi nhận; nội dung clipboard không được thu thập.</p>

@@ -12,6 +12,8 @@
             if (document.visibilityState !== 'visible') return;
             const start = performance.now();
             const response = await post('claim', {});
+            const count=response.headers.get('X-Warning-Count'), limit=response.headers.get('X-Warning-Limit');
+            if(count!==null)document.querySelector('#warning-count').textContent='Cảnh báo đã ghi nhận: '+count+(limit?' / '+limit:'');
             if (response.headers.get('X-Attempt-State') === 'FORCED_SUBMITTED') { location.reload(); return; }
             if (response.status !== 200) return;
             const message = await response.text();

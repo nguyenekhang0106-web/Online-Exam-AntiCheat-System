@@ -104,7 +104,7 @@ public final class ExamService {
             boolean teacher="TEACHER".equals(a.role()),draft=teacher && "DRAFT".equals(e.get("status")),published=teacher && "PUBLISHED".equals(e.get("status"));
             return new Detail(e,teacher?questions.items(c,id):List.of(),draft?questions.choices(c,subject,actor,difficulty,bank,topic):List.of(),
                 assignments.schedule(c,id,null),published?assignments.targets(c,subject,actor,Scope.COURSE):List.of(),published?assignments.targets(c,subject,actor,Scope.STUDENT):List.of(),published?assignments.targets(c,subject,actor,Scope.CLASS):List.of(),
-                teacher && (published || "CLOSED".equals(e.get("status")))?exams.transitionBlockReason(c,id):null);
+                draft && exams.used(c,id)?"Đề nháp đã có phân công hoặc lượt thi nên đã khóa chỉnh sửa. Hãy tạo đề nháp mới để áp dụng quy định khác.":teacher && (published || "CLOSED".equals(e.get("status")))?exams.transitionBlockReason(c,id):null);
         });
     }
     public long create(Access a,long subject,Config cfg)throws SQLException{
@@ -117,31 +117,33 @@ public final class ExamService {
         });
     }
     @FunctionalInterface private interface Change {void apply(Connection c,Map<String,Object> e)throws SQLException;}
-    private void change(Access a,long id,long stamp,String state,String action,Change work)throws SQLException{
-        session(a,TEACHER,c->{
+    private long change(Access a,long id,long stamp,String state,String action,Change work)throws SQLException{
+        return session(a,TEACHER,c->{
             var e=owned(c,a,id);
             if(number(e,"stamp")!=stamp || !state.equals(e.get("status")) || (state.equals("DRAFT") && exams.used(c,id)))throw new IllegalStateException();
-            work.apply(c,e);exams.audit(c,a.actor().id(),id,action);
+            work.apply(c,e);long nextStamp=exams.audit(c,a.actor().id(),id,action);
             jdbc.changed(c,Kind.EXAM_UPDATED,id,null);
-            return null;
+            return nextStamp;
         });
     }
-    public void edit(Access a,long id,long stamp,Config cfg)throws SQLException{
-        change(a,id,stamp,"DRAFT","EXAM_EDIT",(c,e)->{
+    public long edit(Access a,long id,long stamp,Config cfg)throws SQLException{
+        return change(a,id,stamp,"DRAFT","EXAM_EDIT",(c,e)->{
             if("RANDOM_PER_ATTEMPT".equals(cfg.mode))validatePool(questions.items(c,id),cfg.count);
             exams.edit(c,id,cfg.title,cfg.duration,cfg.attempts,cfg.pass);
             options(c,id,cfg);
             if(!Objects.equals(e.get("policy_id"),cfg.policy))exams.policy(c,id,a.actor().id(),cfg.policy);
+            if("1".equals(e.get("enforced")) && !exams.supportsWarnings(c,id))
+                throw new SelectionError("Hãy tắt tự động kết thúc trước khi bỏ mẫu hoặc chọn mẫu không tạo cảnh báo.");
         });
     }
     private void options(Connection c,long id,Config cfg)throws SQLException{
         exams.selection(c,id,cfg.mode,cfg.count);
         exams.options(c,id,cfg.instructions,cfg.shuffleQuestions,cfg.shuffleOptions,cfg.scorePolicy,cfg.resultRelease,cfg.answerRelease);
     }
-    public void item(Access a,long id,long stamp,String action,long version,int order,BigDecimal points)throws SQLException{
+    public long item(Access a,long id,long stamp,String action,long version,int order,BigDecimal points)throws SQLException{
         if(!Set.of("add","remove","revise").contains(action) || order<0)throw new IllegalArgumentException();
         decimal(points,new BigDecimal("99999.99"));
-        change(a,id,stamp,"DRAFT","EXAM_ITEM_"+action.toUpperCase(Locale.ROOT),(c,e)->{
+        return change(a,id,stamp,"DRAFT","EXAM_ITEM_"+action.toUpperCase(Locale.ROOT),(c,e)->{
             if(action.equals("remove"))questions.remove(c,id,version);
             else {
                 questions.validate(c,number(e,"subject_id"),a.actor().id(),version);
@@ -149,12 +151,12 @@ public final class ExamService {
             }
         });
     }
-    public void enforcement(Access a,long id,long stamp,boolean enabled,Integer limit,BigDecimal penalty)throws SQLException{
+    public long enforcement(Access a,long id,long stamp,boolean enabled,Integer limit,BigDecimal penalty)throws SQLException{
         if(enabled){
             if(limit==null || limit<1)throw new SelectionError("Tổng số cảnh báo phải là số nguyên dương.");
             decimal(penalty,new BigDecimal("9999999.99"));
         }
-        change(a,id,stamp,"DRAFT","EXAM_ENFORCEMENT",(c,e)->{
+        return change(a,id,stamp,"DRAFT","EXAM_ENFORCEMENT",(c,e)->{
             if(enabled && !exams.supportsWarnings(c,id))throw new SelectionError("Chọn chính sách theo dõi ẩn trang hoặc thoát toàn màn hình trước.");
             if(enabled){
                 var pool=questions.items(c,id);
@@ -168,21 +170,23 @@ public final class ExamService {
             exams.enforcement(c,id,enabled,enabled?limit:null,enabled?penalty:null);
         });
     }
-    public void customizePolicy(Access a,long exam,long stamp,String name,boolean focus,int tabs,
+    public long customizePolicy(Access a,long exam,long stamp,String name,boolean focus,int tabs,
                                 boolean fullscreen,int exits,boolean paste)throws SQLException{
         String label=name.strip();
         if(label.isEmpty() || label.codePointCount(0,label.length())>150 || tabs<0 || exits<0)
             throw new IllegalArgumentException();
-        change(a,exam,stamp,"DRAFT","EXAM_POLICY_CREATE",(c,e)->{
-            if(!(e.get("policy_id") instanceof Number base))throw new IllegalStateException();
+        return change(a,exam,stamp,"DRAFT","EXAM_POLICY_CREATE",(c,e)->{
+            Long base=e.get("policy_id") instanceof Number n?n.longValue():null;
+            if("1".equals(e.get("enforced")) && !focus && !fullscreen)
+                throw new SelectionError("Hãy tắt tự động kết thúc trước khi bỏ cả hai quy tắc tạo cảnh báo.");
             long owner=a.actor().id();
-            long policy=exams.copyPolicy(c,base.longValue(),owner,label,focus,tabs,fullscreen,exits,paste);
+            long policy=exams.copyPolicy(c,base,owner,label,focus,tabs,fullscreen,exits,paste);
             exams.policy(c,exam,owner,policy);
         });
     }
-    public void transition(Access a,long id,long stamp,String next)throws SQLException{
+    public long transition(Access a,long id,long stamp,String next)throws SQLException{
         String from=switch(next){case "PUBLISHED"->"DRAFT";case "CLOSED"->"PUBLISHED";case "ARCHIVED"->"CLOSED";default->throw new IllegalArgumentException();};
-        change(a,id,stamp,from,"EXAM_"+next,(c,e)->{
+        return change(a,id,stamp,from,"EXAM_"+next,(c,e)->{
             if(next.equals("PUBLISHED")){
                 QuestionCatalogDao.lockSubject(c,number(e,"subject_id"),null);
                 validateComposition(c,e,a.actor().id());
@@ -210,12 +214,12 @@ public final class ExamService {
         public final List<Map<String,Object>> conflicts;
         ScheduleWarning(List<Map<String,Object>> conflicts){this.conflicts=conflicts;}
     }
-    public void assign(Access a,long id,long stamp,String action,Scope scope,long target,LocalDateTime opens,LocalDateTime closes,Integer limit,boolean confirmed)throws SQLException{
+    public long assign(Access a,long id,long stamp,String action,Scope scope,long target,LocalDateTime opens,LocalDateTime closes,Integer limit,boolean confirmed)throws SQLException{
         if(!Set.of("assign","reschedule","cancel").contains(action) || target<1 || scope==Scope.PUBLIC && target!=id)throw new IllegalArgumentException();
         if(!action.equals("cancel") && (opens==null || closes==null || !opens.isBefore(closes) || opens.getYear()<1000 || closes.getYear()>9999
                 || opens.getNano()%1000000!=0 || closes.getNano()%1000000!=0))throw new IllegalArgumentException();
         if(limit!=null)positiveShort(limit);
-        change(a,id,stamp,"PUBLISHED","EXAM_"+action.toUpperCase(Locale.ROOT),(c,e)->{
+        return change(a,id,stamp,"PUBLISHED","EXAM_"+action.toUpperCase(Locale.ROOT),(c,e)->{
             if(!action.equals("cancel")){
                 if(e.get("policy_snapshot_json")==null)throw new IllegalStateException();
                 validateComposition(c,e,a.actor().id());

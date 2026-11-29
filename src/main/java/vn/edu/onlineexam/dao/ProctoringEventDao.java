@@ -61,7 +61,7 @@ public final class ProctoringEventDao extends QuestionCatalogDao {
         String sort=f.oldest?" ASC":" DESC";
         var events=rows(c,"SELECT a.status attempt_state,a.raw_score,a.penalty_score,a.total_score,a.trigger_warning_id,(SELECT COUNT(*) FROM proctoring_warnings pw WHERE pw.attempt_id=a.id) warning_count,p.id,p.attempt_id,a.student_id,u.full_name,u.user_code,e.title,p.event_code,p.severity,p.server_received_at,p.client_occurred_at,p.detail_json->>'$.source' source,"+
             """
-            e.policy_snapshot_json->>'$.policy_name' policy_name,
+            JSON_VALUE(e.policy_snapshot_json,'$.policy_name') policy_name,
             e.policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,
             e.policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,
             e.policy_snapshot_json->>'$.detect_paste' paste_policy,

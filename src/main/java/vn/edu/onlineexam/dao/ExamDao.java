@@ -17,10 +17,11 @@ public final class ExamDao extends QuestionCatalogDao {
     public Map<String,Object> exam(Connection c,long id,boolean lock) throws SQLException {
         // Acquire the shared editing lock before reading the latest committed audit stamp.
         if(lock)one(c,"SELECT id FROM exams WHERE id=? FOR UPDATE",id);
-        return one(c,"SELECT e.*,e.policy_snapshot_json->>'$.enforcement.enabled' enforced,e.policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,e.policy_snapshot_json->>'$.enforcement.penalty_points' penalty,s.subject_name,"+STAMP+" AS stamp FROM exams e JOIN subjects s ON s.id=e.subject_id WHERE e.id=?",id);
+        String projection="e.policy_snapshot_json->>'$.warn_on_focus_loss' warn_on_focus_loss,e.policy_snapshot_json->>'$.require_fullscreen' require_fullscreen,e.policy_snapshot_json->>'$.detect_paste' detect_paste,e.policy_snapshot_json->>'$.max_tab_switches' max_tab_switches,e.policy_snapshot_json->>'$.max_fullscreen_exits' max_fullscreen_exits,JSON_VALUE(e.policy_snapshot_json,'$.policy_name') policy_name,";
+        return one(c,"SELECT e.*,"+projection+"e.policy_snapshot_json->>'$.enforcement.enabled' enforced,e.policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,e.policy_snapshot_json->>'$.enforcement.penalty_points' penalty,s.subject_name,"+STAMP+" AS stamp FROM exams e JOIN subjects s ON s.id=e.subject_id WHERE e.id=?",id);
     }
-    public void audit(Connection c,long actor,long exam,String action) throws SQLException {
-        update(c,"INSERT INTO audit_logs(actor_user_id,target_type,target_id,action_code) VALUES(?,'exams',?,?)",actor,exam,action);
+    public long audit(Connection c,long actor,long exam,String action) throws SQLException {
+        return insert(c,"INSERT INTO audit_logs(actor_user_id,target_type,target_id,action_code) VALUES(?,'exams',?,?)",actor,exam,action);
     }
     public boolean used(Connection c,long exam) throws SQLException {
         return exists(c,"SELECT 1 FROM exam_course_assignments WHERE exam_id=? UNION ALL SELECT 1 FROM exam_student_assignments WHERE exam_id=? UNION ALL SELECT 1 FROM exam_public_assignments WHERE exam_id=? UNION ALL SELECT 1 FROM exam_class_assignments WHERE exam_id=? UNION ALL SELECT 1 FROM exam_attempts WHERE exam_id=? LIMIT 1",exam,exam,exam,exam,exam);
@@ -63,9 +64,10 @@ public final class ExamDao extends QuestionCatalogDao {
     public List<Map<String,Object>> policies(Connection c,long owner)throws SQLException{
         return rows(c,"SELECT id,policy_name,warn_on_focus_loss,require_fullscreen,detect_paste,max_tab_switches,max_fullscreen_exits FROM proctoring_policies WHERE created_by=? ORDER BY policy_name,id",owner);
     }
-    public long copyPolicy(Connection c,long base,long owner,String name,boolean focus,int tabs,
+    public long copyPolicy(Connection c,Long base,long owner,String name,boolean focus,int tabs,
                            boolean fullscreen,int exits,boolean paste)throws SQLException{
-        var source=one(c,"SELECT max_parallel_sessions,require_camera FROM proctoring_policies WHERE id=? AND created_by=? FOR UPDATE",base,owner);
+        var source=base==null?Map.of("max_parallel_sessions",1,"require_camera",false):
+                one(c,"SELECT max_parallel_sessions,require_camera FROM proctoring_policies WHERE id=? AND created_by=? FOR UPDATE",base,owner);
         return insert(c,"""
             INSERT INTO proctoring_policies(policy_name,created_by,warn_on_focus_loss,max_tab_switches,
                 require_fullscreen,max_fullscreen_exits,detect_paste,max_parallel_sessions,require_camera)

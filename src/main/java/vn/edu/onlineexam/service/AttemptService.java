@@ -50,12 +50,13 @@ public final class AttemptService {
         return new Context(new Admission((String)e.get("title"),previous,attempts.size(),limit,open,message,enforcementNotice(e)),next,now,end,e,active.size()==1?active.getFirst():Map.of());
     }
     private static String enforcementNotice(Map<String,Object> exam){
-        if(!"1".equals(exam.get("policy_version")))return "";
+        String system="Hệ thống ghi nhận sao chép trong câu hỏi, liên lạc và các phiên thi đồng thời. ";
         var rules=new ArrayList<String>();
         if(policy(exam,"focus_policy"))rules.add("ẩn trang quá "+exam.get("tabs")+" lần");
         if(policy(exam,"fullscreen_policy"))rules.add("thoát toàn màn hình quá "+exam.get("exits")+" lần");
-        if(rules.isEmpty())return "";
-        String notice="Mỗi lần "+String.join(" hoặc ",rules)+" tạo một cảnh báo. ";
+        if(rules.isEmpty())return system+"Đề này không áp dụng cảnh báo chuyển tab hoặc thoát toàn màn hình.";
+        if(!"1".equals(exam.get("policy_version")))return system+"Quy định giám sát theo chính sách cũ: "+String.join(" hoặc ",rules)+".";
+        String notice=system+"Mỗi lần "+String.join(" hoặc ",rules)+" tạo một cảnh báo. ";
         return notice+("1".equals(exam.get("enforced"))?"Đạt "+exam.get("warn_limit")+" cảnh báo sẽ kết thúc lượt, chấm đáp án đã lưu và trừ "+exam.get("penalty")+" điểm (thấp nhất 0).":"Đề chỉ nhắc nhở, bạn được tiếp tục làm bài.");
     }
     public Admission preview(Access a,long exam)throws SQLException{return run(a,true,c->admission(c,exam,a.actor().id()).admission);}
