@@ -2,7 +2,9 @@
 <%
   var r=(Row)request.getAttribute("row");
   request.setAttribute("pageCrumb", "Chi tiết lớp học phần");
+  boolean partial="crud-form".equals(request.getHeader("X-Partial-Update"));
 %>
+<% if(!partial){ %>
 <!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -16,6 +18,8 @@
 <%@ include file="../layout/app-shell-start.jspf" %>
 
 <a class="back-link" href="../offerings">← Danh sách lớp học phần</a>
+<% } %>
+<div data-crud-region="offering-detail">
 <div class="page-header">
   <div class="page-header-info">
     <h1>Lớp học phần #<%=r.id()%></h1>
@@ -30,7 +34,7 @@
     <details class="confirm-box">
       <summary>Đóng lớp học phần</summary>
       <div class="confirm-panel">
-        <form method="post" action="close">
+        <form data-crud-write method="post" action="close">
           <input type="hidden" name="csrf" value="<%=Html.escape(session.getAttribute("csrf"))%>">
           <input type="hidden" name="id" value="<%=r.id()%>">
           <input type="hidden" name="version" value="<%=r.version()%>">
@@ -54,7 +58,9 @@
     <div class="detail-item"><dt>Trạng thái</dt><dd><span class="<%=uiBadge(r.status())%>"><%=Html.escape(r.status())%></span></dd></div>
   </dl>
 </div>
+</div>
 
+<% if(!partial){ %>
 <% var roster=(vn.edu.onlineexam.model.EnrollmentPage)request.getAttribute("roster");
    if(roster!=null){ %>
 <section class="card" id="students">
@@ -85,6 +91,8 @@
   <% } %>
 </section>
 <% } %>
+<script defer src="<%=request.getContextPath()%>/assets/js/async-form.js"></script>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>
 </html>
+<% } %>

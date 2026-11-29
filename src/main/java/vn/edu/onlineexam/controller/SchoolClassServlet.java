@@ -26,9 +26,20 @@ public final class SchoolClassServlet extends HttpServlet {
     private void view(HttpServletRequest req,HttpServletResponse res,String name) throws IOException,ServletException {
         req.getRequestDispatcher("/WEB-INF/views/academic/class-"+name+".jsp").forward(req,res);
     }
+    private static boolean partial(HttpServletRequest req){
+        return "crud-form".equals(req.getHeader("X-Partial-Update"));
+    }
+    private static void plainError(HttpServletResponse res,int status,String message) throws IOException {
+        res.setStatus(status);
+        res.setContentType("text/plain;charset=UTF-8");
+        res.getWriter().print(message==null?"Yêu cầu không hợp lệ.":message);
+    }
     @Override protected void doGet(HttpServletRequest req,HttpServletResponse res) throws IOException,ServletException {
         res.setHeader("Cache-Control","no-store");
         String path=req.getServletPath();
+        if(partial(req) && (path.endsWith("/edit") || path.endsWith("/detail"))){
+            res.setHeader("X-CRUD-Region",path.endsWith("/edit")?"class-form":"class-detail");
+        }
         Scope role=Scope.valueOf(path.split("/")[1].toUpperCase(Locale.ROOT));
         var actor=(AuthUser)req.getAttribute("authenticatedUser");
         try{
@@ -74,6 +85,10 @@ public final class SchoolClassServlet extends HttpServlet {
                 String code=req.getParameter("studentCode");
                 try{service.joinByCode(actor,ref,id,version,code);}
                 catch(IllegalArgumentException | ClassManagementService.Conflict e){
+                    if(partial(req)){
+                        plainError(res,e instanceof ClassManagementService.Conflict?409:400,e.getMessage());
+                        return;
+                    }
                     session.setAttribute("classJoinError:"+id,new String[]{e.getMessage(),code.length()<=30?code:""});
                     session.removeAttribute("classNotice");
                     res.setStatus(303);
@@ -82,13 +97,26 @@ public final class SchoolClassServlet extends HttpServlet {
                 }
             }
             else service.membership(actor,ref,id,version,Long.parseLong(req.getParameter("student")),Objects.requireNonNullElse(req.getParameter("action"),""));
+            if(partial(req)){
+                if(create) res.setHeader("X-CRUD-Location",req.getContextPath()+"/admin/classes/detail?id="+id);
+                res.setStatus(204); return;
+            }
             session.setAttribute("classNotice","Đã lưu thay đổi.");
             res.setStatus(303);res.setHeader("Location",req.getContextPath()+"/admin/classes/detail?id="+id);
         }catch(SecurityException e){res.sendError(403);}
         catch(NoSuchElementException e){res.sendError(404);}
-        catch(NumberFormatException|java.time.format.DateTimeParseException e){res.sendError(400,"ID hoặc phiên bản không hợp lệ.");}
-        catch(IllegalArgumentException e){res.sendError(400,e.getMessage());}
-        catch(ClassManagementService.Conflict e){res.sendError(409,e.getMessage());}
+        catch(NumberFormatException|java.time.format.DateTimeParseException e){
+            if(partial(req)){plainError(res,400,"ID hoặc phiên bản không hợp lệ.");return;}
+            res.sendError(400,"ID hoặc phiên bản không hợp lệ.");
+        }
+        catch(IllegalArgumentException e){
+            if(partial(req)){plainError(res,400,e.getMessage());return;}
+            res.sendError(400,e.getMessage());
+        }
+        catch(ClassManagementService.Conflict e){
+            if(partial(req)){plainError(res,409,e.getMessage());return;}
+            res.sendError(409,e.getMessage());
+        }
         catch(SQLException|IllegalStateException e){res.sendError(503);}
     }
 }

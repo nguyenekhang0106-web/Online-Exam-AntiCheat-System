@@ -117,6 +117,259 @@ try{ await (async()=>{
         console.log("PASS UX.3 Edge create, filtered lock/unlock, two profile edits, grant/revoke and 390/1280");
         return;
     }
+    if(process.argv.includes("--academic-ui")){
+        const form="document.querySelector('form[data-crud-write]')";
+        async function open(path){await navigate(path);await until(()=>evaluate("!!document.querySelector('.exam-toast') && location.pathname.endsWith("+JSON.stringify(path.split("?")[0])+")"),path);}
+        // 1. Subjects: create (with HTML chars for XSS check), edit 390/1280, conflict, offline, recovery, archive blocked on referenced subject, archive clean subject
+        await open("admin/subjects/new");
+        await evaluate("(()=>{const f="+form+";f.elements.code.value='UXSUB4';f.elements.name.value='<b>Môn UX4</b> & kiểm thử';f.elements.description.value='Mô tả ban đầu';f.requestSubmit(f.querySelector('button'))})()");
+        await until(()=>evaluate("location.pathname.endsWith('/admin/subjects/detail') && document.querySelector('h1')?.textContent==='<b>Môn UX4</b> & kiểm thử'"),"subject created");
+        if(await evaluate("!!document.querySelector('h1 b')"))throw Error("XSS in subject name");
+        const subjectId=await evaluate("new URL(location.href).searchParams.get('id')");
+        await open("admin/subjects/edit?id="+subjectId);
+        for(const width of [390,1280]){
+            await call("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:false});
+            await markEditor(form);
+            const v=await evaluate(form+".elements.version.value");
+            await evaluate("(()=>{const f="+form+";window.started=performance.timeOrigin;f.elements.description.value='Mô tả UX4 "+width+"';const b=f.querySelector('.btn-primary');b.click();b.click()})()");
+            await until(()=>evaluate(form+".elements.version.value!=="+JSON.stringify(v)),"subject edit "+width);
+            if(!await evaluate("window.started===performance.timeOrigin && document.documentElement.scrollWidth<=innerWidth"))throw Error("subject layout/navigation");
+            await checkEditor(form,"UX.4 subject "+width);
+        }
+        await verifyRejectedWrites(form,"version","2000-01-01T00:00:00");
+        await open("admin/subjects/edit?id="+subjectId);
+        await until(()=>evaluate("!document.querySelector('.exam-feedback')"),"reopen subject edit");
+        await verifyFragmentRecovery(form,"f.elements.description.value='Mô tả UX4 recovery'");
+        // Referenced subject id=1 cannot be archived -> inline 409, no reload
+        await open("admin/subjects/detail?id=1");
+        await evaluate("(()=>{window.started=performance.timeOrigin;const f="+form+";f.closest('details').open=true;f.querySelector('button').click()})()");
+        await until(()=>evaluate("document.querySelector('.exam-feedback')?.textContent.includes('lớp học phần')"),"referenced subject 409");
+        if(!await evaluate("window.started===performance.timeOrigin"))throw Error("referenced subject reloaded");
+        // Unreferenced subject archived in place
+        await open("admin/subjects/detail?id="+subjectId);
+        await evaluate("(()=>{window.started=performance.timeOrigin;const f="+form+";f.closest('details').open=true;f.querySelector('button').click()})()");
+        await until(()=>evaluate("document.querySelector('.page-header')?.textContent.includes('ARCHIVED') && !document.querySelector('form[action=archive]')"),"subject archived in place");
+        if(!await evaluate("window.started===performance.timeOrigin"))throw Error("subject archive reloaded");
+
+        // 2. Topics: create parent + child, edit in place (stamp, double click, 409, recovery)
+        await open("admin/topics/new");
+        await evaluate("(()=>{const f="+form+";f.elements.subject.value='1';f.elements.subject.dispatchEvent(new Event('change'));f.elements.code.value='UXT_P';f.elements.name.value='Chủ đề cha UX4';f.elements.order.value='1';f.requestSubmit(f.querySelector('.btn-primary'))})()");
+        await until(()=>evaluate("location.pathname.endsWith('/admin/topics/detail')"),"parent topic created");
+        const topicId=await evaluate("new URL(location.href).searchParams.get('id')");
+        await open("admin/topics/edit?id="+topicId);
+        await markEditor(form);
+        const oldStamp=await evaluate(form+".elements.stamp.value");
+        await evaluate("(()=>{const f="+form+";window.started=performance.timeOrigin;f.elements.name.value='Chủ đề cha UX4 sửa';f.elements.order.value='2';const b=f.querySelector('.btn-primary');b.click();b.click()})()");
+        await until(()=>evaluate(form+".elements.stamp.value!=="+JSON.stringify(oldStamp)),"topic updated");
+        if(!await evaluate("window.started===performance.timeOrigin"))throw Error("topic edit navigated");
+        await checkEditor(form,"UX.4 topic 1280");
+        await verifyRejectedWrites(form,"stamp","-1");
+        await open("admin/topics/edit?id="+topicId);
+        await verifyFragmentRecovery(form,"f.elements.name.value='Chủ đề cha UX4 phục hồi'");
+
+        // 3. Classes & class_students: create, edit 390/1280, join invalid code inline error, join valid student preserving filter draft, leave -> rejoin in place preserving scroll/focus/filter, archive class in place
+        await open("admin/classes/new");
+        await evaluate("(()=>{const f="+form+";f.elements.code.value='UXCLS4';f.elements.name.value='Lớp hành chính UX4';f.elements.year.value='2026-2027';f.requestSubmit(f.querySelector('.btn-primary'))})()");
+        await until(()=>evaluate("location.pathname.endsWith('/admin/classes/detail') && document.querySelector('h1')?.textContent==='Lớp hành chính UX4'"),"class created");
+        const classId=await evaluate("new URL(location.href).searchParams.get('id')");
+        await open("admin/classes/edit?id="+classId);
+        for(const width of [390,1280]){
+            await call("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:false});
+            await markEditor(form);
+            const v=await evaluate(form+".elements.version.value");
+            await evaluate("window.started=performance.timeOrigin;"+form+".elements.name.value='Lớp UX4 "+width+"';"+form+".querySelector('.btn-primary').click()");
+            await until(()=>evaluate(form+".elements.version.value!=="+JSON.stringify(v)),"class edit "+width);
+            if(!await evaluate("window.started===performance.timeOrigin && document.documentElement.scrollWidth<=innerWidth"))throw Error("class edit layout/nav");
+            await checkEditor(form,"UX.4 class "+width);
+        }
+        await open("admin/classes/detail?id="+classId);
+        await evaluate("window.started=performance.timeOrigin;document.querySelector('#filters input[name=q]').value='giữ bộ lọc dở'");
+        // Invalid student code shows inline feedback without reload and preserves typed code
+        await evaluate("(()=>{const f=document.querySelector('form[data-form-key=class-join]');f.elements.studentCode.value='NO_SUCH_SV';f.requestSubmit(f.querySelector('button'))})()");
+        await until(()=>evaluate("!!document.querySelector('form[data-form-key=class-join] .exam-feedback')"),"invalid student code feedback");
+        if(!await evaluate("window.started===performance.timeOrigin && document.querySelector('#filters input[name=q]').value==='giữ bộ lọc dở' && document.querySelector('#student-code').value==='NO_SUCH_SV'"))throw Error("join error lost draft/filter");
+        // Valid student join updates roster in place and keeps filter input untouched
+        await evaluate("(()=>{const f=document.querySelector('form[data-form-key=class-join]');f.elements.studentCode.value='UX_SV4';f.requestSubmit(f.querySelector('button'))})()");
+        await until(()=>evaluate("document.querySelector('.class-roster')?.textContent.includes('UX_SV4')"),"student joined in place");
+        if(!await evaluate("window.started===performance.timeOrigin && document.querySelector('#filters input[name=q]').value==='giữ bộ lọc dở'"))throw Error("join lost filter");
+        // Leave -> rejoin in place with row focus & scroll check
+        for(const nextAction of ["rejoin","leave"]){
+            const rowBtn="document.querySelector('tr[data-row-key] form button')";
+            await evaluate("(()=>{const b="+rowBtn+";b.scrollIntoView({block:'center'});b.focus({preventScroll:true});window.rowTop=b.getBoundingClientRect().top;window.rowStart=performance.now();window.rowReq=performance.getEntriesByType('resource').length;b.click()})()");
+            await until(()=>evaluate(rowBtn+"?.value==="+JSON.stringify(nextAction)),"membership "+nextAction);
+            const m=await evaluate("(()=>{const b="+rowBtn+";return {deltaPx:Math.round(b.getBoundingClientRect().top-rowTop),focused:document.activeElement===b,ms:Math.round(performance.now()-rowStart),requests:performance.getEntriesByType('resource').length-rowReq,filter:document.querySelector('#filters input[name=q]').value}})()");
+            console.log("METRIC UX.4 membership->"+nextAction,m);
+            if(!m.focused || Math.abs(m.deltaPx)>3 || m.filter!=='giữ bộ lọc dở' || !await evaluate("window.started===performance.timeOrigin"))throw Error("membership scroll/focus/filter");
+        }
+        // Archive class in place -> hides join form, updates header badge to ARCHIVED, keeps filter draft
+        await evaluate("(()=>{const f=document.querySelector('form[action=archive]');f.closest('details').open=true;f.querySelector('button').click()})()");
+        await until(()=>evaluate("document.querySelector('[data-crud-part=header]')?.textContent.includes('ARCHIVED') && !document.querySelector('form[data-form-key=class-join]')"),"class archived in place");
+        if(!await evaluate("window.started===performance.timeOrigin && document.querySelector('#filters input[name=q]').value==='giữ bộ lọc dở'"))throw Error("class archive lost filter/nav");
+
+        // 4. Offerings & teacher reassignment & close
+        await open("admin/offerings/new");
+        await evaluate("(()=>{const f="+form+";f.elements.subject.value='1';f.elements.schoolClass.value='1';f.elements.year.value='2026-2027';f.elements.semester.value='2';f.elements.teacher.value='2';f.requestSubmit(f.querySelector('.btn-primary'))})()");
+        await until(()=>evaluate("location.pathname.endsWith('/admin/offerings/detail')"),"offering created");
+        const offeringId=await evaluate("new URL(location.href).searchParams.get('id')");
+        await open("admin/offerings/edit?id="+offeringId);
+        await markEditor(form);
+        const offVer=await evaluate(form+".elements.version.value");
+        await evaluate("window.started=performance.timeOrigin;"+form+".elements.teacher.value='2';"+form+".querySelector('.btn-primary').click()");
+        await until(()=>evaluate(form+".elements.version.value!=="+JSON.stringify(offVer)),"offering reassigned");
+        if(!await evaluate("window.started===performance.timeOrigin"))throw Error("offering edit navigated");
+        await checkEditor(form,"UX.4 offering 1280");
+        await verifyRejectedWrites(form,"version","999999");
+
+        // 5. Enrollments: create, duplicate 409 inline, withdraw in place, then close offering in place
+        await open("admin/enrollments/new");
+        await evaluate("(()=>{const f="+form+";f.elements.offering.value="+JSON.stringify(offeringId)+";f.elements.student.value='3';f.requestSubmit(f.querySelector('.btn-primary'))})()");
+        await until(()=>evaluate("location.pathname.endsWith('/admin/enrollments/detail') && document.body.textContent.includes('ENROLLED')"),"enrollment created");
+        const enrollUrl=await evaluate("location.href");
+        await open("admin/enrollments/new");
+        await evaluate("(()=>{window.started=performance.timeOrigin;const f="+form+";f.elements.offering.value="+JSON.stringify(offeringId)+";f.elements.student.value='3';f.requestSubmit(f.querySelector('.btn-primary'))})()");
+        await until(()=>evaluate("document.querySelector('.exam-feedback')?.textContent.includes('đã có ghi danh')"),"duplicate enrollment 409");
+        if(!await evaluate("window.started===performance.timeOrigin"))throw Error("duplicate enrollment navigated");
+        await navigate(enrollUrl);
+        await until(()=>evaluate("!!document.querySelector('.exam-toast') && !!document.querySelector('[formaction=withdraw]')"),"enrollment detail");
+        await evaluate("window.started=performance.timeOrigin;document.querySelector('[formaction=withdraw]').click()");
+        await until(()=>evaluate("document.querySelector('[data-crud-region=enrollment-detail]')?.textContent.includes('WITHDRAWN') && !document.querySelector('[formaction=withdraw]')"),"enrollment withdrawn in place");
+        if(!await evaluate("window.started===performance.timeOrigin"))throw Error("withdraw navigated");
+
+        // Close offering in place
+        await open("admin/offerings/detail?id="+offeringId);
+        await evaluate("(()=>{window.started=performance.timeOrigin;const f=document.querySelector('form[action=close]');f.closest('details').open=true;f.querySelector('button').click()})()");
+        await until(()=>evaluate("document.querySelector('[data-crud-region=offering-detail]')?.textContent.includes('CLOSED') && !document.querySelector('form[action=close]')"),"offering closed in place");
+        if(!await evaluate("window.started===performance.timeOrigin"))throw Error("offering close navigated");
+
+        // Verify expired session redirect on academic edit form
+        await open("admin/subjects/edit?id=1");
+        await verifyExpiredSession(form);
+        console.log("PASS UX.4 Edge subjects, topics, classes/members, offerings, enrollments in-place CRUD, 409, recovery, 390/1280 and session expiry");
+        return;
+    }
+    if(process.argv.includes("--ux5-ui")){
+        const detailPath="teacher/proctoring/reviews/detail?attempt="+id;
+        await navigate(detailPath);
+        await until(()=>evaluate("!!document.querySelector('.exam-toast') && document.querySelectorAll('.event-card.pending').length===5"),"ux5 review detail");
+        const ids=await evaluate("[...document.querySelectorAll('.event-card.pending')].map(el=>el.id)");
+        const card=i=>"document.getElementById("+JSON.stringify(ids[i])+")";
+
+        // 1. Client-side inline validation (aria-invalid + feedback + error toast) & Escape dismiss
+        await evaluate(`(()=>{const c=${card(0)};c.querySelector('details').open=true;c.querySelector('button[type=submit]').click()})()`);
+        await until(()=>evaluate(`${card(0)}.querySelector('select[name=decision]')?.getAttribute('aria-invalid')==='true' && !!${card(0)}.querySelector('.exam-feedback[data-validation=true]') && document.querySelector('.exam-toast')?.classList.contains('is-error')`),"inline validation");
+        await evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+        if(!await evaluate("document.querySelector('.exam-toast').hidden===true"))throw Error("Escape did not dismiss toast");
+        await evaluate(`(()=>{const s=${card(0)}.querySelector('select[name=decision]');s.value='VALID_EVENT';s.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+        await until(()=>evaluate(`!${card(0)}.querySelector('[aria-invalid]') && !${card(0)}.querySelector('.exam-feedback')`),"validation cleared");
+
+        // 2. Open sibling <details> + unsaved draft, observe loading state, prevent double submit, preserve scroll/focus & XSS escape
+        await evaluate(`(()=>{
+            const c1=${card(1)};c1.querySelector('details').open=true;
+            c1.querySelector('select[name=decision]').value='WARNING';
+            c1.querySelector('textarea[name=reason]').value='Bản nháp sự kiện 2 chưa lưu';
+            const c0=${card(0)};c0.scrollIntoView({block:'center'});
+            c0.querySelector('textarea[name=reason]').value='<b>Xác nhận UX5</b> & ghi chú';
+            window.started=performance.timeOrigin;
+            window.rowTop=c0.getBoundingClientRect().top;
+            window.reqStart=performance.getEntriesByType('resource').length;
+            window.t0=performance.now();
+            window.ux5Posts=0;window.loadingObserved=false;
+            window.realFetch=window.fetch.bind(window);
+            window.fetch=async (u,o)=>{
+                if(o?.method?.toLowerCase()==='post'){
+                    window.ux5Posts++;
+                    const f=c0.querySelector('form');
+                    const b=f.querySelector('button[type=submit]');
+                    if(f.getAttribute('aria-busy')==='true' && b.dataset.loading==='true') window.loadingObserved=true;
+                    await new Promise(r=>setTimeout(r,150));
+                }
+                return window.realFetch(u,o);
+            };
+            const btn=c0.querySelector('button[type=submit]');
+            btn.focus({preventScroll:true});btn.click();btn.click();
+        })()`);
+        await until(()=>evaluate(`${card(0)}?.classList.contains('reviewed')`),"event 1 reviewed");
+        await evaluate("window.fetch=window.realFetch");
+        const m1=await evaluate(`(()=>{
+            const c0=${card(0)},c1=${card(1)},t=document.querySelector('.exam-toast');
+            return {
+                sameDoc:window.started===performance.timeOrigin,
+                posts:window.ux5Posts,
+                loading:window.loadingObserved,
+                toastTone:t.classList.contains('is-success') && !t.hidden,
+                escaped:c0.querySelector('.review-history')?.textContent.includes('<b>Xác nhận UX5</b> & ghi chú') && !c0.querySelector('.review-history b'),
+                focused:document.activeElement===c0,
+                deltaPx:Math.round(c0.getBoundingClientRect().top-window.rowTop),
+                ms:Math.round(performance.now()-window.t0),
+                requests:performance.getEntriesByType('resource').length-window.reqStart,
+                siblingOpen:c1.querySelector('details')?.open===true,
+                siblingDecision:c1.querySelector('select[name=decision]')?.value,
+                siblingDraft:c1.querySelector('textarea[name=reason]')?.value
+            };
+        })()`);
+        console.log("METRIC UX.5 review-detail 1280",m1);
+        if(!m1.sameDoc || m1.posts!==1 || !m1.loading || !m1.toastTone || !m1.escaped || !m1.focused || Math.abs(m1.deltaPx)>3
+            || !m1.siblingOpen || m1.siblingDecision!=='WARNING' || m1.siblingDraft!=='Bản nháp sự kiện 2 chưa lưu')
+            throw Error("UX.5 review-detail 1280 check failed: "+JSON.stringify(m1));
+
+        // 3. Responsive 390px review in-place & 1280px check
+        await call("Emulation.setDeviceMetricsOverride",{width:390,height:900,deviceScaleFactor:1,mobile:false});
+        if(!await evaluate("document.documentElement.scrollWidth<=innerWidth"))throw Error("review-detail 390 overflow before");
+        await evaluate(`(()=>{const c1=${card(1)};window.t390=performance.now();window.req390=performance.getEntriesByType('resource').length;c1.querySelector('button[type=submit]').click()})()`);
+        await until(()=>evaluate(`${card(1)}?.classList.contains('reviewed')`),"event 2 reviewed 390");
+        const m390=await evaluate("({sameDoc:window.started===performance.timeOrigin,overflow:document.documentElement.scrollWidth>innerWidth,ms:Math.round(performance.now()-window.t390),requests:performance.getEntriesByType('resource').length-window.req390})");
+        console.log("METRIC UX.5 review-detail 390",m390);
+        if(!m390.sameDoc || m390.overflow)throw Error("UX.5 review-detail 390 failed");
+        await call("Emulation.setDeviceMetricsOverride",{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+        if(!await evaluate("document.documentElement.scrollWidth<=innerWidth"))throw Error("review-detail 1280 overflow");
+
+        // 4. 409 conflict with text/plain message + warning toast on stale review form (event 3)
+        await evaluate(`(async()=>{
+            const f=${card(2)}.querySelector('form');
+            const data=new URLSearchParams(new FormData(f));
+            data.set('decision','VALID_EVENT');data.set('reason','concurrent tab');
+            const r=await fetch(f.getAttribute('action'),{method:'POST',headers:{'X-Partial-Update':'crud-form'},body:data});
+            if(r.status!==204)throw Error('seed conflict '+r.status);
+            ${card(2)}.querySelector('details').open=true;
+            f.elements.decision.value='FALSE_POSITIVE';
+            f.querySelector('button[type=submit]').click();
+        })()`);
+        await until(()=>evaluate(`${card(2)}.querySelector('.exam-feedback.is-warning')?.textContent.includes('đã được xem xét') && document.querySelector('.exam-toast')?.classList.contains('is-warning') && !!${card(2)}.querySelector('.exam-feedback a')`),"review 409 warning");
+        if(!await evaluate("window.started===performance.timeOrigin"))throw Error("review 409 navigated");
+
+        // 5. Committed POST + failed GET fragment recovery (event 4)
+        await navigate(detailPath);
+        await until(()=>evaluate("!!document.querySelector('.exam-toast') && document.querySelectorAll('.event-card.pending').length===2"),"reopen review detail");
+        await evaluate(`(()=>{
+            const c3=${card(3)};c3.querySelector('details').open=true;
+            c3.querySelector('select[name=decision]').value='VALID_EVENT';
+            window.origFetch=window.fetch.bind(window);window.ux5Writes=0;
+            window.fetch=(u,o)=>{if(o?.method?.toUpperCase()==='POST'){window.ux5Writes++;return window.origFetch(u,o);}return Promise.reject(TypeError('offline get'));};
+            c3.querySelector('button[type=submit]').click();
+        })()`);
+        await until(()=>evaluate(`${card(3)}.querySelector('.exam-feedback.is-warning button') && document.querySelector('.exam-toast')?.classList.contains('is-warning')`),"review committed GET fail");
+        await evaluate(`window.fetch=window.origFetch;${card(3)}.querySelector('.exam-feedback button').click()`);
+        await until(()=>evaluate(`${card(3)}?.classList.contains('reviewed') && document.querySelector('.exam-toast')?.classList.contains('is-success')`),"review GET recovery");
+        if(!await evaluate("window.ux5Writes===1"))throw Error("review GET recovery retried POST");
+
+        // 6. Expired session redirect on event 5
+        await call("Network.clearBrowserCookies");
+        await evaluate(`(()=>{const c4=${card(4)};c4.querySelector('details').open=true;c4.querySelector('select[name=decision]').value='VALID_EVENT';c4.querySelector('button[type=submit]').click()})()`);
+        await until(()=>evaluate("location.pathname.endsWith('/login')"),"review expired session");
+        console.log("PASS UX.5 Edge review-detail partial update, validation, Escape, 3-tone toast, loading, dirty/open preservation, 409, GET recovery, 390/1280 and session expiry");
+        return;
+    }
+    if(process.argv.includes("--ux5-admin")){
+        await navigate("admin/users/roles?id=1");
+        await until(()=>evaluate("!!document.querySelector('.exam-toast') && !!document.querySelector('input[name=confirm]')"),"admin roles page");
+        await evaluate("(()=>{window.started=performance.timeOrigin;const f=document.querySelector('input[name=confirm]').form;f.elements.confirm.checked=true;f.querySelector('button').click()})()");
+        await until(()=>evaluate("!!document.querySelector('.exam-feedback.is-warning') && document.querySelector('.exam-toast')?.classList.contains('is-warning')"),"last admin 409 warning");
+        const msg=await evaluate("document.querySelector('.exam-feedback').textContent");
+        if(!await evaluate("window.started===performance.timeOrigin") || msg.includes("Phiên bản hoặc trạng thái đã thay đổi"))
+            throw Error("Expected detailed text/plain 409 message on changeRole, got: "+msg);
+        console.log("PASS UX.5 Edge admin changeRole text/plain 409 + warning toast:",msg.trim());
+        return;
+    }
     if(process.argv.includes("--catalog-ui")){
         const form="document.querySelector('form[data-crud-write]')";
         async function open(path){await navigate(path);await until(()=>evaluate("!!document.querySelector('.exam-toast') && !!"+form+" && location.pathname.endsWith("+JSON.stringify(path.split("?")[0])+")"),path);}

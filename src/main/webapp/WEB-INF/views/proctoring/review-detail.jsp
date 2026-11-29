@@ -1,28 +1,5 @@
 <%@ page pageEncoding="UTF-8" contentType="text/html; charset=UTF-8"
     import="java.util.*,vn.edu.onlineexam.service.ReviewService.AttemptDetail,vn.edu.onlineexam.dao.ProctoringEventDao,vn.edu.onlineexam.service.ProctoringService,static vn.edu.onlineexam.util.Html.escape" %>
-<!doctype html>
-<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Chi tiết xem xét lượt thi | Online Exam</title>
-<link rel="stylesheet" href="<%=request.getContextPath()%>/assets/css/app.css">
-<style>
-.detail-section { margin-bottom:24px }
-.detail-section h2 { border-bottom:2px solid var(--primary,#675bd3); padding-bottom:6px; margin-bottom:12px }
-.event-card { border-inline-start:4px solid var(--primary,#675bd3); margin-bottom:10px; padding:12px; overflow-wrap:anywhere }
-.event-card.reviewed { border-color:#27ae60 }
-.event-card.pending { border-color:#e74c3c }
-.review-form { margin-top:10px; padding:10px; background:#f9f9fb; border-radius:6px }
-.review-form label { display:block; margin-bottom:8px }
-.review-form select, .review-form textarea { width:100%; max-width:400px }
-.review-form textarea { height:80px; resize:vertical }
-.review-history { margin-top:8px; padding:8px; background:#f4f4f8; border-radius:4px }
-.meta-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:8px 16px }
-.meta-grid dt { font-weight:600; font-size:0.85em; color:#666 }
-.meta-grid dd { margin:0 0 8px }
-.saved-msg { background:#27ae60; color:#fff; padding:8px 16px; border-radius:4px; margin-bottom:12px }
-.warning-card { border-inline-start:4px solid #e67e22; margin-bottom:10px; padding:12px }
-</style></head><body>
-<% request.setAttribute("pageCrumb","Chi tiết xem xét"); %>
-<%@ include file="../layout/app-shell-start.jspf" %>
 <%
     var detail = (AttemptDetail) request.getAttribute("detail");
     var attempt = detail.attempt();
@@ -32,6 +9,7 @@
     int eventPage=(Integer)request.getAttribute("eventPage");
     boolean isTeacher = "TEACHER".equals(request.getAttribute("roleLabel"));
     String ctx = request.getContextPath();
+    boolean partial = "crud-form".equals(request.getHeader("X-Partial-Update"));
 
     // Build a set of event IDs that already have reviews
     var reviewedEventIds = new java.util.HashSet<Long>();
@@ -40,9 +18,33 @@
         if (eid != null) reviewedEventIds.add(((Number) eid).longValue());
     }
 %>
+<% if (!partial) { %>
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chi tiết xem xét lượt thi | Online Exam</title>
+<link rel="stylesheet" href="<%=ctx%>/assets/css/app.css">
+<style>
+.detail-section { margin-bottom:24px }
+.detail-section h2 { border-bottom:2px solid var(--primary,#675bd3); padding-bottom:6px; margin-bottom:12px }
+.event-card { border-inline-start:4px solid var(--primary,#675bd3); margin-bottom:10px; padding:12px; overflow-wrap:anywhere }
+.event-card.reviewed { border-color:#27ae60 }
+.event-card.pending { border-color:#e74c3c }
+.review-form { margin-top:10px; padding:10px; background:#f9f9fb; border-radius:6px }
+.review-form label { display:block; margin-bottom:8px }
+.review-form select, .review-form textarea { width:100%; max-width:400px; box-sizing:border-box }
+.review-form textarea { height:80px; resize:vertical }
+.review-history { margin-top:8px; padding:8px; background:#f4f4f8; border-radius:4px; overflow-wrap:anywhere }
+.meta-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr)); gap:8px 16px }
+.meta-grid dt { font-weight:600; font-size:0.85em; color:#666 }
+.meta-grid dd { margin:0 0 8px }
+.saved-msg { background:#27ae60; color:#fff; padding:8px 16px; border-radius:4px; margin-bottom:12px }
+.warning-card { border-inline-start:4px solid #e67e22; margin-bottom:10px; padding:12px }
+</style></head><body>
+<% request.setAttribute("pageCrumb","Chi tiết xem xét"); %>
+<%@ include file="../layout/app-shell-start.jspf" %>
 
 <% if (request.getParameter("saved") != null) { %>
-<div class="saved-msg">Quyết định review đã được lưu thành công.</div>
+<div class="saved-msg" role="status">Quyết định review đã được lưu thành công.</div>
 <% } %>
 
 <div class="page-header">
@@ -82,7 +84,9 @@
 <% } %>
 </div>
 <% } %>
+<% } %>
 
+<div data-crud-region="review-detail">
 <%-- ═══ Events ═══ --%>
 <div class="detail-section">
 <h2>Sự kiện giám sát (<%=detail.eventCount()%>)</h2>
@@ -96,7 +100,7 @@
     long count=(Long)event.get("observations");
     String assessment=(String)event.get("assessment");
 %>
-<div id="event-<%=eid%>" class="event-card card <%=alreadyReviewed ? "reviewed" : "pending"%>">
+<div id="event-<%=eid%>" data-row-key="event-<%=eid%>" tabindex="-1" class="event-card card <%=alreadyReviewed ? "reviewed" : "pending"%>">
 <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
 <span class="badge badge-purple"><%=escape(code)%></span>
 <span class="badge"><%=escape(event.get("severity"))%></span>
@@ -115,7 +119,7 @@
 
 <% if (!alreadyReviewed && isTeacher) { %>
 <details class="review-form"><summary>Ghi nhận quyết định cho sự kiện #<%=eid%></summary>
-<form method="post" action="<%=ctx%>/teacher/proctoring/reviews/submit">
+<form data-crud-write method="post" action="<%=ctx%>/teacher/proctoring/reviews/submit">
 <input type="hidden" name="csrf" value="<%=escape(session.getAttribute("csrf"))%>">
 <input type="hidden" name="attempt" value="<%=aid%>">
 <input type="hidden" name="event" value="<%=eid%>">
@@ -166,6 +170,10 @@
 </div>
 <% } %>
 </div>
+</div>
 
+<% if (!partial) { %>
+<script defer src="<%=ctx%>/assets/js/async-form.js"></script>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body></html>
+<% } %>

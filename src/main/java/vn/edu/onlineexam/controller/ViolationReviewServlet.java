@@ -31,6 +31,21 @@ public final class ViolationReviewServlet extends HttpServlet {
 
     // ── Helpers ──
 
+    private static boolean partial(HttpServletRequest req) {
+        return "crud-form".equals(req.getHeader("X-Partial-Update"));
+    }
+
+    private static void writeError(HttpServletRequest req, HttpServletResponse res, int status, String message)
+            throws IOException {
+        if (partial(req) && message != null && !message.isBlank()) {
+            res.setStatus(status);
+            res.setContentType("text/plain;charset=UTF-8");
+            res.getWriter().print(message);
+            return;
+        }
+        res.sendError(status);
+    }
+
     private static String blank(HttpServletRequest r, String key) {
         String v = r.getParameter(key);
         return v == null || v.isBlank() ? null : v;
@@ -105,6 +120,7 @@ public final class ViolationReviewServlet extends HttpServlet {
 
     private void doGetDetail(HttpServletRequest req, HttpServletResponse res)
             throws ServletException, IOException, SQLException {
+        if (partial(req)) res.setHeader("X-CRUD-Region", "review-detail");
         Long attemptId = longParam(req, "attempt");
         if (attemptId == null) throw new IllegalArgumentException();
 
@@ -148,14 +164,18 @@ public final class ViolationReviewServlet extends HttpServlet {
             var access = ProctoringEventServlet.access(req);
             service.submitReview(access, attemptId, eventId, decision, reason);
 
+            if (partial(req)) {
+                res.setStatus(204);
+                return;
+            }
             // PRG: redirect back to detail
             res.sendRedirect(req.getContextPath() + "/teacher/proctoring/reviews/detail?attempt="
                     + attemptId + "&saved=1");
 
         } catch (ReviewService.Conflict e) {
-            res.sendError(409);
+            writeError(req, res, 409, e.getMessage());
         } catch (IllegalArgumentException e) {
-            res.sendError(400);
+            writeError(req, res, 400, e.getMessage() != null ? e.getMessage() : "Dữ liệu xem xét chưa hợp lệ.");
         } catch (SecurityException e) {
             res.sendError(403);
         } catch (NoSuchElementException e) {

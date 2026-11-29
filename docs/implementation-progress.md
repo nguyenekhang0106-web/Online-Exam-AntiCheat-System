@@ -710,3 +710,66 @@ Mỗi số độ trễ là một mẫu cục bộ, có cả thời gian công c�
 **UX.3 — COMPLETED.** PASS hồi quy quyền ADMIN, CSRF, hiển thị tên có ký tự HTML, khóa/mở khóa, thu hồi phiên, thu hồi quyền đồng thời, audit và rollback. Bộ hồi quy đầy đủ cũng PASS sau khi tăng thời gian bộ thử Edge chờ Java chuẩn bị fixture buộc nộp bài. Các log của lần nghiệm thu nằm ở `target/ux-final-ui.log`, `target/ux-rerun-catalog.log` và `target/ux-rerun-full.log`.
 
 **Giới hạn đo.** Tạo mới, xem chi tiết và duyệt kết quả tìm kiếm có chuyển trang chủ đích. Các phép đo độ trễ và vị trí ở trên chỉ áp dụng cho hai form đã nêu. NOT RUN kiểm thử tải nhiều người dùng trên môi trường triển khai thực tế.
+
+## UX.4 — Quản lý danh mục và tổ chức đào tạo (29/11/2026)
+
+Nhánh `feature/exam-proctoring`, kế thừa nền tảng `assets/js/async-form.js` (`X-Partial-Update: crud-form`) của UX.1–UX.3. Đã rà soát toàn bộ mã nguồn và chỉ triển khai cho các danh mục/tổ chức đào tạo thực sự tồn tại (môn học, chủ đề, lớp hành chính và thành viên lớp, lớp học phần và phân công giảng viên, ghi danh). Bảng/module `khoa` và `ngành` chưa có trong schema V1–V11 hay mã nguồn Java nên không tự sinh mới.
+
+**Thay đổi chính**
+
+- `assets/js/async-form.js`, `assets/js/ui.js`: hỗ trợ cập nhật nhiều mảnh cùng vùng qua `data-crud-part` (giữ nguyên form lọc `class-filters.jspf` bên ngoài), mở rộng `formKey` (`data-form-key`, `student`, `offering`, `event`) để tránh trùng khóa khi bảo toàn bản nháp, cải thiện khôi phục focus hàng theo `data-row-key`, và gắn lại `select[data-topic-parent]` khi có sự kiện `crud:updated`.
+- `QuestionCatalogServlet.java`, `question/form.jsp`, `question/detail.jsp`: mở `data-crud-write` và `text/plain` 400/409 cho module `topics`.
+- `SubjectManagementServlet.java`, `academic/subject-form.jsp`, `academic/subject-detail.jsp`: tạo mới điều hướng (`X-CRUD-Location`), sửa và lưu trữ môn học tại chỗ, giữ nguyên kiểm tra `409` khi môn đang được tham chiếu.
+- `SchoolClassServlet.java`, `academic/class-form.jsp`, `academic/class-detail.jsp`: tạo mới điều hướng, sửa lớp tại chỗ; màn chi tiết lớp chia 3 mảnh (`header`, `join`, `roster`) để thêm sinh viên theo mã, rời lớp, quay lại lớp và lưu trữ lớp tại chỗ mà không làm mất bộ lọc/từ khóa đang nhập.
+- `OfferingManagementServlet.java`, `academic/offering-form.jsp`, `academic/offering-detail.jsp`: tạo mới điều hướng, sửa/phân công lại giảng viên và đóng lớp học phần tại chỗ (giữ nguyên bảng danh sách sinh viên).
+- `EnrollmentServlet.java`, `academic/enrollment-form.jsp`, `academic/enrollment-detail.jsp`: tạo mới điều hướng, báo lỗi trùng ghi danh `409` tại chỗ, thu hồi/hoàn tất tại chỗ và giữ nguyên bảo vệ khi học phần đã phân công đề thi hoặc sinh viên đã có lượt thi.
+- Kiểm thử: bổ sung `--academic-ui` trong `scripts/verify-attempt-browser.mjs` và xác minh MySQL/audit/RBAC/CSRF trong `scripts/VerifyAttempts.java`.
+
+**UX.4 — COMPLETED, 29/11/2026.** Build Maven `clean package` PASS (`BUILD SUCCESS`, Java release 21). Cả hai lần chạy độc lập `scripts/verify-enforcement.ps1 -ExamUiOnly` (Edge 390/1280, Tomcat 10.1, MySQL 9.6 cô lập) và `scripts/verify-enforcement.ps1 -CatalogRegression` (`target/ux4-catalog.log`) đều kết thúc với **exit code 0**.
+
+| Thao tác UX.4 đo trên Edge (`target/ux5-ui.log`) | Rộng | Độ trễ | Request | Navigation | Lệch neo | Focus |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Sửa môn học (`subject`) | 390 / 1280 px | 137 / 136 ms | 2 | 0 | 0 px | Giữ |
+| Sửa chủ đề (`topic`) | 1280 px | 142 ms | 2 | 0 | 0 px | Giữ |
+| Sửa lớp hành chính (`class`) | 390 / 1280 px | 132 / 134 ms | 2 | 0 | 0 px | Giữ |
+| Thành viên lớp (`leave` / `rejoin`, giữ bộ lọc nhập dở) | 1280 px | 138 / 138 ms | 2 | 0 | 0 px | Giữ |
+| Phân công lại lớp học phần (`offering`) | 1280 px | 134 ms | 2 | 0 | 0 px | Giữ |
+
+| Hạng mục kiểm thử UX.4 | Kết quả |
+| --- | --- |
+| CRUD tại chỗ, XSS escaping, bấm đúp, `409` tham chiếu/trùng ghi danh/version cũ, phục hồi GET, hết phiên | PASS trên Edge + MySQL cô lập (`--academic-ui`). |
+| Tính bền MySQL, audit logs (`SUBJECT_*`, `CLASS_*`, `OFFERING_*`, `WITHDRAWN`), RBAC (STUDENT/TEACHER 403), CSRF partial 403 | PASS (`VerifyAttempts.java`). |
+| Hồi quy backend toàn bộ danh mục, ràng buộc khóa ngoại, bảo vệ đề đã công bố & phân công thi | PASS (`-CatalogRegression`: `VerifyRoles`, `VerifySubjects`, `VerifyOfferings`, `VerifyEnrollments`, `VerifyClasses`, `VerifyQuestionCatalog`). |
+
+## UX.5 — Chuẩn hóa UX toàn hệ thống (29/11/2026)
+
+Audit toàn bộ `<form>` và `<script>` trên mọi JSP của ADMIN, TEACHER và STUDENT. Phát hiện 1 màn hình nghiệp vụ còn reload PRG toàn trang không cần thiết (`proctoring/review-detail.jsp`), 2 nhánh trả lỗi HTML thay vì `text/plain` ở `UserManagementServlet.java` (`changeRole`, `changeStatus`), thiếu style loading cho `form[data-crud-write][aria-busy=true]`, toast chỉ dùng 1 màu chung chưa phân biệt thành công/cảnh báo/lỗi, thiếu `aria-invalid` cho client-side validation, `ui.js` chưa gắn lại `select[name='mode']` sau partial update đề thi, và 1 file JS utility trùng lặp không còn tham chiếu (`assets/js/exam-scroll.js`).
+
+**Thay đổi chính**
+
+- `ViolationReviewServlet.java` & `WEB-INF/views/proctoring/review-detail.jsp`: chuyển gửi quyết định review sang `X-Partial-Update: crud-form` (`X-CRUD-Region: review-detail`, `204`, `text/plain` 400/409), gắn `data-row-key="event-<id>"` và `tabindex="-1"` để giữ vị trí cuộn/focus trên thẻ sự kiện vừa review đồng thời bảo toàn `<details open>` và bản nháp của các sự kiện khác; giữ nguyên PRG `302` (`&saved=1`) khi tắt JavaScript.
+- `UserManagementServlet.java`: bổ sung `writeError(...)` trả `text/plain;charset=UTF-8` cho `400`/`409` ở `changeRole` và `changeStatus` khi gọi partial.
+- `assets/js/async-form.js` & `assets/css/app.css`: chuẩn hóa toast 3 trạng thái (`.is-success` tự ẩn sau 4,5 giây + dừng khi hover/focus, `.is-warning`, `.is-error`, đóng bằng `Escape`, `role="status"`/`role="alert"`), `.exam-feedback` / `.exam-feedback.is-warning`, loading state thống nhất cho cả `data-exam-write` và `data-crud-write` (`aria-busy="true"`, `data-loading="true"`, không gây layout shift), client-side inline validation (`aria-invalid="true"` + `.exam-feedback[data-validation="true"]`), khôi phục focus/cuộn cho hàng có `tabindex="-1"`, và phát sự kiện `crud:updated` ở cả luồng đề thi.
+- `assets/js/ui.js`: tách `initModeSelects()` chạy cùng `initTopicParents()` trên sự kiện `crud:updated`.
+- Xóa `assets/js/exam-scroll.js` (không còn tham chiếu ở bất kỳ file nào).
+- Kiểm thử: bổ sung `--ux5-ui` và `--ux5-admin` trong `scripts/verify-attempt-browser.mjs`; bổ sung xác minh DB/audit/RBAC/CSRF/PRG fallback và đồng bộ cửa sổ `LoginLimit` 5 phút cho bước đăng nhập thứ 11 trong `scripts/VerifyAttempts.java` (không thay đổi giới hạn bảo mật production trong `AuthenticationService.java`).
+
+**UX.5 — COMPLETED, 29/11/2026.** Toàn bộ 3 tổ hợp kiểm thử sau build cuối (`target/online-exam.war`, Java release 21, `node --check` PASS) đều kết thúc với **exit code 0**:
+
+- `target/ux5-ui.log` (`scripts/verify-enforcement.ps1 -ExamUiOnly`): PASS toàn bộ UX.1, UX.2, UX.3, UX.4 và UX.5.
+- `target/ux5-catalog.log` (`scripts/verify-enforcement.ps1 -CatalogRegression`): PASS toàn bộ 6 suite hồi quy tài khoản và danh mục.
+- `target/ux5-full.log` (`scripts/verify-enforcement.ps1`): PASS toàn bộ hồi quy hệ thống 7A–7E.5, UX.1, Real-time Dashboard 7F.1–7F.3C, WebSocket reload/logout, khởi động lại Tomcat và 10/10 bố cục Edge 390/1280 px.
+
+| Thao tác UX.5 đo trên Edge (`target/ux5-ui.log`) | Rộng | Độ trễ | Request | Navigation | Lệch neo | Focus / Bảo toàn |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Lưu quyết định review sự kiện 1 (bấm đúp + delay 150 ms) | 1280 px | 260 ms | 2 (1 POST) | 0 | 0 px | Giữ focus thẻ sự kiện 1; giữ nguyên `<details open>` + `WARNING` + bản nháp sự kiện 2; `aria-busy` & `data-loading` quan sát đúng; XSS escaped |
+| Lưu quyết định review sự kiện 2 | 390 px | 134 ms | 2 | 0 | không tràn ngang | Giữ nguyên document, 0 overflow |
+| Thu hồi quyền ADMIN cuối (`admin/users/roles?id=1`) | 1280 px | — | 1 POST (`409`) | 0 | — | Hiển thị đúng `text/plain` (`Không thể thu hồi quyền ADMIN hoạt động cuối cùng.`) + `.exam-feedback.is-warning` + `.exam-toast.is-warning` |
+
+| Hạng mục kiểm thử UX.5 & hồi quy | Kết quả |
+| --- | --- |
+| Inline validation (`aria-invalid`, `.exam-feedback[data-validation]`), đóng toast bằng `Escape`, toast 3 trạng thái, loading state | PASS (`--ux5-ui`). |
+| `409` review trùng (`text/plain` + warning toast), phục hồi GET sau commit (`Đồng bộ lại`, 1 POST), hết phiên về `/login`, non-partial PRG `302` fallback, RBAC/CSRF (STUDENT/ADMIN 403, CSRF sai 403) | PASS (`--ux5-ui`, `VerifyAttempts.java`). |
+| Hồi quy UX.1–UX.4 (đề thi, ngân hàng/câu hỏi, người dùng, môn/chủ đề/lớp/học phần/ghi danh) | PASS (`target/ux5-ui.log`, `target/ux5-catalog.log`). |
+| Hồi quy Anti-Cheat 7A–7E.5 (autosave, heartbeat, cảnh báo, fullscreen, xác nhận nộp), Real-time Dashboard 7F.3C, Tomcat restart, 10/10 bố cục Edge 390/1280 px | PASS (`target/ux5-full.log`). |
+| **NOT RUN** | Kiểm thử tải nhiều người dùng đồng thời trên môi trường triển khai thật, kiểm thử trực tiếp trên `online_exam_dev`, kiểm thử screen-reader phần mềm (NVDA/JAWS) ngoài kiểm tra thuộc tính ARIA/keyboard tự động, và các hạng mục 7F.4 / webcam / AI (ngoài phạm vi UX.4–UX.5). |

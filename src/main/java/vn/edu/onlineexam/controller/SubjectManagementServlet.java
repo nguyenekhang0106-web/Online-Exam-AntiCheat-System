@@ -24,9 +24,20 @@ public final class SubjectManagementServlet extends HttpServlet {
     private static void view(HttpServletRequest req,HttpServletResponse res,String name) throws ServletException,IOException {
         req.getRequestDispatcher("/WEB-INF/views/academic/"+name+".jsp").forward(req,res);
     }
+    private static boolean partial(HttpServletRequest req){
+        return "crud-form".equals(req.getHeader("X-Partial-Update"));
+    }
+    private static void plainError(HttpServletResponse res,int status,String message) throws IOException {
+        res.setStatus(status);
+        res.setContentType("text/plain;charset=UTF-8");
+        res.getWriter().print(message==null?"Yêu cầu không hợp lệ.":message);
+    }
     @Override protected void doGet(HttpServletRequest req,HttpServletResponse res) throws IOException,ServletException {
         res.setHeader("Cache-Control","no-store");
         String path=req.getServletPath();
+        if(partial(req) && (path.endsWith("/edit") || path.endsWith("/detail"))){
+            res.setHeader("X-CRUD-Region",path.endsWith("/edit")?"subject-form":"subject-detail");
+        }
         var actor=(AuthUser)req.getAttribute("authenticatedUser");
         Scope scope=Scope.valueOf(path.split("/")[1].toUpperCase(Locale.ROOT));
         try {
@@ -74,14 +85,20 @@ public final class SubjectManagementServlet extends HttpServlet {
                 catch(java.time.format.DateTimeParseException e){throw new IllegalArgumentException("Phiên bản không hợp lệ.");}
                 subjects.change(actor,ref,id,version,in,archive);
             }
+            if(partial(req)){
+                if(create) res.setHeader("X-CRUD-Location",req.getContextPath()+"/admin/subjects/detail?id="+id);
+                res.setStatus(204); return;
+            }
             req.getSession(false).setAttribute("subjectNotice",create?"Đã tạo môn học.":archive?"Đã lưu trữ môn học.":"Đã cập nhật môn học.");
             res.setStatus(303); res.setHeader("Location",req.getContextPath()+"/admin/subjects/detail?id="+id);
         } catch(SecurityException e){res.sendError(403);}
         catch(NoSuchElementException e){res.sendError(404);}
         catch(IllegalArgumentException | SubjectManagementService.Conflict e){
             int status=e instanceof SubjectManagementService.Conflict?409:400;
+            String msg=e instanceof NumberFormatException?"ID không hợp lệ.":e.getMessage();
+            if(partial(req)){plainError(res,status,msg);return;}
             if(archive){res.sendError(status,e.getMessage());return;}
-            res.setStatus(status); req.setAttribute("error",e instanceof NumberFormatException?"ID không hợp lệ.":e.getMessage());
+            res.setStatus(status); req.setAttribute("error",msg);
             view(req,res,"subject-form");
         } catch(SQLException | IllegalStateException e){res.sendError(503);}
     }

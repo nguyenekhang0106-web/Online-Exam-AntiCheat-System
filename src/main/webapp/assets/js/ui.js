@@ -15,9 +15,12 @@
     document.addEventListener("keydown", e => {
         if (e.key === "Escape") setOpen(false);
     });
+})();
 
-    // Sync selection mode & question count visual hint on exam config forms
+function initModeSelects() {
     for (const modeSelect of document.querySelectorAll("select[name='mode']")) {
+        if (modeSelect.dataset.modeBound) continue;
+        modeSelect.dataset.modeBound = "1";
         const form = modeSelect.closest("form");
         const countInput = form ? form.querySelector("input[name='count']") : null;
         if (!countInput) continue;
@@ -29,19 +32,31 @@
         modeSelect.addEventListener("change", sync);
         sync();
     }
-})();
-
-for (const parent of document.querySelectorAll("select[data-topic-parent]")) {
-    const subject = parent.form.elements.namedItem("subject");
-    const syncParentChoices = () => {
-        for (const option of parent.querySelectorAll("option[data-subject]")) {
-            const matches = option.dataset.subject === subject.value;
-            option.hidden = !matches;
-            option.disabled = !matches;
-            if (!matches && option.selected) parent.value = "";
-        }
-        parent.disabled = !subject.value;
-    };
-    subject.addEventListener("change", syncParentChoices);
-    syncParentChoices();
 }
+
+function initTopicParents() {
+    for (const parent of document.querySelectorAll("select[data-topic-parent]")) {
+        if (parent.dataset.topicBound) continue;
+        parent.dataset.topicBound = "1";
+        const subject = parent.form?.elements.namedItem("subject");
+        if (!subject) continue;
+        const syncParentChoices = () => {
+            for (const option of parent.querySelectorAll("option[data-subject]")) {
+                const matches = option.dataset.subject === subject.value;
+                option.hidden = !matches;
+                option.disabled = !matches;
+                if (!matches && option.selected) parent.value = "";
+            }
+            parent.disabled = !subject.value;
+        };
+        subject.addEventListener("change", syncParentChoices);
+        syncParentChoices();
+    }
+}
+
+initModeSelects();
+initTopicParents();
+document.addEventListener("crud:updated", () => {
+    initModeSelects();
+    initTopicParents();
+});

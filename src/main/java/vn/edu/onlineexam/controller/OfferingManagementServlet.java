@@ -22,9 +22,20 @@ public final class OfferingManagementServlet extends HttpServlet {
     private void view(HttpServletRequest req,HttpServletResponse res,String name) throws ServletException,IOException {
         req.getRequestDispatcher("/WEB-INF/views/academic/offering-"+name+".jsp").forward(req,res);
     }
+    private static boolean partial(HttpServletRequest req){
+        return "crud-form".equals(req.getHeader("X-Partial-Update"));
+    }
+    private static void plainError(HttpServletResponse res,int status,String message) throws IOException {
+        res.setStatus(status);
+        res.setContentType("text/plain;charset=UTF-8");
+        res.getWriter().print(message==null?"Yêu cầu không hợp lệ.":message);
+    }
     @Override protected void doGet(HttpServletRequest req,HttpServletResponse res) throws IOException,ServletException {
         res.setHeader("Cache-Control","no-store");
         String path=req.getServletPath();
+        if(partial(req) && (path.endsWith("/edit") || path.endsWith("/detail"))){
+            res.setHeader("X-CRUD-Region",path.endsWith("/edit")?"offering-form":"offering-detail");
+        }
         var role=Scope.valueOf(path.split("/")[1].toUpperCase(Locale.ROOT));
         var actor=(AuthUser)req.getAttribute("authenticatedUser");
         try {
@@ -68,13 +79,26 @@ public final class OfferingManagementServlet extends HttpServlet {
                 id=number(req,"id");
                 service.change(actor,ref,id,number(req,"version"),close?0:number(req,"teacher"),close);
             }
+            if(partial(req)){
+                if(create) res.setHeader("X-CRUD-Location",req.getContextPath()+"/admin/offerings/detail?id="+id);
+                res.setStatus(204); return;
+            }
             session.setAttribute("offeringNotice",create?"Đã tạo lớp học phần.":close?"Đã đóng lớp học phần.":"Đã cập nhật phân công.");
             res.setStatus(303);res.setHeader("Location",req.getContextPath()+"/admin/offerings/detail?id="+id);
         }catch(SecurityException e){res.sendError(403);}
         catch(NoSuchElementException e){res.sendError(404);}
-        catch(NumberFormatException e){res.sendError(400,"Thiếu hoặc sai định dạng ID.");}
-        catch(IllegalArgumentException e){res.sendError(400,e.getMessage());}
-        catch(OfferingManagementService.Conflict e){res.sendError(409,e.getMessage());}
+        catch(NumberFormatException e){
+            if(partial(req)){plainError(res,400,"Thiếu hoặc sai định dạng ID.");return;}
+            res.sendError(400,"Thiếu hoặc sai định dạng ID.");
+        }
+        catch(IllegalArgumentException e){
+            if(partial(req)){plainError(res,400,e.getMessage());return;}
+            res.sendError(400,e.getMessage());
+        }
+        catch(OfferingManagementService.Conflict e){
+            if(partial(req)){plainError(res,409,e.getMessage());return;}
+            res.sendError(409,e.getMessage());
+        }
         catch(SQLException | IllegalStateException e){res.sendError(503);}
     }
 }

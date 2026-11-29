@@ -20,8 +20,9 @@
   <div class="page-header-info"><h1>Ghi danh sinh viên</h1></div>
 </div>
 
+<div data-crud-region="enrollment-form">
 <div class="card form-card">
-  <form method="post" action="new" class="subject-form">
+  <form data-crud-write method="post" action="new" class="subject-form">
     <input type="hidden" name="csrf" value="<%=Html.escape(session.getAttribute("csrf"))%>">
     <label>Lớp học phần *
       <select name="offering" required>
@@ -41,7 +42,9 @@
     </div>
   </form>
 </div>
+</div>
 
+<script defer src="<%=request.getContextPath()%>/assets/js/async-form.js"></script>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>
 </html>

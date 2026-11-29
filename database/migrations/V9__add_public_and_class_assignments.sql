@@ -39,3 +39,4 @@ CREATE TABLE exam_class_assignments (
     CONSTRAINT ck_exam_class_assignments_1 CHECK (closes_at > opens_at),
     CONSTRAINT ck_exam_class_assignments_2 CHECK (max_attempts_override IS NULL OR max_attempts_override >= 1)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+    

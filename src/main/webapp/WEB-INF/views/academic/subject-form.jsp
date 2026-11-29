@@ -5,7 +5,9 @@
   Input in=(Input)request.getAttribute("input"); if(in==null) in=new Input("","","");
   String title=create?"Thêm môn học":"Sửa môn học";
   request.setAttribute("pageCrumb", title);
+  boolean partial="crud-form".equals(request.getHeader("X-Partial-Update"));
 %>
+<% if(!partial){ %>
 <!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -26,9 +28,11 @@
 </div>
 
 <% if(request.getAttribute("error")!=null){ %><p role="alert"><%=Html.escape(request.getAttribute("error"))%></p><% } %>
+<% } %>
 
+<div data-crud-region="subject-form">
 <div class="card form-card">
-  <form class="subject-form" method="post" action="<%=create?"new":"edit"%>">
+  <form class="subject-form" data-crud-write method="post" action="<%=create?"new":"edit"%>">
     <input type="hidden" name="csrf" value="<%=Html.escape(session.getAttribute("csrf"))%>">
     <% if(!create){ %>
       <input type="hidden" name="id" value="<%=Html.escape(request.getParameter("id"))%>">
@@ -51,7 +55,11 @@
     </div>
   </form>
 </div>
+</div>
 
+<% if(!partial){ %>
+<script defer src="<%=request.getContextPath()%>/assets/js/async-form.js"></script>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>
 </html>
+<% } %>

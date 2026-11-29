@@ -20,9 +20,20 @@ public final class EnrollmentServlet extends HttpServlet {
     private void view(HttpServletRequest req,HttpServletResponse res,String name) throws ServletException,IOException {
         req.getRequestDispatcher("/WEB-INF/views/academic/enrollment-"+name+".jsp").forward(req,res);
     }
+    private static boolean partial(HttpServletRequest req){
+        return "crud-form".equals(req.getHeader("X-Partial-Update"));
+    }
+    private static void plainError(HttpServletResponse res,int status,String message) throws IOException {
+        res.setStatus(status);
+        res.setContentType("text/plain;charset=UTF-8");
+        res.getWriter().print(message==null?"Yêu cầu không hợp lệ.":message);
+    }
     @Override protected void doGet(HttpServletRequest req,HttpServletResponse res) throws IOException,ServletException {
         res.setHeader("Cache-Control","no-store");
         String path=req.getServletPath();
+        if(partial(req) && path.endsWith("/detail")){
+            res.setHeader("X-CRUD-Region","enrollment-detail");
+        }
         var role=Scope.valueOf(path.split("/")[1].toUpperCase(Locale.ROOT));
         var actor=(AuthUser)req.getAttribute("authenticatedUser");
         try{
@@ -59,12 +70,22 @@ public final class EnrollmentServlet extends HttpServlet {
             var session=req.getSession(false);
             long offering=key(req,"offering"),student=key(req,"student");
             service.change(actor,(String)session.getAttribute("sessionRef"),offering,student,next);
+            if(partial(req)){
+                if("ENROLLED".equals(next)) res.setHeader("X-CRUD-Location",req.getContextPath()+"/admin/enrollments/detail?offering="+offering+"&student="+student);
+                res.setStatus(204); return;
+            }
             session.setAttribute("enrollmentNotice","Đã lưu thay đổi ghi danh.");
             res.setStatus(303);res.setHeader("Location",req.getContextPath()+"/admin/enrollments/detail?offering="+offering+"&student="+student);
         }catch(SecurityException e){res.sendError(403);}
         catch(NoSuchElementException e){res.sendError(404,"Không tìm thấy lớp học phần, sinh viên hoặc ghi danh.");}
-        catch(IllegalArgumentException e){res.sendError(400,"Thông tin ghi danh không hợp lệ.");}
-        catch(EnrollmentManagementService.Conflict e){res.sendError(409,e.getMessage());}
+        catch(IllegalArgumentException e){
+            if(partial(req)){plainError(res,400,"Thông tin ghi danh không hợp lệ.");return;}
+            res.sendError(400,"Thông tin ghi danh không hợp lệ.");
+        }
+        catch(EnrollmentManagementService.Conflict e){
+            if(partial(req)){plainError(res,409,e.getMessage());return;}
+            res.sendError(409,e.getMessage());
+        }
         catch(SQLException|IllegalStateException e){res.sendError(503);}
     }
 }

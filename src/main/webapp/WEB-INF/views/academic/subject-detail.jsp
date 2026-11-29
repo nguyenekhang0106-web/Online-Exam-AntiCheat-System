@@ -2,7 +2,9 @@
 <%
   var s=(Subject)request.getAttribute("subject");
   request.setAttribute("pageCrumb", "Chi tiết môn học");
+  boolean partial="crud-form".equals(request.getHeader("X-Partial-Update"));
 %>
+<% if(!partial){ %>
 <!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -16,6 +18,8 @@
 <%@ include file="../layout/app-shell-start.jspf" %>
 
 <a class="back-link" href="../subjects">← Danh sách môn học</a>
+<% } %>
+<div data-crud-region="subject-detail">
 <div class="page-header">
   <div class="page-header-info">
     <h1><%=Html.escape(s.getSubjectName())%></h1>
@@ -31,7 +35,7 @@
     <details class="confirm-box">
       <summary>Lưu trữ môn học</summary>
       <div class="confirm-panel">
-        <form method="post" action="archive">
+        <form data-crud-write method="post" action="archive">
           <input type="hidden" name="csrf" value="<%=Html.escape(session.getAttribute("csrf"))%>">
           <input type="hidden" name="id" value="<%=s.getId()%>">
           <input type="hidden" name="version" value="<%=s.getUpdatedAt()%>">
@@ -54,7 +58,11 @@
     <div class="detail-item" style="grid-column:1 / -1"><dt>Mô tả</dt><dd class="description"><%=Html.escape(s.getDescription())%></dd></div>
   </dl>
 </div>
+</div>
 
+<% if(!partial){ %>
+<script defer src="<%=request.getContextPath()%>/assets/js/async-form.js"></script>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>
 </html>
+<% } %>

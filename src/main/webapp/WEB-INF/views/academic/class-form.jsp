@@ -3,7 +3,9 @@
   var k=(SchoolClass)request.getAttribute("schoolClass");
   String title=k==null?"Thêm lớp hành chính":"Sửa lớp hành chính";
   request.setAttribute("pageCrumb", title);
+  boolean partial="crud-form".equals(request.getHeader("X-Partial-Update"));
 %>
+<% if(!partial){ %>
 <!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -20,9 +22,11 @@
 <div class="page-header">
   <div class="page-header-info"><h1><%=title%></h1></div>
 </div>
+<% } %>
 
+<div data-crud-region="class-form">
 <div class="card form-card">
-  <form class="subject-form" method="post" action="<%=k==null?"new":"edit"%>">
+  <form class="subject-form" data-crud-write method="post" action="<%=k==null?"new":"edit"%>">
     <input type="hidden" name="csrf" value="<%=Html.escape(session.getAttribute("csrf"))%>">
     <% if(k!=null){ %>
       <input type="hidden" name="id" value="<%=k.getId()%>">
@@ -47,7 +51,11 @@
     </div>
   </form>
 </div>
+</div>
 
+<% if(!partial){ %>
+<script defer src="<%=request.getContextPath()%>/assets/js/async-form.js"></script>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>
 </html>
+<% } %>

@@ -7,6 +7,7 @@ import vn.edu.onlineexam.util.ConnectionFactory;
 /** Independent, synthetic fixtures on the dedicated loopback MySQL instance. */
 class VerifyAttempts {
     static final String route="student/attempts";
+    static long loginWindowStart;
     static void check(boolean value,String label){AcceptAuth.require(value,label);}
     static String csrf(AcceptAuth client)throws Exception{return "csrf="+AcceptAuth.csrf(client.send("student/account",null).body());}
     public static void main(String[] args)throws Exception{
@@ -85,8 +86,28 @@ class VerifyAttempts {
                 sql(c,"INSERT INTO course_offerings(id,subject_id,class_id,teacher_id,academic_year,semester) VALUES(1,1,1,2,'2026-2027','1')");
                 sql(c,"INSERT INTO course_enrollments(offering_id,student_id,enrolled_at) VALUES(1,3,UTC_TIMESTAMP())");
                 sql(c,"INSERT INTO class_students(class_id,student_id,joined_at) VALUES(1,3,UTC_TIMESTAMP())");
-                long uiExam=verifyExamUi(c,teacher,"csrf="+AcceptAuth.csrf(teacher.send("teacher/account",null).body()));
+                sql(c,"UPDATE users SET user_code='UX_SV4' WHERE id=?",4);
+                var admin=VerifyRoles.login("admin@attempt.invalid");
+                browser(0,0,0,0,admin,"--academic-ui");
+                check(scalar(c,"SELECT COUNT(*) FROM subjects WHERE subject_code='UXSUB4' AND status='ARCHIVED' AND description='Mô tả UX4 recovery' AND id>?",0)==1,"UX.4 persisted subject + archive");
+                check(scalar(c,"SELECT COUNT(*) FROM topics WHERE topic_code='UXT_P' AND topic_name='Chủ đề cha UX4 phục hồi' AND id>?",0)==1,"UX.4 persisted topic");
+                check(scalar(c,"SELECT COUNT(*) FROM classes WHERE class_code='UXCLS4' AND status='ARCHIVED' AND class_name='Lớp UX4 1280' AND id>?",0)==1,"UX.4 persisted class + archive");
+                check(scalar(c,"SELECT COUNT(*) FROM class_students cs JOIN classes k ON k.id=cs.class_id WHERE k.class_code='UXCLS4' AND cs.student_id=? AND cs.status='ACTIVE' AND cs.left_at IS NULL",4)==1,"UX.4 persisted class membership");
+                check(scalar(c,"SELECT COUNT(*) FROM course_offerings WHERE semester='2' AND status='CLOSED' AND teacher_id=?",2)==1,"UX.4 persisted offering + close");
+                check(scalar(c,"SELECT COUNT(*) FROM course_enrollments ce JOIN course_offerings o ON o.id=ce.offering_id WHERE o.semester='2' AND ce.student_id=? AND ce.status='WITHDRAWN'",3)==1,"UX.4 persisted enrollment withdraw");
+                check(scalar(c,"SELECT COUNT(*) FROM audit_logs WHERE action_code IN ('SUBJECT_CREATE','SUBJECT_UPDATE','SUBJECT_ARCHIVE','CLASS_CREATE','CLASS_UPDATE','CLASS_ARCHIVE','OFFERING_CREATE','OFFERING_ASSIGN','OFFERING_CLOSE','WITHDRAWN') AND id>?",0)>=10,"UX.4 audit logs persisted");
                 var student=VerifyRoles.login("student@subject.invalid");
+                String sCsrf="csrf="+AcceptAuth.csrf(student.send("student/account",null).body());
+                String tCsrf="csrf="+AcceptAuth.csrf(teacher.send("teacher/account",null).body());
+                check(student.send("admin/subjects/edit",sCsrf+"&id=1&code=X&name=X&version=2026-01-01T00:00:00").statusCode()==403,"UX.4 student blocked from subject write");
+                check(teacher.send("admin/classes/archive",tCsrf+"&id=1&version=2026-01-01T00:00:00").statusCode()==403,"UX.4 teacher blocked from class archive");
+                check(teacher.send("admin/offerings/close",tCsrf+"&id=1&version=0").statusCode()==403,"UX.4 teacher blocked from offering close");
+                check(teacher.send("admin/enrollments/withdraw",tCsrf+"&offering=1&student=3").statusCode()==403,"UX.4 teacher blocked from enrollment withdraw");
+                var badCsrf=java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("admin/subjects/edit"))
+                        .header("X-Partial-Update","crud-form").header("Content-Type","application/x-www-form-urlencoded")
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString("csrf=wrong&id=1&code=A&name=B&version=2026-01-01T00:00:00")).build();
+                check(admin.http.send(badCsrf,java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode()==403,"UX.4 partial CSRF enforced");
+                long uiExam=verifyExamUi(c,teacher,tCsrf);
                 String detailUrl="teacher/exams?id="+uiExam+"&part=edit&expected=0";
                 check(student.send(detailUrl,null).statusCode()==403,"student cannot view teacher exam");
                 sql(c,"INSERT INTO exams(subject_id,created_by,title,duration_minutes,max_attempts,pass_percentage) VALUES(1,1,'Foreign fixture',20,1,50)");
@@ -94,9 +115,30 @@ class VerifyAttempts {
                 var request=java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("teacher/exams?id="+foreign+"&part=edit&expected=0"))
                         .header("X-Partial-Update","exam-form").build();
                 check(teacher.http.send(request,java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode()==403,"fragment owner scope");
+
+                // UX.5 verification: review-detail partial CRUD, validation, toast tones, 409 text/plain, RBAC/CSRF & fallback
+                check(student.send("student/attempts",sCsrf+"&action=start&exam="+uiExam+"&previous=0").statusCode()==303,"UX.5 start attempt");
+                long ux5Attempt=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=? AND student_id=3",uiExam);
+                for(int i=0;i<5;i++) check(student.send("student/proctoring/events",sCsrf+"&attempt="+ux5Attempt+"&code=WINDOW_BLUR&key="+UUID.randomUUID()).statusCode()==201,"UX.5 seed event "+i);
+                browser(ux5Attempt,0,0,0,teacher,"--ux5-ui");
+                check(scalar(c,"SELECT COUNT(*) FROM violation_reviews WHERE attempt_id=?",ux5Attempt)==4,"UX.5 persisted 4 reviews");
+                check(scalar(c,"SELECT COUNT(*) FROM audit_logs l JOIN violation_reviews v ON v.id=l.target_id WHERE l.target_type='violation_reviews' AND l.action_code='REVIEW_CREATED' AND v.attempt_id=?",ux5Attempt)==4,"UX.5 audited 4 reviews");
+                long fifthEvent=scalar(c,"SELECT e.id FROM proctoring_events e LEFT JOIN violation_reviews r ON r.related_event_id=e.id AND r.attempt_id=e.attempt_id WHERE e.attempt_id=? AND r.id IS NULL LIMIT 1",ux5Attempt);
+                String aCsrf="csrf="+AcceptAuth.csrf(admin.send("admin/account",null).body());
+                check(student.send("teacher/proctoring/reviews/submit",sCsrf+"&attempt="+ux5Attempt+"&event="+fifthEvent+"&decision=VALID_EVENT").statusCode()==403,"UX.5 student blocked from review submit");
+                check(admin.send("teacher/proctoring/reviews/submit",aCsrf+"&attempt="+ux5Attempt+"&event="+fifthEvent+"&decision=VALID_EVENT").statusCode()==403,"UX.5 admin blocked from review submit");
+                var badReviewCsrf=java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("teacher/proctoring/reviews/submit"))
+                        .header("X-Partial-Update","crud-form").header("Content-Type","application/x-www-form-urlencoded")
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString("csrf=wrong&attempt="+ux5Attempt+"&event="+fifthEvent+"&decision=VALID_EVENT")).build();
+                check(teacher.http.send(badReviewCsrf,java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode()==403,"UX.5 review partial CSRF enforced");
+                var fallbackReview=teacher.send("teacher/proctoring/reviews/submit",tCsrf+"&attempt="+ux5Attempt+"&event="+fifthEvent+"&decision=FALSE_POSITIVE&reason=fallback");
+                check(fallbackReview.statusCode()==302 && fallbackReview.headers().firstValue("Location").orElse("").contains("saved=1"),"UX.5 non-partial PRG fallback preserved");
+                check(scalar(c,"SELECT COUNT(*) FROM violation_reviews WHERE attempt_id=?",ux5Attempt)==5,"UX.5 fallback persisted 5th review");
+                browser(0,0,0,0,admin,"--ux5-admin");
             }
             return;
         }
+        loginWindowStart=System.nanoTime();
         run(VerifyRoles.login("admin@attempt.invalid"),VerifyRoles.login("teacher@attempt.invalid"),VerifyRoles.login("student@subject.invalid"),2,3,factory);
     }
     static void status(AcceptAuth client,String body,int expected)throws Exception{
@@ -1161,6 +1203,8 @@ class VerifyAttempts {
             check(restoredStudent.send(heartbeat,reportingToken+"&attempt="+fourth).statusCode()==401,"idle heartbeat rejected");
             check(restoredStudent.send(eventsRoute,reportingToken+signal+fourth).statusCode()==302,"expired session cannot report");
             check(restoredStudent.send(fourthPage,null).statusCode()==302,"idle session expires");
+            long waitMs=301_000L-(System.nanoTime()-loginWindowStart)/1_000_000L;
+            if(waitMs>0)Thread.sleep(waitMs);
             restoredStudent=VerifyRoles.login("student@subject.invalid");
             reportingToken=csrf(restoredStudent);
             sql(c,"UPDATE users SET status='LOCKED' WHERE id=?",studentId);

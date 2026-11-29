@@ -30,7 +30,7 @@
 <% } %>
 <div data-crud-region="catalog">
 <div class="card form-card">
-  <form <%=topics?"":"data-crud-write"%> class="subject-form" method="post" action="<%=base%>/<%=create?"new":"edit"%>">
+  <form data-crud-write class="subject-form" method="post" action="<%=base%>/<%=create?"new":"edit"%>">
     <input type="hidden" name="csrf" value="<%=h(session.getAttribute("csrf"))%>">
     <% if(!create){ %>
       <input type="hidden" name="id" value="<%=h(row.get("id"))%>">
@@ -138,7 +138,7 @@
 <% if(!partial){ %>
 <%@ include file="../layout/app-shell-end.jspf" %>
 <script src="<%=root%>/assets/js/question-editor.js"></script>
-<% if(!topics){ %><script src="<%=root%>/assets/js/async-form.js"></script><% } %>
+<script src="<%=root%>/assets/js/async-form.js"></script>
 </body>
 </html>
 <% } %>

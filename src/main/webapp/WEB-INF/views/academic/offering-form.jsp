@@ -5,7 +5,9 @@
   boolean create=r==null;
   String title=create?"Tạo lớp học phần":"Phân công giảng viên";
   request.setAttribute("pageCrumb", title);
+  boolean partial="crud-form".equals(request.getHeader("X-Partial-Update"));
 %>
+<% if(!partial){ %>
 <!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -22,9 +24,11 @@
 <div class="page-header">
   <div class="page-header-info"><h1><%=title%></h1></div>
 </div>
+<% } %>
 
+<div data-crud-region="offering-form">
 <div class="card form-card">
-  <form method="post" class="subject-form" action="<%=create?"new":"edit"%>">
+  <form data-crud-write method="post" class="subject-form" action="<%=create?"new":"edit"%>">
     <input type="hidden" name="csrf" value="<%=Html.escape(session.getAttribute("csrf"))%>">
     <% if(create){ %>
       <div class="form-grid-2">
@@ -65,7 +69,11 @@
     </div>
   </form>
 </div>
+</div>
 
+<% if(!partial){ %>
+<script defer src="<%=request.getContextPath()%>/assets/js/async-form.js"></script>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>
 </html>
+<% } %>

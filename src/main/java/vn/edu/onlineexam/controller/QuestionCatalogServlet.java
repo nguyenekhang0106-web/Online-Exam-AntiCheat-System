@@ -39,7 +39,7 @@ public final class QuestionCatalogServlet extends HttpServlet {
         var session=r.getSession(false);
         var a=new Access((AuthUser)r.getAttribute("authenticatedUser"),route[1].toUpperCase(Locale.ROOT),session==null?null:(String)session.getAttribute("sessionRef"));
         String base=r.getContextPath()+r.getServletPath();
-        boolean partial=m!=Module.topics && "crud-form".equals(r.getHeader("X-Partial-Update"));
+        boolean partial="crud-form".equals(r.getHeader("X-Partial-Update"));
         if(partial && !post && (op.equals("/edit") || op.equals("/detail"))){
             r.setAttribute("crudPartial",true);
             s.setHeader("X-CRUD-Region","catalog");
@@ -107,9 +107,19 @@ public final class QuestionCatalogServlet extends HttpServlet {
             session.setAttribute("catalogNotice","Đã lưu thay đổi.");s.setStatus(303);s.setHeader("Location",base+"/detail?id="+id);
         }catch(SecurityException e){s.sendError(403);}
         catch(NoSuchElementException e){s.sendError(404);}
-        catch(QuestionBankService.Conflict e){s.sendError(409,e.getMessage());}
-        catch(NumberFormatException|ArithmeticException e){s.sendError(400,"Giá trị số không hợp lệ.");}
-        catch(IllegalArgumentException e){s.sendError(400,e.getMessage()==null?"Dữ liệu không hợp lệ.":e.getMessage());}
+        catch(QuestionBankService.Conflict e){
+            if(partial){s.setStatus(409);s.setContentType("text/plain;charset=UTF-8");s.getWriter().print(e.getMessage()==null?"Dữ liệu đã thay đổi.":e.getMessage());return;}
+            s.sendError(409,e.getMessage());
+        }
+        catch(NumberFormatException|ArithmeticException e){
+            if(partial){s.setStatus(400);s.setContentType("text/plain;charset=UTF-8");s.getWriter().print("Giá trị số không hợp lệ.");return;}
+            s.sendError(400,"Giá trị số không hợp lệ.");
+        }
+        catch(IllegalArgumentException e){
+            String msg=e.getMessage()==null?"Dữ liệu không hợp lệ.":e.getMessage();
+            if(partial){s.setStatus(400);s.setContentType("text/plain;charset=UTF-8");s.getWriter().print(msg);return;}
+            s.sendError(400,msg);
+        }
         catch(SQLException|IllegalStateException e){s.sendError(503);}
     }
 }

@@ -57,6 +57,18 @@ public final class UserManagementServlet extends HttpServlet {
         return "crud-form".equals(req.getHeader("X-Partial-Update"));
     }
 
+    private static void writeError(HttpServletRequest req, HttpServletResponse res, int status, String message)
+            throws IOException {
+        if (partial(req) && message != null && !message.isBlank()) {
+            res.setStatus(status);
+            res.setContentType("text/plain;charset=UTF-8");
+            res.getWriter().print(message);
+            return;
+        }
+        if (message == null || message.isBlank()) res.sendError(status);
+        else res.sendError(status, message);
+    }
+
     private long id(HttpServletRequest req) {
         try { return Long.parseLong(req.getParameter("id")); }
         catch(NumberFormatException e) { throw new IllegalArgumentException("ID không hợp lệ."); }
@@ -122,8 +134,8 @@ public final class UserManagementServlet extends HttpServlet {
             res.setHeader("Location", req.getContextPath() + "/admin/users");
         } catch (SecurityException e) { res.sendError(403); }
         catch (java.util.NoSuchElementException e) { res.sendError(404, "Không tìm thấy tài khoản hoặc vai trò."); }
-        catch (IllegalArgumentException e) { res.sendError(400, e.getMessage()); }
-        catch (UserManagementService.Conflict e) { res.sendError(409, e.getMessage()); }
+        catch (IllegalArgumentException e) { writeError(req, res, 400, e.getMessage()); }
+        catch (UserManagementService.Conflict e) { writeError(req, res, 409, e.getMessage()); }
         catch (SQLException | IllegalStateException e) { res.sendError(503); }
     }
 
@@ -149,8 +161,8 @@ public final class UserManagementServlet extends HttpServlet {
             res.setHeader("Location",req.getContextPath()+"/admin/users"+(query.length()==0?"":"?"+query));
         } catch(SecurityException denied) { res.sendError(403); }
         catch(java.util.NoSuchElementException missing) { res.sendError(404); }
-        catch(IllegalArgumentException invalid) { res.sendError(400); }
-        catch(UserManagementService.Conflict conflict) { res.sendError(409,conflict.getMessage()); }
+        catch(IllegalArgumentException invalid) { writeError(req, res, 400, invalid.getMessage()); }
+        catch(UserManagementService.Conflict conflict) { writeError(req, res, 409, conflict.getMessage()); }
         catch(SQLException | IllegalStateException unavailable) { res.sendError(503); }
     }
 }

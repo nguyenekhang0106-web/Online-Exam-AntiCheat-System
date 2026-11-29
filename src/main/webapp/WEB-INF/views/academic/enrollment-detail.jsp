@@ -2,7 +2,9 @@
 <%
   var r=(Row)request.getAttribute("row");
   request.setAttribute("pageCrumb", "Chi tiết ghi danh");
+  boolean partial="crud-form".equals(request.getHeader("X-Partial-Update"));
 %>
+<% if(!partial){ %>
 <!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -16,6 +18,8 @@
 <%@ include file="../layout/app-shell-start.jspf" %>
 
 <a class="back-link" href="../enrollments">← Danh sách ghi danh</a>
+<% } %>
+<div data-crud-region="enrollment-detail">
 <div class="page-header">
   <div class="page-header-info">
     <h1>Chi tiết ghi danh</h1>
@@ -37,7 +41,7 @@
   </dl>
 
   <% if("ADMIN".equals(request.getAttribute("roleLabel")) && r.status().equals("ENROLLED")){ %>
-  <form method="post" class="form-actions" style="margin-top:1.15rem;padding-top:1rem;border-top:1px solid var(--border-subtle)">
+  <form data-crud-write method="post" class="form-actions" style="margin-top:1.15rem;padding-top:1rem;border-top:1px solid var(--border-subtle)">
     <input type="hidden" name="csrf" value="<%=Html.escape(session.getAttribute("csrf"))%>">
     <input type="hidden" name="offering" value="<%=r.offering()%>">
     <input type="hidden" name="student" value="<%=r.student()%>">
@@ -46,7 +50,11 @@
   </form>
   <% } %>
 </div>
+</div>
 
+<% if(!partial){ %>
+<script defer src="<%=request.getContextPath()%>/assets/js/async-form.js"></script>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>
 </html>
+<% } %>

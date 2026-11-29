@@ -1,10 +1,12 @@
 (() => {
   const selector = "form[data-exam-write],form[data-crud-write]";
   const main = document.querySelector("main");
+  if (!main) return;
   let busy = false;
   let blocked = false;
   let warning;
   let leaving = false;
+  let toastTimer = 0;
   const toast = document.createElement("aside");
   toast.className = "exam-toast";
   toast.hidden = true;
@@ -13,12 +15,29 @@
   const close = document.createElement("button");
   close.type = "button";
   close.textContent = "Đóng";
-  close.onclick = () => { toast.hidden = true; };
+  const clearToastTimer = () => { if (toastTimer) { clearTimeout(toastTimer); toastTimer = 0; } };
+  const hideToast = () => { clearToastTimer(); toast.hidden = true; };
+  const scheduleToastHide = () => {
+    clearToastTimer();
+    if (!toast.hidden && toast.dataset.tone === "success") toastTimer = setTimeout(hideToast, 4500);
+  };
+  close.onclick = hideToast;
+  toast.addEventListener("pointerenter", clearToastTimer);
+  toast.addEventListener("focusin", clearToastTimer);
+  toast.addEventListener("pointerleave", scheduleToastHide);
+  toast.addEventListener("focusout", scheduleToastHide);
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !toast.hidden) hideToast(); });
   toast.append(message, close);
   document.body.append(toast);
-  function notify(text) {
+  function notify(text, tone = "info") {
+    toast.dataset.tone = tone;
+    toast.className = "exam-toast is-" + tone;
+    const assertive = tone === "error" || tone === "warning";
+    message.setAttribute("role", assertive ? "alert" : "status");
+    toast.setAttribute("aria-live", assertive ? "assertive" : "polite");
     message.textContent = text;
     toast.hidden = false;
+    scheduleToastHide();
   }
   const controls = form => [...form.elements].filter(el =>
     el.name && !["hidden", "submit", "button"].includes(el.type));
@@ -43,14 +62,15 @@
     return [action, form.elements.scope?.value, action === "revise" && form.elements.version.value,
       action === "cancel" && form.elements.target.value].join(":");
   }
-  function feedback(form, text, reload = false) {
+  function feedback(form, text, reload = false, tone = "error") {
     let node = form.querySelector(".exam-feedback");
     if (!node) {
       node = document.createElement("p");
-      node.className = "exam-feedback";
-      node.setAttribute("role","alert");
+      node.setAttribute("role", "alert");
       form.append(node);
     }
+    node.className = tone === "warning" ? "exam-feedback is-warning" : "exam-feedback";
+    delete node.dataset.validation;
     node.textContent = text;
     if (reload) {
       const link = document.createElement("a");
@@ -58,9 +78,31 @@
       link.textContent = "Mở dữ liệu mới trong tab khác";
       link.target = "_blank";
       link.rel = "noopener";
-      node.append(" ",link);
+      node.append(" ", link);
     }
+    return node;
   }
+  main.addEventListener("invalid", event => {
+    const el = event.target;
+    const form = el.form;
+    if (!form?.matches(selector)) return;
+    el.setAttribute("aria-invalid", "true");
+    if (form.querySelector(":invalid") === el) {
+      const text = el.validationMessage || "Kiểm tra lại dữ liệu nhập.";
+      const node = feedback(form, text, false, "error");
+      node.dataset.validation = "true";
+      notify(text, "error");
+    }
+  }, true);
+  const clearValidity = event => {
+    const el = event.target;
+    if (!el.hasAttribute?.("aria-invalid") || !el.checkValidity?.()) return;
+    el.removeAttribute("aria-invalid");
+    const node = el.form?.querySelector(".exam-feedback[data-validation]");
+    if (node && !el.form.querySelector(":invalid")) node.remove();
+  };
+  main.addEventListener("input", clearValidity);
+  main.addEventListener("change", clearValidity);
   const headers = {"X-Partial-Update":"exam-form"};
   async function request(url, options) {
     const response = await fetch(url, {headers, ...options, cache:"no-store", signal:AbortSignal.timeout(30000)});
@@ -86,7 +128,7 @@
     if (oldBaseChanged || missingChoice || form.dataset.conflict) {
       next.replaceWith(form);
       form.dataset.conflict = "true";
-      feedback(form,"Dữ liệu gốc của form đã thay đổi. Đối chiếu bản mới trước khi lưu.",true);
+      feedback(form, "Dữ liệu gốc của form đã thay đổi. Đối chiếu bản mới trước khi lưu.", true, "warning");
       return;
     }
     for (const el of changed) {
@@ -136,6 +178,7 @@
     for (const form of main.querySelectorAll(selector)) {
       if (form.elements.stamp && !form.dataset.conflict) form.elements.stamp.value = stamp;
     }
+    document.dispatchEvent(new Event("crud:updated"));
     if ((!focused?.isConnected || document.activeElement === document.body) && focusedForm) {
       const newForm = [...main.querySelectorAll(selector)].find(f => key(f) === focusKey);
       const next = [...(newForm?.elements || [])].find(el => el.name === focusName &&
@@ -154,33 +197,53 @@
       const response = await request(location.href,{headers:{"X-Partial-Update":"crud-form"}});
       if(!response.ok || response.headers.get("X-CRUD-Region") !== region) throw Error();
       const doc=new DOMParser().parseFromString(await response.text(),"text/html");
-      const fresh=doc.querySelector('[data-crud-region="'+CSS.escape(region)+'"]');
-      if(!fresh || fresh.querySelector("script"))throw Error();
-      const formKey=f=>[f.getAttribute("action"),f.elements.id?.value,f.elements.role?.value].join(":");
-      const otherForms=[...fresh.querySelectorAll(selector)];
-      remember(fresh);
-      for(const form of current.querySelectorAll(selector)){
-        if(form===submitted || !dirty(form))continue;
-        const next=otherForms.find(f=>formKey(f)===formKey(form));
-        if(!next)throw Error();
-        preserve(form,next);
+      const freshRegions=[...doc.querySelectorAll('[data-crud-region="'+CSS.escape(region)+'"]')];
+      if(!freshRegions.length || freshRegions.some(r=>r.querySelector("script")))throw Error();
+      const oldRegions=freshRegions.length===1 && !freshRegions[0].dataset.crudPart ? [current] : freshRegions.map(r=>{
+        const part=r.dataset.crudPart;
+        const old=part ? main.querySelector('[data-crud-region="'+CSS.escape(region)+'"][data-crud-part="'+CSS.escape(part)+'"]') : null;
+        if(!old)throw Error();
+        return old;
+      });
+      const formKey=f=>f.dataset.formKey || [f.getAttribute("action"),f.elements.id?.value,f.elements.role?.value,
+        f.elements.student?.value,f.elements.offering?.value,f.elements.event?.value,actionOf(f)].join(":");
+      const otherForms=freshRegions.flatMap(r=>[...r.querySelectorAll(selector)]);
+      freshRegions.forEach(remember);
+      for(const old of oldRegions){
+        for(const form of old.querySelectorAll(selector)){
+          if(form===submitted || !dirty(form))continue;
+          const next=otherForms.find(f=>formKey(f)===formKey(form));
+          if(next) preserve(form,next);
+        }
       }
-      const previousKey = submitted.closest("[data-row-key]")?.dataset.rowKey;
-      for (const details of current.querySelectorAll("details[open]")) {
-        if (details.contains(submitted)) continue;
-        const key = details.closest("[data-row-key]")?.dataset.rowKey;
-        const counterpart = key && fresh.querySelector('[data-row-key="'+CSS.escape(key)+'"] details');
-        if (counterpart && counterpart.querySelector("form")?.getAttribute("action") === details.querySelector("form")?.getAttribute("action")) counterpart.open = true;
+      const previousRow = submitted.closest("[data-row-key]");
+      const previousKey = previousRow?.dataset.rowKey;
+      const rowTop = previousRow?.getBoundingClientRect().top;
+      for (const old of oldRegions) {
+        for (const details of old.querySelectorAll("details[open]")) {
+          if (details.contains(submitted)) continue;
+          const rowKey = details.closest("[data-row-key]")?.dataset.rowKey;
+          const counterpart = rowKey && freshRegions.map(r=>r.querySelector('[data-row-key="'+CSS.escape(rowKey)+'"] details')).find(Boolean);
+          if (counterpart && counterpart.querySelector("form")?.getAttribute("action") === details.querySelector("form")?.getAttribute("action")) counterpart.open = true;
+        }
       }
       const top=button.getBoundingClientRect().top;
-      const keepFocus=document.activeElement===document.body || current.contains(document.activeElement);
-      const nextForm=otherForms.find(f=>formKey(f)===formKey(submitted));
-      current.replaceWith(fresh);
+      const keepFocus=document.activeElement===document.body || oldRegions.some(old=>old.contains(document.activeElement));
+      const submittedKey=formKey(submitted);
+      const nextForm=otherForms.find(f=>formKey(f)===submittedKey);
+      oldRegions.forEach((old,i)=>old.replaceWith(freshRegions[i]));
       document.dispatchEvent(new Event("crud:updated"));
       if(keepFocus){
-        const row = previousKey && fresh.querySelector('[data-row-key="'+CSS.escape(previousKey)+'"]');
-        const next=row?.querySelector("summary") || nextForm?.querySelector("button:not([type=button])") || fresh.querySelector("a,summary,button");
-        if(next){next.focus({preventScroll:true});window.scrollBy({top:next.getBoundingClientRect().top-top,behavior:"instant"});}
+        const row = previousKey && freshRegions.map(r=>r.querySelector('[data-row-key="'+CSS.escape(previousKey)+'"]')).find(Boolean);
+        const next=row?.querySelector("summary") || row?.querySelector("button:not([type=button]),a")
+          || nextForm?.querySelector("button:not([type=button])")
+          || (row?.hasAttribute("tabindex") ? row : null)
+          || freshRegions.map(r=>r.querySelector("a,summary,button")).find(Boolean);
+        if(next){
+          const anchorTop = next === row && rowTop != null ? rowTop : top;
+          next.focus({preventScroll:true});
+          window.scrollBy({top:next.getBoundingClientRect().top-anchorTop,behavior:"instant"});
+        }
       }
       return;
     }
@@ -214,8 +277,10 @@
     busy = true;
     form.inert = true;
     button.disabled = true;
+    button.dataset.loading = "true";
     form.setAttribute("aria-busy","true");
     form.querySelector(".exam-feedback")?.remove();
+    for (const el of form.querySelectorAll("[aria-invalid]")) el.removeAttribute("aria-invalid");
     let committed = false;
     let result;
     try {
@@ -241,7 +306,7 @@
           if (access.status === 403 || access.status === 404) {
             blocked = true;
             main.hidden = true;
-            notify("Bạn không còn quyền xem nội dung này.");
+            notify("Bạn không còn quyền xem nội dung này.","error");
             return;
           }
         }
@@ -250,8 +315,9 @@
           422:"Kiểm tra lại dữ liệu nhập.",503:"Dịch vụ tạm thời chưa sẵn sàng."};
         const text = response.headers.get("Content-Type")?.startsWith("text/plain")
           ? await response.text() : messages[response.status] || "Máy chủ báo lỗi.";
-        feedback(form,text,response.status === 409);
-        notify(text);
+        const tone = response.status === 409 ? "warning" : "error";
+        feedback(form,text,response.status === 409,tone);
+        notify(text,tone);
         return;
       }
       if(generic){
@@ -264,7 +330,7 @@
           leaving=true;location.assign(url);return;
         }
         await synchronize(action,null,form,button);
-        notify("Đã lưu thay đổi.");return;
+        notify("Đã lưu thay đổi.","success");return;
       }
       result = await response.json();
       if (!/^\d+$/.test(result.examId) || !/^\d+$/.test(result.stamp)
@@ -282,13 +348,14 @@
         .find(b => b.value === action) || button;
       await synchronize(action,result,submittedForm,anchorButton);
       if (submittedForm.isConnected) for (const [el,v] of sentValues) baseline.set(el,v);
-      notify("Đã lưu thay đổi.");
+      notify("Đã lưu thay đổi.","success");
     } catch {
       blocked = true;
       const text = committed ? "Đã lưu. Hãy tải lại để đồng bộ giao diện." :
         "Chưa xác định được kết quả lưu. Kiểm tra dữ liệu trước khi gửi lại.";
-      notify(text);
-      feedback(form,text,true);
+      const tone = committed ? "warning" : "error";
+      notify(text,tone);
+      feedback(form,text,true,tone);
       if (committed && !navigate) {
         const retry = document.createElement("button");
         retry.type = "button";
@@ -296,7 +363,7 @@
         form.querySelector(".exam-feedback").append(" ",retry);
         retry.onclick = async () => {
           if ([...sentValues].some(([el,v]) => value(el) !== v)) {
-            notify("Form đã được sửa tiếp. Hãy đối chiếu bản chính thức ở tab mới.");
+            notify("Form đã được sửa tiếp. Hãy đối chiếu bản chính thức ở tab mới.","warning");
             return;
           }
           retry.disabled = true;
@@ -305,9 +372,9 @@
             if (submittedForm.isConnected) for (const [el,v] of sentValues) baseline.set(el,v);
             blocked = false;
             form.querySelector(".exam-feedback")?.remove();
-            notify("Đã đồng bộ dữ liệu.");
+            notify("Đã đồng bộ dữ liệu.","success");
           } catch {
-            notify("Chưa thể đồng bộ. Hãy đối chiếu dữ liệu ở tab mới.");
+            notify("Chưa thể đồng bộ. Hãy đối chiếu dữ liệu ở tab mới.","error");
             retry.disabled = false;
           }
         };
@@ -315,6 +382,7 @@
     } finally {
       form.inert = false;
       button.disabled = false;
+      delete button.dataset.loading;
       form.removeAttribute("aria-busy");
       busy = false;
     }

@@ -49,3 +49,29 @@ Với header `X-Partial-Update: crud-form`, POST thành công trả 204. Client 
 Tạo mới có đích đến riêng qua `X-CRUD-Location`. Sau khi tạo câu hỏi hoặc ngân hàng, mở chi tiết bản ghi mới. Sau khi tạo tài khoản, mở danh bạ theo luồng quản trị hiện có. Mở bản ghi, đổi trang tìm kiếm và chuyển sang màn hình phân quyền dùng liên kết thông thường. Khi JavaScript bị tắt, servlet vẫn xử lý POST và redirect theo luồng JSP có sẵn.
 
 Để kiểm tra, chạy `scripts/verify-enforcement.ps1 -ExamUiOnly` bằng PowerShell sau khi build WAR. Dùng `-CatalogRegression` trong một lần chạy riêng để kiểm tra quyền, versioning và transaction của tài khoản và danh mục trên MySQL cô lập.
+
+## UX.4 · Danh mục và tổ chức đào tạo
+
+Áp dụng trực tiếp nền tảng `data-crud-write` / `data-crud-region` / `X-Partial-Update: crud-form` (không tạo lớp AJAX riêng) cho toàn bộ module tổ chức đào tạo hiện có trong mã nguồn (lưu ý: bảng/module `khoa` và `ngành` chưa tồn tại trong schema V1–V11 và mã nguồn Java nên không tự tạo mới):
+
+| Module | Servlet & JSP | Vùng cập nhật (`X-CRUD-Region`) | Hành vi tại chỗ / điều hướng |
+|---|---|---|---|
+| Môn học (`subjects`) | `SubjectManagementServlet.java`, `academic/subject-form.jsp`, `academic/subject-detail.jsp` | `subject-form`, `subject-detail` | Tạo mới chuyển sang chi tiết (`X-CRUD-Location`); sửa cập nhật `version` tại chỗ; lưu trữ cập nhật badge `ARCHIVED` tại chỗ, trả `409 text/plain` nếu còn lớp học phần/ngân hàng/đề tham chiếu. |
+| Chủ đề (`topics`) | `QuestionCatalogServlet.java`, `question/form.jsp`, `question/detail.jsp` | `catalog-form`, `catalog-detail` | Mở `data-crud-write` cho `topics`; `ui.js` gắn lại bộ lọc `select[data-topic-parent]` theo sự kiện `crud:updated`. |
+| Lớp hành chính & thành viên (`classes`, `class_students`) | `SchoolClassServlet.java`, `academic/class-form.jsp`, `academic/class-detail.jsp` | `class-form`, `class-detail` (đa phần `data-crud-part`: `header`, `join`, `roster`) | Giữ nguyên `class-filters.jspf` bên ngoài vùng thay thế nên không mất bộ lọc/từ khóa đang nhập khi thêm sinh viên theo mã, rời lớp, quay lại lớp hoặc lưu trữ lớp; giữ focus và vị trí cuộn theo `data-row-key`. |
+| Lớp học phần & phân công giảng viên (`offerings`) | `OfferingManagementServlet.java`, `academic/offering-form.jsp`, `academic/offering-detail.jsp` | `offering-form`, `offering-detail` | Tạo mới chuyển sang chi tiết (`X-CRUD-Location`); sửa/phân công lại giảng viên cập nhật `version` tại chỗ; đóng lớp học phần cập nhật vùng đầu trang tại chỗ, giữ bảng sinh viên bên dưới nguyên vẹn. |
+| Ghi danh (`enrollments`) | `EnrollmentServlet.java`, `academic/enrollment-form.jsp`, `academic/enrollment-detail.jsp` | `enrollment-form`, `enrollment-detail` | Tạo mới chuyển sang chi tiết (`X-CRUD-Location`); ghi danh trùng trả `409 text/plain` tại chỗ; thu hồi/hoàn tất cập nhật trạng thái tại chỗ và giữ nguyên bảo vệ `409` khi học phần đã gắn đề thi hoặc sinh viên đã có lượt thi. |
+
+## UX.5 · Chuẩn hóa UX toàn hệ thống
+
+- **Xem xét vi phạm tại chỗ (`review-detail`)**: `ViolationReviewServlet.java` và `proctoring/review-detail.jsp` hỗ trợ `X-Partial-Update: crud-form` với `X-CRUD-Region: review-detail`, trả `204` khi lưu quyết định và `text/plain;charset=UTF-8` khi `400`/`409`. Mỗi thẻ sự kiện mang `data-row-key="event-<id>"` và `tabindex="-1"` giúp giữ focus, vị trí cuộn, trạng thái mở `<details>` và bản nháp (`decision`/`reason`) của các sự kiện khác chưa nộp; giữ nguyên PRG `302` (`&saved=1`) khi tắt JavaScript.
+- **Chuẩn hóa lỗi `text/plain` phía server**: `UserManagementServlet.java` (`changeRole`, `changeStatus`), `QuestionCatalogServlet.java`, `ViolationReviewServlet.java` và các servlet UX.4 đều trả thông điệp nghiệp vụ `text/plain;charset=UTF-8` cho `400`/`409` khi có `X-Partial-Update: crud-form`.
+- **Chuẩn hóa `assets/js/async-form.js` và `assets/css/app.css`**:
+  - Toast 3 trạng thái: `.is-success` (`role="status"`, tự ẩn sau 4,5 giây, tạm dừng khi rê chuột/focus), `.is-warning` (409, xung đột rebase, đồng bộ GET sau commit) và `.is-error` (`role="alert"`, lỗi 400/403/404/422/503, lỗi validation, mất mạng trước commit); phím `Escape` đóng toast.
+  - Phản hồi inline `.exam-feedback` (lỗi) và `.exam-feedback.is-warning` (cảnh báo/xung đột).
+  - Trạng thái loading thống nhất cho cả `form[data-exam-write]` và `form[data-crud-write]` (`aria-busy="true"`, `button.disabled`, `button[data-loading="true"]`, `cursor: progress`, không đổi kích thước nút nên không phát sinh layout shift).
+  - Inline client-side validation: bắt sự kiện `invalid` (capture) gắn `aria-invalid="true"`, hiển thị `.exam-feedback[data-validation="true"]` và tự xóa khi dữ liệu hợp lệ trên `input`/`change`.
+  - Đồng bộ sự kiện `crud:updated` cho cả `data-exam-write` và `data-crud-write`; `assets/js/ui.js` gắn lại cả `select[name='mode']` và `select[data-topic-parent]`.
+  - Gỡ bỏ `assets/js/exam-scroll.js` (utility khôi phục cuộn cũ không còn được nạp ở bất kỳ JSP nào, đã được thay thế hoàn toàn bởi `async-form.js`).
+- **Điều hướng toàn trang có chủ đích được giữ nguyên**: đăng nhập (`/login`), đăng xuất (`/logout`), bắt đầu thi (`attempt/start.jsp`), xác nhận nộp bài (`attempt/confirm.jsp`), điều hướng sau tạo mới (`X-CRUD-Location` / `create`), chuyển vòng đời đề thi (`PUBLISHED`/`CLOSED`/`ARCHIVED`), và lọc/tìm kiếm/phân trang bằng `GET`.
+- **Phân hệ không thay đổi**: toàn bộ cơ chế làm bài (`attempt/take.jsp`, `attempt.js`, `attempt-contact.js`, `attempt-warnings.js`, `browser-proctoring.js`) và Dashboard Real-time (`proctoring/dashboard.jsp`, `proctoring-dashboard.js`).
