@@ -62,7 +62,7 @@ export function attachWebcam(panel) {
                 const status=document.getElementById("face-state");
                 if(status) import("./face-monitor.js").then(({monitorFaces})=>{
                     if(token===generation)monitorFaces(panel,video,status);
-                }).catch(()=>{if(token===generation)status.textContent="AI không khả dụng.";});
+                }).catch(()=>{if(token===generation){status.textContent="AI không khả dụng.";panel.dispatchEvent(new Event("webcam:ai-unavailable"));}});
             } finally { clearTimeout(limit); }
         } catch (error) {
             if (token !== generation) return;
@@ -72,7 +72,7 @@ export function attachWebcam(panel) {
         }
     }
     start.addEventListener("click",activate);
-    stop.addEventListener("click",()=>release("Đã tắt webcam."));
+    stop.addEventListener("click",()=>{release("Đã tắt webcam.");panel.dispatchEvent(new Event("webcam:off"));});
     const leave = ()=>release("Đã dừng webcam.");
     for (const name of ["pagehide","attempt:leaving","attempt:contact-ended"]) window.addEventListener(name,leave);
     document.querySelector("#timeout")?.addEventListener("submit",leave);

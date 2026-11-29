@@ -9,7 +9,9 @@ public final class ProctoringEventDao extends QuestionCatalogDao {
     public record Page(long count,List<Map<String,Object>> rows,List<Map<String,Object>> exams,List<Map<String,Object>> students){}
     public Map<String,Object> lock(Connection c,long attempt,long student)throws SQLException{
         return one(c,"""
-            SELECT a.id,a.exam_id,e.status exam_status,e.grading_policy,e.pass_percentage,e.policy_snapshot_json->>'$.enforcement.version' enforcement_version,
+            SELECT JSON_VALUE(e.policy_snapshot_json,'$.webcam.photo') photo,JSON_VALUE(e.policy_snapshot_json,'$.webcam.mode') camera_mode,
+            JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_face') no_face,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_faces') many_faces,
+            a.id,a.exam_id,e.status exam_status,e.grading_policy,e.pass_percentage,e.policy_snapshot_json->>'$.enforcement.version' enforcement_version,
             e.policy_snapshot_json->>'$.enforcement.warning_limit' warning_limit,
             e.policy_snapshot_json->>'$.enforcement.penalty_points' penalty_points,
             e.policy_snapshot_json->>'$.enforcement.enabled' enforcement_enabled,a.status,a.started_at,a.deadline_at,e.policy_snapshot_json->>'$.max_tab_switches' max_tabs,e.policy_snapshot_json->>'$.max_fullscreen_exits' max_exits,e.policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,
@@ -32,6 +34,9 @@ public final class ProctoringEventDao extends QuestionCatalogDao {
             p.setString(1,key);p.setString(2,code);p.setObject(3,occurred);p.setLong(4,attempt);
             if(p.executeUpdate()!=1)throw new IllegalStateException();
         }
+    }
+    public void expectPhoto(Connection c,long attempt,String key)throws SQLException{
+        update(c,"UPDATE proctoring_events SET detail_json=JSON_SET(detail_json,'$.photo','PENDING') WHERE attempt_id=? AND client_event_id=?",attempt,key);
     }
     public record Signal(long attempt,String code,String source){}
     public Map<Signal,Long> counts(Connection c,List<Map<String,Object>> visible)throws SQLException{
@@ -61,6 +66,7 @@ public final class ProctoringEventDao extends QuestionCatalogDao {
         String sort=f.oldest?" ASC":" DESC";
         var events=rows(c,"SELECT a.status attempt_state,a.raw_score,a.penalty_score,a.total_score,a.trigger_warning_id,(SELECT COUNT(*) FROM proctoring_warnings pw WHERE pw.attempt_id=a.id) warning_count,p.id,p.attempt_id,a.student_id,u.full_name,u.user_code,e.title,p.event_code,p.severity,p.server_received_at,p.client_occurred_at,p.detail_json->>'$.source' source,"+
             """
+            COALESCE((SELECT IF(x.deleted_at IS NULL AND x.expires_at>UTC_TIMESTAMP(3),'AVAILABLE','EXPIRED') FROM proctoring_evidence x WHERE x.event_id=p.id LIMIT 1),IF(p.detail_json->>'$.photo'='PENDING' AND p.server_received_at<UTC_TIMESTAMP(3)-INTERVAL 2 MINUTE,'INCOMPLETE',p.detail_json->>'$.photo'),'NONE') photo_state,
             JSON_VALUE(e.policy_snapshot_json,'$.policy_name') policy_name,
             e.policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,
             e.policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,

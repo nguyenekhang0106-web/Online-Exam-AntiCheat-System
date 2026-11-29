@@ -6,13 +6,41 @@
     const message = document.querySelector("#monitor-status");
     const deadline = performance.now() + Number(document.querySelector("#remaining").dataset.seconds) * 1000;
     const queue = [];
+    const photos=new Map();
+    let capturedAt=-Infinity, capturedCount=0;
+    function capture(key){
+        if(!key || webcam?.dataset.photo!=="true" || performance.now()-capturedAt<60000 || capturedCount>=30)return;
+        const video=webcam.querySelector("video");
+        if(!video?.videoWidth || video.readyState<2)return;
+        capturedAt=performance.now();capturedCount++;
+        try{
+            const canvas=document.createElement("canvas");
+            const scale=Math.min(1,640/video.videoWidth,480/video.videoHeight);
+            canvas.width=Math.max(1,Math.round(video.videoWidth*scale));
+            canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
+            canvas.getContext("2d").drawImage(video,0,0,canvas.width,canvas.height);
+            photos.set(key,new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",0.75)));
+        }catch{photos.set(key,Promise.resolve(null));}
+    }
+    async function upload(key,photo){
+        const blob=await photo;
+        const url="proctoring/evidence?"+new URLSearchParams({attempt:form.elements.id.value,key});
+        const headers={"X-CSRF-Token":form.elements.csrf.value};
+        try{
+            if(blob && blob.size<=204800){
+                const r=await fetch(url,{method:"POST",redirect:"error",headers:{...headers,"Content-Type":"image/jpeg"},body:blob});
+                if(r.ok || r.status===429)return;
+            }
+        }catch{/* The event already committed. Only report the upload outcome. */}
+        await fetch(url,{method:"POST",redirect:"error",headers:{...headers,"X-Evidence-Result":"failed"}});
+    }
     const last = new Map();
     let active = true, busy = false, timer, controller, next = 0, failures = 0;
     function stop() {
         active = false;
         clearTimeout(timer);
         controller?.abort();
-        queue.length = 0;
+        queue.length = 0;photos.clear();
     }
     function schedule() {
         clearTimeout(timer);
@@ -28,10 +56,12 @@
         next = performance.now() + 2200;
         try {
             const body = new URLSearchParams({...queue[0], attempt: form.elements.id.value, csrf: form.elements.csrf.value});
+            if(photos.has(queue[0].key))body.set("photoExpected","1");
             const r = await fetch("proctoring/events", {method:"POST", body, signal:controller.signal, redirect:"manual"});
             if (r.headers.get("X-Attempt-State") === "FORCED_SUBMITTED") { stop(); location.reload(); return; }
             if (r.status === 201 || r.status === 204) {
-                queue.shift(); failures = 0;
+                const item=queue.shift(); failures = 0;
+                if(item && photos.has(item.key)){const photo=photos.get(item.key);photos.delete(item.key);void upload(item.key,photo).catch(()=>{});}
             } else if (r.status === 429) {
                 next = performance.now() + Math.max(60, Number(r.headers.get("Retry-After")) || 60) * 1000;
                 message.textContent = "Ghi nhận tín hiệu tạm nghỉ. Bạn vẫn có thể làm và nộp bài.";
@@ -50,9 +80,9 @@
             clearTimeout(timeout); busy = false; schedule();
         }
     }
-    function report(code, note) {
+    function report(code, note, debounceMs=1500) {
         const now = performance.now();
-        if (!active || now >= deadline || now - (last.get(code) ?? -Infinity) < 1500) return;
+        if (!active || now >= deadline || now - (last.get(code) ?? -Infinity) < debounceMs) return;
         last.set(code,now);
         if (queue.length >= 20) { message.textContent = "Hàng đợi tín hiệu đã đầy. Bạn vẫn có thể làm bài."; return; }
         // randomUUID requires a secure context. getRandomValues also supports local HTTP deployments.
@@ -62,8 +92,18 @@
         const key = [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
         queue.push({code,key,occurred:new Date().toISOString()});
         message.textContent = note;
-        schedule();
+        schedule();return key;
     }
+    const webcam=document.querySelector("[data-webcam]");
+    for(const [event,code] of [["webcam:ready","CAMERA_READY"],["webcam:off","CAMERA_OFF"],
+        ["webcam:interrupted","CAMERA_INTERRUPTED"],["webcam:ai-unavailable","AI_UNAVAILABLE"]]){
+        webcam?.addEventListener(event,()=>report(code,"Đã ghi nhận trạng thái webcam cục bộ.",0));
+    }
+    if(webcam?.dataset.webcam==="OPTIONAL")report("CAMERA_OFF","Webcam tùy chọn chưa bật.",0);
+    webcam?.addEventListener("face:state",({detail})=>{
+        if(detail?.version===1 && ["NO_FACE","MULTIPLE_FACES"].includes(detail.state))
+            capture(report(detail.state,"Đã ghi nhận tín hiệu nhận diện để giảng viên xem xét."));
+    });
     let blurTimer;
     if (monitor.dataset.focus === "true") {
         let hidden = document.hidden, blurred = !document.hasFocus();

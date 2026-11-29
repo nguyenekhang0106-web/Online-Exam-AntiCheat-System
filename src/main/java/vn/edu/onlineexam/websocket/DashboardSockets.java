@@ -16,6 +16,7 @@ public final class DashboardSockets implements ServletContextListener {
     private volatile boolean stopping;
     private record Key(long exam, Long attempt, Kind kind) {}
     private final Map<Key, Change> pending=new LinkedHashMap<>();
+    private final List<Change> pendingDistinct=new ArrayList<>();
     private final ScheduledExecutorService batch=Executors.newSingleThreadScheduledExecutor();
 
     private void committed(Kind kind,long exam,Long attempt){
@@ -25,7 +26,16 @@ public final class DashboardSockets implements ServletContextListener {
 
     private void flush(){
         List<Change> ready;
-        synchronized(pending){ready=List.copyOf(pending.values());pending.clear();}
+        synchronized(pending){
+            if(pending.isEmpty() && pendingDistinct.isEmpty()) ready=List.of();
+            else {
+                ready=new ArrayList<>(pending.size()+pendingDistinct.size());
+                ready.addAll(pending.values());
+                ready.addAll(pendingDistinct);
+                pending.clear();
+                pendingDistinct.clear();
+            }
+        }
         connections.forEach(DashboardSocket::recoverOverflow);
         if(ready.isEmpty())return;
         var byExam=new HashMap<Long,List<Change>>();
@@ -40,9 +50,9 @@ public final class DashboardSockets implements ServletContextListener {
     }
     public void contextInitialized(ServletContextEvent event){
         DashboardChanges.listen(this::committed);
-        batch.scheduleWithFixedDelay(this::flush,200,200,TimeUnit.MILLISECONDS);
+        batch.scheduleWithFixedDelay(this::flush,100,100,TimeUnit.MILLISECONDS);
         event.getServletContext().setAttribute(KEY,this);
-        health.scheduleWithFixedDelay(()->connections.forEach(DashboardSocket::revalidate),15,15,TimeUnit.SECONDS);
+        health.scheduleWithFixedDelay(()->connections.forEach(DashboardSocket::revalidate),5,5,TimeUnit.SECONDS);
     }
     synchronized boolean add(DashboardSocket socket){
         if(stopping || connections.size()>=128 || connections.stream().filter(s->s.owner==socket.owner).count()>=8)return false;
@@ -56,12 +66,21 @@ public final class DashboardSockets implements ServletContextListener {
             this(eventId,kind,examId,attemptId,java.time.Instant.now());
         }
     }
+    private static final Set<Kind> BATCHED_DISTINCT=Set.of(
+            Kind.ATTEMPT_STARTED, Kind.PROCTORING_EVENT_CREATED, Kind.ATTEMPT_SUBMITTED,
+            Kind.CONNECTION_STATUS_CHANGED, Kind.CONCURRENT_SESSION_CHANGED);
+
     public void dispatch(Change change){
         if(stopping)return;
         if(change.kind()==Kind.ATTEMPT_PROGRESS_UPDATED || change.kind()==Kind.HEARTBEAT_UPDATED){
             var key=new Key(change.examId(),change.attemptId(),change.kind());
             synchronized(pending){
                 if(pending.size()<1024 || pending.containsKey(key)){pending.put(key,change);return;}
+            }
+            connections.forEach(s->{if(s.subscribedTo(change.examId()))s.overflow();});
+        }else if(BATCHED_DISTINCT.contains(change.kind())){
+            synchronized(pending){
+                if(pendingDistinct.size()<2048){pendingDistinct.add(change);return;}
             }
             connections.forEach(s->{if(s.subscribedTo(change.examId()))s.overflow();});
         }else distribute(change);
@@ -80,7 +99,7 @@ public final class DashboardSockets implements ServletContextListener {
         synchronized(this){stopping=true;}
         DashboardChanges.listen(null);
         batch.shutdownNow();
-        synchronized(pending){pending.clear();}
+        synchronized(pending){pending.clear();pendingDistinct.clear();}
         health.shutdownNow();delivery.shutdownNow();
         connections.forEach(DashboardSocket::disconnect);
         event.getServletContext().removeAttribute(KEY);

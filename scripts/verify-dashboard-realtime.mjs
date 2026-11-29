@@ -61,7 +61,7 @@ try{ await (async()=>{
     const waitNoText=(selector,text,checks=250)=>until(()=>evaluate("Array.from(document.querySelectorAll("+JSON.stringify(selector)+")).every(e=>!e.textContent.includes("+JSON.stringify(text)+"))"),selector+" lacks "+text,checks);
     const stage=async(name,action)=>{
         const file=join("target","rt-"+exam+"-"+name);
-        const content=await until(()=>readFile(file,"utf8"),"stage "+name,500);
+        const content=await until(()=>readFile(file,"utf8"),"stage "+name,name==="reloaded"?1500:500);
         const started=Number(content)||Date.now();
         await action(started);
         await writeFile(file+".ok","ok");

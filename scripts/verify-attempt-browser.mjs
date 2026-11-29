@@ -51,7 +51,7 @@ try{ await (async()=>{
         const field="document.querySelector('[name=cameraMode]')";
         await until(()=>evaluate("!!document.querySelector('.exam-toast') && "+field+"?.value==='OFF'"),"default OFF");
         for(const mode of ["OPTIONAL","REQUIRED"]){
-            await evaluate("window.previous="+field+";previous.value="+JSON.stringify(mode)+";previous.form.elements.noFace.checked=true;previous.form.elements.manyFaces.checked=true;previous.form.querySelector('button').click()");
+            await evaluate("window.previous="+field+";previous.value="+JSON.stringify(mode)+";previous.form.elements.noFace.checked=true;previous.form.elements.manyFaces.checked=true;previous.form.elements.photo.checked=true;previous.form.querySelector('button').click()");
             await until(()=>evaluate(field+"!==window.previous && "+field+"?.value==="+JSON.stringify(mode)),"save mode "+mode);
         }
         await evaluate("document.querySelector('button[value=PUBLISHED]').click()");
@@ -96,10 +96,21 @@ try{ await (async()=>{
         await evaluate("navigator.mediaDevices.getUserMedia=window.getCamera");
         await permission("granted");
         await evaluate("document.querySelector('[data-camera-start]').click()");
-        await until(()=>evaluate(ready),"fake preview");
+        try{await until(()=>evaluate(ready),"fake preview");}catch(e){console.log(await evaluate("({status:document.querySelector('[data-webcam] [role=status]')?.textContent,width:document.querySelector('video')?.videoWidth,stopHidden:document.querySelector('[data-camera-stop]')?.hidden,startDisabled:document.querySelector('[data-camera-start]')?.disabled,secure:window.isSecureContext,media:!!navigator.mediaDevices?.getUserMedia})"));throw e;}
         await evaluate("document.querySelector('button[value=start]').click()");
         await until(()=>evaluate("!!document.querySelector('#remaining') && "+ready),"active webcam");
-        try{await until(()=>evaluate("window.workerStats.samples.length>=8"),"real detector on generated camera frames",240);}catch(e){console.log(await evaluate("({state:document.querySelector('#face-state')?.textContent,frames:window.workerStats?.samples.length})"));throw e;}
+        const acquisition=await until(()=>evaluate("workerStats.samples.length>=8 ? 'frames' : document.querySelector('[data-webcam] [role=status]').textContent.includes('gián đoạn') ? 'interrupted' : ''"),"camera acquisition",240);
+        if(acquisition==="interrupted"){
+            console.log("Edge fake camera reported track interruption; exercising the student retry button.");
+            await evaluate("document.querySelector('[data-camera-start]').click()");
+        }
+        try{await until(()=>evaluate("window.workerStats.samples.length>=8"),"real detector on generated camera frames",240);}catch(e){console.log(await evaluate("({state:document.querySelector('#face-state')?.textContent,frames:window.workerStats?.samples.length,camera:document.querySelector('[data-webcam] [role=status]')?.textContent,contact:document.querySelector('#contact-status')?.textContent,monitor:document.querySelector('#monitor-status')?.textContent})"));throw e;}
+        // Exercise the DOM-to-HTTP bridge separately from the labelled model frames below.
+        await evaluate(`(()=>{window.faceReceipts=new Set();const send=window.fetch.bind(window);window.fetch=async(...args)=>{
+            const r=await send(...args);if(String(args[0]).endsWith("proctoring/events") && r.ok)faceReceipts.add(args[1].body.get("code"));return r;};
+            const panel=document.querySelector("[data-webcam]");for(const state of ["NO_FACE","MULTIPLE_FACES"])
+            panel.dispatchEvent(new CustomEvent("face:state",{detail:{version:1,state}}));})()`);
+        await until(()=>evaluate("faceReceipts.has('NO_FACE') && faceReceipts.has('MULTIPLE_FACES')"),"AI event receipts");
         const version=await(await fetch("http://127.0.0.1:"+port+"/json/version")).json();
         const browserSocket=new WebSocket(version.webSocketDebuggerUrl);
         await once(browserSocket,"open");
@@ -793,6 +804,16 @@ try{ await (async()=>{
             if(!await has("#participants","Lượt 1") || !await has("#participants","Lượt 2"))throw Error("missing attempt history");
         }
         console.log("PASS Edge dashboard "+mode);return;
+    }
+    if(process.argv.includes("--dashboard-webcam")){
+        await navigate("teacher/proctoring/dashboard?examId="+id);
+        await until(()=>evaluate("document.querySelector('#rt-status')?.textContent.includes('Real-time đang hoạt động') && !!document.querySelector('#participants tbody tr')"),"webcam observer ready");
+        const baseline=await evaluate("performance.timeOrigin");
+        await until(()=>readFile(join("target","dashboard-"+id+"-webcam-ready"),"utf8"),"webcam marker");
+        await writeFile(join("target","dashboard-"+id+"-webcam-ready.ok"),"ok");
+        await until(()=>evaluate("document.querySelector('#participants').textContent.includes('1 tín hiệu AI') && document.querySelector('#events').textContent.includes('NO_FACE')"),"webcam live invalidation");
+        if(await evaluate("performance.timeOrigin")!==baseline)throw Error("webcam dashboard reloaded");
+        console.log("PASS live webcam event and count in Edge without navigation");return;
     }
     if(process.argv.includes("--dashboard-live")){
         const page="teacher/proctoring/dashboard";

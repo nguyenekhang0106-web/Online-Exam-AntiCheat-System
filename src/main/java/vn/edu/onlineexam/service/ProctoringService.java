@@ -9,7 +9,7 @@ import vn.edu.onlineexam.dao.*;
 import vn.edu.onlineexam.service.QuestionBankService.Access;
 
 public final class ProctoringService {
-    public static final Set<String> CODES=Set.of("CONNECTION_LOST","CONNECTION_RESTORED","WINDOW_BLUR","TAB_HIDDEN","FULLSCREEN_EXIT","COPY_ATTEMPT","PASTE_ATTEMPT");
+    public static final Set<String> CODES=Set.of("CAMERA_READY","CAMERA_OFF","CAMERA_INTERRUPTED","AI_UNAVAILABLE","NO_FACE","MULTIPLE_FACES","CONNECTION_LOST","CONNECTION_RESTORED","WINDOW_BLUR","TAB_HIDDEN","FULLSCREEN_EXIT","COPY_ATTEMPT","PASTE_ATTEMPT");
     public static final class Limited extends RuntimeException {}
     private final JdbcUnitOfWork jdbc;
     private final AuthDao auth=new AuthDao();
@@ -21,6 +21,9 @@ public final class ProctoringService {
     }
     public record Receipt(boolean created,boolean forced){}
     public Receipt receive(Access a,long attempt,String key,String code,LocalDateTime occurred)throws SQLException{
+        return receive(a,attempt,key,code,occurred,false);
+    }
+    public Receipt receive(Access a,long attempt,String key,String code,LocalDateTime occurred,boolean photoExpected)throws SQLException{
         if(attempt<=0 || key==null || !UUID.fromString(key).toString().equals(key) || code==null || !CODES.contains(code)
             || occurred!=null && (occurred.getNano()%1000000!=0 || occurred.getYear()<1000 || occurred.getYear()>9999))throw new IllegalArgumentException();
         return jdbc.transaction(c->{
@@ -35,11 +38,19 @@ public final class ProctoringService {
             }
             var now=new AttemptDao().now(c);
             if(!"IN_PROGRESS".equals(row.get("status")) || !now.isBefore((LocalDateTime)row.get("deadline_at")))throw new IllegalStateException();
+            if(Set.of("CAMERA_READY","CAMERA_OFF","CAMERA_INTERRUPTED","AI_UNAVAILABLE","NO_FACE","MULTIPLE_FACES").contains(code)){
+                if(!Set.of("OPTIONAL","REQUIRED").contains(String.valueOf(row.get("camera_mode"))))throw new IllegalStateException();
+                boolean none=Set.of("1","true").contains(String.valueOf(row.get("no_face")));
+                boolean many=Set.of("1","true").contains(String.valueOf(row.get("many_faces")));
+                if(("NO_FACE".equals(code) && !none) || ("MULTIPLE_FACES".equals(code) && !many)
+                    || ("AI_UNAVAILABLE".equals(code) && !none && !many))throw new IllegalStateException();
+            }
             String policy=switch(code){case "WINDOW_BLUR","TAB_HIDDEN"->"focus_policy";case "FULLSCREEN_EXIT"->"fullscreen_policy";case "PASTE_ATTEMPT"->"paste_policy";default->null;};
             if(policy!=null && !Set.of("true","1").contains(String.valueOf(row.get(policy))))throw new IllegalStateException();
             if("1".equals(row.get("enforcement_enabled")))new AttemptService(jdbc).entitled(c,row,a.actor().id(),now);
             if(dao.full(c,attempt))throw new Limited();
             dao.append(c,attempt,key,code,occurred);
+            if(photoExpected && Set.of("NO_FACE","MULTIPLE_FACES").contains(code) && "1".equals(String.valueOf(row.get("photo"))))dao.expectPhoto(c,attempt,key);
             long exam=AttemptDao.num(row,"exam_id");
             jdbc.changed(c,Kind.PROCTORING_EVENT_CREATED,exam,attempt);
             String limitKey=switch(code){case "TAB_HIDDEN" -> "max_tabs"; case "FULLSCREEN_EXIT" -> "max_exits"; default -> null;};
@@ -121,6 +132,8 @@ public final class ProctoringService {
                 return "Thông tin phiên do máy chủ xác minh.";
         }
         if(!"BROWSER".equals(source) || !CODES.contains(code))return "Chưa có quy tắc cho tổ hợp mã và nguồn.";
+        if(Set.of("MULTIPLE_FACES","NO_FACE").contains(code))return "Tín hiệu AI do trình duyệt báo cáo sau ngưỡng liên tục. Cần giảng viên xem xét.";
+        if(Set.of("CAMERA_READY","CAMERA_OFF","CAMERA_INTERRUPTED","AI_UNAVAILABLE").contains(code))return "Trạng thái kỹ thuật do trình duyệt báo cáo.";
         String flag=switch(code){
             case "WINDOW_BLUR","TAB_HIDDEN" -> "focus_policy";
             case "FULLSCREEN_EXIT" -> "fullscreen_policy";

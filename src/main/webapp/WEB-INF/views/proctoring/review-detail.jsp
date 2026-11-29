@@ -111,6 +111,10 @@
 
 <p><strong>Nguồn:</strong> <%=escape(source)%>
  · <strong>Số lần cùng mã/nguồn trong lượt:</strong> <%=count%></p>
+<% if(Set.of("NO_FACE","MULTIPLE_FACES").contains(code)){ %>
+<p>Ảnh bằng chứng · <% switch(String.valueOf(event.get("photo_state"))){case "AVAILABLE": %>
+<a href="../evidence?attempt=<%=aid%>&amp;event=<%=eid%>" target="_blank" rel="noopener noreferrer">Xem ảnh</a>
+<% break; case "EXPIRED": %>Đã hết hạn<% break; case "PENDING": %>Đang chờ ảnh<% break; case "INCOMPLETE": %>Chưa nhận được ảnh từ trình duyệt<% break; case "FAILED": %>Tải ảnh thất bại<% break; default: %>Không lưu ảnh<% } %></p><% } %>
 <p><strong>Đánh giá theo chính sách:</strong> <%=escape(assessment)%></p>
 <% if (event.get("policy_name") != null) { %>
 <p><strong>Mẫu giám sát:</strong> <%=escape(event.get("policy_name"))%></p>

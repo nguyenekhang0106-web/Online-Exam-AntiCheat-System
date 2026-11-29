@@ -15,35 +15,42 @@ public final class AttemptDao extends QuestionCatalogDao {
         try(var p=c.prepareStatement("SELECT UTC_TIMESTAMP(3)");var r=p.executeQuery()){r.next();return r.getObject(1,LocalDateTime.class);}
     }
     public Map<String,Object> exam(Connection c,long id)throws SQLException{
-        return one(c,"SELECT id,title,status,JSON_VALUE(policy_snapshot_json,'$.webcam.mode') webcam_mode,policy_snapshot_json->>'$.max_tab_switches' tabs,policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,policy_snapshot_json->>'$.max_fullscreen_exits' exits,policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,policy_snapshot_json->>'$.enforcement.version' policy_version,policy_snapshot_json->>'$.enforcement.enabled' enforced,policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,policy_snapshot_json->>'$.enforcement.penalty_points' penalty,max_attempts,duration_minutes,grading_policy,policy_snapshot_json,shuffle_questions,shuffle_options FROM exams WHERE id=? FOR SHARE",id);
+        return one(c,"SELECT id,title,status,JSON_VALUE(policy_snapshot_json,'$.webcam.photo') photo,JSON_VALUE(policy_snapshot_json,'$.webcam.mode') webcam_mode,policy_snapshot_json->>'$.max_tab_switches' tabs,policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,policy_snapshot_json->>'$.max_fullscreen_exits' exits,policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,policy_snapshot_json->>'$.enforcement.version' policy_version,policy_snapshot_json->>'$.enforcement.enabled' enforced,policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,policy_snapshot_json->>'$.enforcement.penalty_points' penalty,max_attempts,duration_minutes,grading_policy,policy_snapshot_json,shuffle_questions,shuffle_options FROM exams WHERE id=? FOR SHARE",id);
     }
     public List<Map<String,Object>> windows(Connection c,long exam,long student)throws SQLException{
-        var personal=rows(c,"SELECT id grant_id,opens_at,closes_at,max_attempts_override,'PERSONAL' scope FROM exam_student_assignments WHERE exam_id=? AND student_id=? FOR SHARE",exam,student);
+        return windows(c,exam,student,true);
+    }
+    public List<Map<String,Object>> windows(Connection c,long exam,long student,boolean lock)throws SQLException{
+        String suffix=lock?" FOR SHARE":"";
+        var personal=rows(c,"SELECT id grant_id,opens_at,closes_at,max_attempts_override,'PERSONAL' scope FROM exam_student_assignments WHERE exam_id=? AND student_id=?"+suffix,exam,student);
         personal.addAll(rows(c,"""
             SELECT a.id grant_id,a.opens_at,a.closes_at,a.max_attempts_override,'COURSE' scope FROM exam_course_assignments a
             JOIN course_offerings o ON o.id=a.offering_id JOIN course_enrollments n ON n.offering_id=o.id
             JOIN exams e ON e.id=a.exam_id AND e.subject_id=o.subject_id
-            WHERE a.exam_id=? AND n.student_id=? AND n.status='ENROLLED' AND o.status='ACTIVE' FOR SHARE
-            """,exam,student));
+            WHERE a.exam_id=? AND n.student_id=? AND n.status='ENROLLED' AND o.status='ACTIVE'"""+suffix,exam,student));
         personal.addAll(rows(c,"""
             SELECT a.id grant_id,a.opens_at,a.closes_at,a.max_attempts_override,'CLASS' scope FROM exam_class_assignments a
             JOIN classes cl ON cl.id=a.class_id JOIN class_students cs ON cs.class_id=cl.id
-            WHERE a.exam_id=? AND cs.student_id=? AND cs.status='ACTIVE' AND cl.status='ACTIVE' FOR SHARE
-            """,exam,student));
-        personal.addAll(rows(c,"SELECT id grant_id,opens_at,closes_at,max_attempts_override,'PUBLIC' scope FROM exam_public_assignments WHERE exam_id=? FOR SHARE",exam));
+            WHERE a.exam_id=? AND cs.student_id=? AND cs.status='ACTIVE' AND cl.status='ACTIVE'"""+suffix,exam,student));
+        personal.addAll(rows(c,"SELECT id grant_id,opens_at,closes_at,max_attempts_override,'PUBLIC' scope FROM exam_public_assignments WHERE exam_id=?"+suffix,exam));
         return personal;
     }
     public List<Map<String,Object>> previous(Connection c,long exam,long student)throws SQLException{
         return rows(c,"SELECT id,attempt_no,status,deadline_at FROM exam_attempts WHERE exam_id=? AND student_id=? ORDER BY attempt_no DESC FOR UPDATE",exam,student);
     }
     public Map<String,Object> lock(Connection c,long id,long student)throws SQLException{
+        return attemptDetail(c,id,student,true);
+    }
+    public Map<String,Object> readDetail(Connection c,long id,long student)throws SQLException{
+        return attemptDetail(c,id,student,false);
+    }
+    private Map<String,Object> attemptDetail(Connection c,long id,long student,boolean lock)throws SQLException{
         return one(c,"""
             SELECT a.*,e.title,e.status exam_status,e.pass_percentage,e.grading_policy,
             e.policy_snapshot_json->>'$.warn_on_focus_loss' monitor_focus,
             e.policy_snapshot_json->>'$.require_fullscreen' monitor_fullscreen,
-            JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_face') no_face,JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_seconds') no_seconds,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_faces') many_faces,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_seconds') many_seconds,JSON_VALUE(e.policy_snapshot_json,'$.webcam.mode') webcam_mode,e.policy_snapshot_json->>'$.detect_paste' monitor_paste FROM exam_attempts a JOIN exams e ON e.id=a.exam_id
-            WHERE a.id=? AND a.student_id=? FOR UPDATE OF a FOR SHARE OF e
-            """,id,student);
+            JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_face') no_face,JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_seconds') no_seconds,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_faces') many_faces,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_seconds') many_seconds,JSON_VALUE(e.policy_snapshot_json,'$.webcam.photo') photo,JSON_VALUE(e.policy_snapshot_json,'$.webcam.mode') webcam_mode,e.policy_snapshot_json->>'$.detect_paste' monitor_paste FROM exam_attempts a JOIN exams e ON e.id=a.exam_id
+            WHERE a.id=? AND a.student_id=?""" + (lock ? " FOR UPDATE OF a FOR SHARE OF e" : ""),id,student);
     }
     public long audit(Connection c,Long student,String type,long id,String action)throws SQLException{
         return insert(c,"INSERT INTO audit_logs(actor_user_id,target_type,target_id,action_code) VALUES(?,?,?,?)",student,type,id,action);
@@ -153,14 +160,28 @@ public final class AttemptDao extends QuestionCatalogDao {
             "(SELECT COALESCE(MAX(l.id),0) FROM audit_logs l WHERE l.target_type='attempt_questions' AND l.target_id=aq.id) revision "+
             ITEMS+" WHERE aq.attempt_id=? ORDER BY aq.display_order",attempt);
     }
+    public Map<String,Object> question(Connection c,long attempt,long questionId)throws SQLException{
+        return one(c,"SELECT aq.id,aq.display_order,aq.points_snapshot,q.question_type,"+
+            "(SELECT COALESCE(MAX(l.id),0) FROM audit_logs l WHERE l.target_type='attempt_questions' AND l.target_id=aq.id) revision "+
+            ITEMS+" WHERE aq.attempt_id=? AND aq.id=?",attempt,questionId);
+    }
     public List<Map<String,Object>> options(Connection c,long attempt,long question)throws SQLException{
         return rows(c,"SELECT o.id,o.option_content,CAST(ch.option_id IS NOT NULL AS UNSIGNED) selected "+ITEMS+
             " JOIN attempt_option_orders ord ON ord.attempt_question_id=aq.id JOIN question_version_options o ON o.id=ord.option_id AND o.question_version_id=v.id LEFT JOIN attempt_answers ans ON ans.attempt_question_id=aq.id LEFT JOIN attempt_answer_choices ch ON ch.answer_id=ans.id AND ch.option_id=o.id WHERE aq.attempt_id=? AND aq.id=? ORDER BY ord.display_order",attempt,question);
     }
     public Map<Long,List<Map<String,Object>>> allOptions(Connection c,long attempt)throws SQLException{
         var grouped=new HashMap<Long,List<Map<String,Object>>>();
-        for(var row:rows(c,"SELECT aq.id attempt_question_id,o.id,o.option_content,CAST(ch.option_id IS NOT NULL AS UNSIGNED) selected "+ITEMS+
-            " JOIN attempt_option_orders ord ON ord.attempt_question_id=aq.id JOIN question_version_options o ON o.id=ord.option_id AND o.question_version_id=v.id LEFT JOIN attempt_answers ans ON ans.attempt_question_id=aq.id LEFT JOIN attempt_answer_choices ch ON ch.answer_id=ans.id AND ch.option_id=o.id WHERE aq.attempt_id=? ORDER BY aq.display_order,ord.display_order",attempt)){
+        for(var row:rows(c,"""
+            SELECT STRAIGHT_JOIN aq.id attempt_question_id,o.id,o.option_content,CAST(ch.option_id IS NOT NULL AS UNSIGNED) selected
+            FROM attempt_questions aq
+            JOIN exam_attempts a ON a.id=aq.attempt_id
+            JOIN exam_questions x ON x.id=aq.exam_question_id AND x.exam_id=a.exam_id
+            JOIN attempt_option_orders ord ON ord.attempt_question_id=aq.id
+            JOIN question_version_options o ON o.id=ord.option_id AND o.question_version_id=x.question_version_id
+            LEFT JOIN attempt_answers ans ON ans.attempt_question_id=aq.id
+            LEFT JOIN attempt_answer_choices ch ON ch.answer_id=ans.id AND ch.option_id=o.id
+            WHERE aq.attempt_id=? ORDER BY aq.display_order,ord.display_order
+            """,attempt)){
             grouped.computeIfAbsent(num(row,"attempt_question_id"),k->new ArrayList<>()).add(row);
         }
         return grouped;

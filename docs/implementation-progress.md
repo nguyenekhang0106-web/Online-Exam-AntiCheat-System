@@ -877,3 +877,69 @@ Các thay đổi nằm ở ExamServlet, ExamService, ExamDao, AttemptService, At
 Trên 22 khung hình camera giả lập, tốc độ quan sát 3,63 FPS và thời gian suy luận trung bình 13,5 ms. Nhóm tiến trình Edge thử nghiệm dùng 756,9 MiB bộ nhớ private và CPU tương đương 75% một lõi. Số liệu bao gồm trình duyệt cùng bộ dựng hình phần mềm. Độ trễ riêng của năm khung hình ảnh mẫu lần lượt là 11, 17, 5, 6 và 7 ms. Chưa đo đối chứng khi tắt AI hoặc đánh giá độ chính xác trên người dùng thực tế.
 
 Nhật ký cục bộ: target/face-device.log và target/face-regression.log. Phạm vi kết thúc tại tín hiệu DOM cục bộ của 7D.2.
+
+## 7D.3 · Sự kiện webcam, Dashboard và xem xét
+
+Ngày 29/11/2026. Endpoint hiện có tiếp nhận tín hiệu webcam theo snapshot. Dashboard đọc trạng thái gần nhất, thời điểm báo cáo và tổng số sự kiện AI của từng lượt qua REST sau thông báo WebSocket post-commit. Giảng viên có thể xem lịch sử và bác bỏ nghi vấn bằng FALSE_POSITIVE. Tín hiệu AI có nguồn BROWSER và mức INFO. Phần lưu ảnh chờ phê duyệt kho lưu trữ, giới hạn ảnh và chính sách xóa theo đề xuất trong hợp đồng webcam.
+
+Thành phần thay đổi gồm ProctoringService, ProctoringEventDao, dashboard/participants.sql, proctoring-dashboard.js, browser-proctoring.js, webcam.js, face-monitor.js, webcam.jspf, events.jsp. Các kịch bản ở VerifyAttempts.java, verify-attempt-browser.mjs và verify-dashboard-realtime.mjs. Chi tiết API và quyền riêng tư ghi trong [hợp đồng webcam](webcam-proctoring-contract.md) và [hợp đồng Dashboard](dashboard-websocket-contract.md).
+
+- PASS Maven clean package và package lại WAR. UX.1–UX.5 và hồi quy danh mục kết thúc với mã 0.
+- PASS các ca intake, idempotency, quota, ownership, rollback, heartbeat, autosave, điểm và cưỡng chế. PASS Dashboard Edge live và bảo toàn bộ lọc. Trong lần chạy full, bước đồng bộ test khi Tomcat reload đã hết thời gian chờ. Đã tăng thời gian chờ marker dành riêng cho reload.
+- PASS 7F.4 theo các kết quả integrity 30/50/100 sinh viên, kiểm tra bảo mật và HTTPS/WSS loopback. Với 100 sinh viên, 5 dashboard trong cùng đề, REST participants p50/p95 là 1288/3689 ms trong lần đo này.
+- NOT RUN camera vật lý. NOT RUN upload, tải và xóa ảnh vì đang chờ quyết định lưu trữ. Số đo tải trên là số đo dashboard tổng thể.
+- PASS bộ webcam chuyên biệt chạy riêng trên Edge, Tomcat thật và MySQL scratch (target/7d3-isolated.log, exit 0). Kiểm tra báo cáo sai policy, UUID trùng, hai mã AI được lưu, không sinh cảnh báo, từ chối sau khi đóng lượt và dashboard cập nhật bảng cùng số đếm không điều hướng. Ca kiểm tra vận chuyển hai mã dùng DOM event mô phỏng; detector MediaPipe thật được kiểm tra riêng trên ảnh có nhãn, kết quả 0/1/2 mặt và 1/1 trên hai biến thể tối/che một phần. Camera giả lập đạt 3,69 FPS, trung bình 64,8 ms/suy luận trên 32 khung hình, autosave 210 ms. Preview, reload, thu hồi stream/worker và giao diện 390/1280 đạt. Hai lần chạy trước đó từng gặp camera thử ngắt và HTTP 503 khi đăng nhập trong lúc chạy tải.
+- PASS lần chạy lại toàn bộ hồi quy với marker mới (target/7d3-full-final.log, exit 0). Edge xử lý đăng xuất và reload webapp, Tomcat khởi động lại giữ trạng thái và điểm; các màn hình kiểm tra đạt ở 390/1280 px. Phần sự kiện, review và dashboard đã nghiệm thu. Ảnh bằng chứng tiếp tục chờ phê duyệt.
+
+## 7D.3B · Tối ưu hiệu năng Dashboard & Lưu ảnh bằng chứng (29–30/11/2026)
+
+Tiếp quản phần triển khai đang dở của Codex trên nhánh `feature/exam-proctoring` (giữ nguyên toàn bộ nền tảng 7D.3 và phần khung 7D.3B của Codex gồm `EvidenceServlet`, `EvidenceDao`, `EvidenceService`, opt-in `$.webcam.photo`, `browser-proctoring.js`, `webcam.jspf`, `exam/detail.jsp`, `review-detail.jsp`), tiếp tục điều tra nguyên nhân gốc rễ độ trễ Dashboard ở mức 100 sinh viên và hoàn thiện các điểm còn thiếu của lưu ảnh bằng chứng. Không sửa `.env`, không sửa hoặc tạo mới migration (`V1`–`V11`), không ghi lên `online_exam_dev`.
+
+### 1. Điều tra nguyên nhân gốc rễ độ trễ Dashboard (bằng profiling `jstack`, `PROCESSLIST`, `GLOBAL STATUS`, `EXPLAIN ANALYZE` và `PhysicalDisk`)
+
+- **Kết luận về webcam:** Truy vấn webcam **không phải** nguyên nhân chính gây p95 `3.202–4.201 ms` ở bài 7F.4. Trên đề thi 7F.4 (`webcam.mode=OFF`), `camera_rows` đã bị MySQL ngắn mạch `Impossible WHERE` (`0,036 ms`); ngay cả khi bật `webcam.mode=REQUIRED` với 1.500 sự kiện cho 100 SV, nhánh webcam cũ chỉ chiếm `8,44 ms` (và đã được tối ưu xuống `0,75 ms` trong `EXPLAIN ANALYZE`).
+- **4 nguyên nhân thực sự được chứng minh bằng số liệu:**
+  1. **Quá tải concurrency vào MySQL + `AttemptDao.allOptions` 9 bảng:** cấu hình pool mặc định `48 Write / 32 Read` đẩy `Threads_running` lên `50–54` trên máy 12 luồng, gây nghẽn mutex InnoDB (`Innodb_row_lock_time = 20,9 giây`), đồng thời `21–31` luồng bị kẹt ở trạng thái `statistics` của optimizer do `AttemptDao.allOptions` join 9 bảng không `STRAIGHT_JOIN` (có cả bảng `questions` không dùng). Ngoài ra `AuthenticationService.current` mở giao dịch ghi + `FOR UPDATE` trên mọi yêu cầu sinh viên dù `touch` đã debounce 10 giây, `AttemptService.paper` giữ Write Pool + `FOR UPDATE` dù chỉ đọc, và `AttemptService.save` tải toàn bộ 20–50 câu của lượt chỉ để lọc 1 câu.
+  2. **Nghẽn monitor lock & bão `revalidate()` trên `DashboardSocket`:** `jstack` ghi nhận `6/8` luồng `delivery` cùng luồng `health` bị `BLOCKED` trên `synchronized DashboardSocket` khi hàng trăm sự kiện `ATTEMPT_STARTED`/`PROCTORING_EVENT_CREATED`/`ATTEMPT_SUBMITTED` gọi `deliver()` riêng lẻ tạo ~2.000 truy vấn `dao.authorized()` trực tiếp lên Read Pool.
+  3. **Kế hoạch SQL Dashboard chưa tối ưu:** `events.sql` chạy subquery `violation_reviews` trên toàn bộ 1.500 dòng trước `LIMIT 21` (`137 ms`); `base.sql` tính `ROW_NUMBER() priority` ngay cả cho `participants`/`events` không dùng và chạy `LEFT JOIN login_sessions` cả cho phiên đã đóng; `participants.sql` dùng 3 window function tạo 3 bảng tạm cho `camera_rows` và lặp subquery `ev` 63 lần cho 21 dòng; `ConnectionFactory` gửi thêm các lệnh `SET TRANSACTION`/`SELECT @@transaction_isolation` ở mỗi vòng mượn/trả.
+  4. **Yếu tố phần cứng cục bộ trên Windows:** đo `PhysicalDisk` xác nhận ổ NVMe QLC (`SOLIDIGM SSDPFINW512GZL`, còn ~15,8 GB trống) khi đầy SLC cache dưới `innodb_flush_log_at_trx_commit=1` bị tăng độ trễ ghi từ `0,08–0,20 ms` lên `30–46 ms` mỗi lần `FlushFileBuffers()`, làm tăng độ trễ toàn cục trong các lượt chạy liên tiếp kéo dài.
+
+### 2. Tối ưu đã triển khai & Hoàn thiện lưu ảnh bằng chứng 7D.3B
+
+- **Hiệu năng Dashboard & tải 100 SV:** tối ưu `ConnectionFactory` (Write Pool mặc định `16–24` theo lõi, Read Pool `12–24`, cache trạng thái `readOnly`/`isolation`/`autoCommit`), `AuthenticationService.current` + `AuthDao.activeShared` (`FOR SHARE` trên Read Pool, chỉ mở Write transaction khi `touch` quá 10 giây — vẫn bảo toàn tuần tự hóa thu hồi phiên trả `302`), `AttemptDao` (`allOptions` dùng `STRAIGHT_JOIN` bỏ `questions`, thêm `question()` 1 dòng cho `save()` và `readDetail()`/`windows(..., false)` cho `paper()` trên Read Pool), `dashboard/*.sql` (`base.sql`, `summary.sql`, `participants.sql`, `events.sql`), `DashboardService` (in-flight single-flight theo `(owner, view, query)`, không cache sau khi hoàn tất), `DashboardSockets` (flush `100 ms`, tách `pendingDistinct` không gộp sự kiện proctoring nhưng dùng chung 1 `revalidate()`/`deliverBatch`, chu kỳ `health` 5 giây).
+- **Hoàn thiện 7D.3B Evidence Storage (kế thừa và bổ sung trên code của Codex):**
+  - `EvidenceServlet.java`: hỗ trợ biến môi trường `ONLINE_EXAM_EVIDENCE_DIR` (chặn tuyệt đối thư mục nằm trong webroot, mặc định `<catalina.base>/private/online-exam-evidence`), dùng `ConnectionFactory.lazyFromEnvironment()` để tách Read/Write Pool, bổ sung `Content-Disposition: inline` cùng `Cache-Control: private, no-store` và `X-Content-Type-Options: nosniff`.
+  - `EvidenceService.java`: bổ sung kiểm tra path containment chuẩn hóa trong `file()`, **xóa ngay tệp vừa ghi khi giao dịch DB lỗi/rollback** (0 tệp mồ côi tức thì), chuyển `read()` sang Read Pool (`activeReadOnly`), và xử lý `sweep()` **độc lập theo từng bản ghi hết hạn** (chỉ ghi `deleted_at` sau khi xóa tệp thành công; lỗi I/O tạm thời giữ `deleted_at IS NULL` để retry ở nhịp sau mà không hủy công việc của các bản ghi khác).
+  - `scripts/VerifyAttempts.java`: bổ sung kiểm tra 0 tệp mồ côi ngay sau trigger rollback `503`, kiểm tra header bảo mật `GET /teacher/proctoring/evidence`, kiểm tra giao diện `review-detail.jsp` hiển thị liên kết `Xem ảnh` và trạng thái `Đã hết hạn`, và mô phỏng lỗi xóa tệp tạm thời (`dos:readonly`) xác minh `deleted_at IS NULL` trước khi retry thành công.
+
+### 3. So sánh hiệu năng Trước / Sau (7F.4 trên MySQL 9.6 cô lập, Tomcat 10.1.61)
+
+| Chỉ số (`EXPLAIN ANALYZE` 100 SV, 1.500 sự kiện) | Trước tối ưu (bàn giao) | Sau tối ưu (WAR cuối) | Cải thiện |
+| --- | ---: | ---: | --- |
+| `participants.sql` (webcam OFF) | `33,5 ms` | **`7,1 ms`** (`3,92 ms` trên tập 7F.4) | **4,7×** |
+| `participants.sql` (webcam REQUIRED, 1.500 events) | `35,0 ms` (`camera_rows: 8,44 ms`) | **`5,79 ms`** (`camera_counts: 0,75 ms`) | **6,0×** (nhánh webcam **11,3×**) |
+| `summary.sql` (100 SV) | `18,9 ms` | **`2,42 ms`** | **7,8×** |
+| `events.sql` (100 SV, 1.500 events) | `137,0 ms` | **`7,32 ms`** (`2,76 ms` trên tập 7F.4) | **18,7×** |
+
+| Mức tải 7F.4 | Chỉ số chính | Trước tối ưu (`7d3b-before` / `after` / `diag-handoff`) | Sau tối ưu — không nghẽn SSD (`target/7d3b-7f4-final.log`) | Sau tối ưu — có áp lực SSD QLC (`target/7d3b-7f4-verified.log`) |
+| --- | --- | ---: | ---: | ---: |
+| **30 SV + 1 GV** | `dash_participants` p95 / lỗi | `1.739 / 2.137 / 155 ms` · 0 lỗi | **`69 ms`** · 0 lỗi | **`66 ms`** · 0 lỗi |
+| **50 SV + 3 GV** | `dash_participants` p95 / throughput | `4.467 / 1.530 / 38 ms` | **`25 ms`** · `153,8 req/s` | **`38 ms`** · `148,5 req/s` |
+| **100 SV + 5 GV (5 phòng)** | `dash_participants` p95 / throughput | `3.252 / 2.284 / 1.536 ms` (`59–82 req/s`) | **`20 ms`** · **`257,7 req/s`** | **`249 ms`** (p50 `37 ms`) · `187,8 req/s` |
+| **100 SV + 5 WS (1 phòng)** | `dash_participants` p50 / p95 | `596/4.201` → `440/3.202` → `1.325/3.675 ms` | **`12 / 20 ms`** (**-99,5%**) | **`205 / 931 ms`** (**-75%**) |
+| | `dash_summary` / `dash_events` p95 | `1.966–2.376` / `2.322–3.093 ms` | **`15 / 16 ms`** | **`414 / 814 ms`** |
+| | `ws_delivery` p95 / `dash_e2e` p95 | `426–782` / `6.216–13.168 ms` | **`97 / 746 ms`** | **`246 / 1.518 ms`** |
+| | Throughput / Lỗi (`5xx`/`429`/`1013`) | `54–69 req/s` · `0/0/0` | **`270,0 req/s` · `0/0/0`** | **`112,3 req/s` · `0/0/0`** |
+| **Heartbeat Timeout Lag** | Trung vị DB / WS sau mốc 90 giây | `517–563 / 563–593 ms` | **`471 / 557 ms`** | **`500 / 500 ms`** |
+
+### 4. Kết quả nghiệm thu 7D.3B trên bản WAR cuối (`target/online-exam.war`)
+
+**7D.3B — COMPLETED (30/11/2026).** Toàn bộ build và 5 bộ kiểm thử trên bản WAR cuối đều kết thúc với **exit code 0**:
+
+- **Build & cú pháp:** `.\mvnw.cmd -o clean package` (`BUILD SUCCESS`, 114 lớp, Java release 21), `node --check` PASS toàn bộ `assets/js/*.js`.
+- **Webcam & Lưu ảnh bằng chứng 7D.1–7D.3B (`target/7d3b-evidence-verified.log`, exit 0):** PASS opt-in mặc định tắt, bật/đóng băng snapshot, thông báo sinh viên, MediaPipe detector thật trên Edge (`0/1/2/1/1`, autosave `131 ms`, `3,70 FPS`, trung bình `10,28 ms`/khung), upload JPEG thật từ Edge, từ chối khi tắt opt-in (`409`), CSRF sai (`403`), không phải JPEG (`400`), quá 200 KiB (`413`), rollback 0 file mồ côi giữ nguyên sự kiện (`503`), 1 ảnh/phút đồng thời (`204`/`429`), retry cùng UUID (`204`), đọc ảnh riêng tư + header bảo mật (`200`/`no-store`/`nosniff`), IDOR/student (`403`/`404`), `review-detail.jsp` (`Xem ảnh` / `Đã hết hạn`), hết hạn 7 ngày + retry khi lỗi xóa (`dos:readonly`) + dọn tệp mồ côi, hạn mức 30 ảnh trọn lượt (`429`), path traversal (`400`) và bền vững ảnh qua khởi động lại Tomcat.
+- **Tải, bảo mật và HTTPS/WSS 7F.4 (`target/7d3b-7f4-final.log`, `target/7d3b-7f4-verified.log`, exit 0):** PASS toàn vẹn dữ liệu 30/50/100 SV, 10/10 kiểm tra bảo mật (4.1–4.10) và reverse proxy HTTPS/WSS trên Edge.
+- **Hồi quy UX.1–UX.5 (`target/7d3b-ux-verified.log`, exit 0):** PASS toàn bộ.
+- **Hồi quy danh mục & vai trò (`target/7d3b-catalog-verified.log`, exit 0):** PASS 6/6 suite.
+- **Hồi quy toàn hệ thống (`target/7d3b-full-final.log`, exit 0):** PASS 7A–7E.5, UX.1, 7E.3, Real-time Dashboard 7F.1–7F.3C (bao gồm `ownership-revoked` và `revocation wins pending enforcement`), WebSocket reload/logout, Tomcat restart và 10/10 bố cục Edge 390/1280 px.
+- **NOT RUN / Giới hạn:** chưa kiểm thử trên camera vật lý thật (dùng fake video device của Edge), chưa chạy trực tiếp trên `online_exam_dev` hay triển khai Linux/Nginx thật, và chưa tạo migration mới (đề xuất duy nhất chờ duyệt nếu cần ở giai đoạn sau là `UNIQUE(event_id)` trên `proctoring_evidence`). Phạm vi dừng tại 7D.3B, chưa chuyển sang 7D.4 hay 7G.

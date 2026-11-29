@@ -1,3 +1,7 @@
+, ranked AS (
+ SELECT p.*, ROW_NUMBER() OVER(PARTITION BY p.studentId ORDER BY (p.attemptStatus='IN_PROGRESS') DESC,p.attemptNumber DESC,p.attemptId DESC) priority
+ FROM participant p
+)
 SELECT JSON_OBJECT('examId',e.id,'examTitle',e.title,'examStatus',e.status,
  'publicExam',CAST(IF(EXISTS(SELECT 1 FROM exam_public_assignments pa WHERE pa.exam_id=e.id),'true','false') AS JSON),
  'generatedAtUtc',CONCAT(REPLACE(UTC_TIMESTAMP(3),' ','T'),'Z'),
@@ -9,4 +13,4 @@ SELECT JSON_OBJECT('examId',e.id,'examTitle',e.title,'examStatus',e.status,
  'disconnectedStudentCount',COUNT(IF(connectionStatus='DISCONNECTED',1,NULL)),
  'concurrentSessionStudentCount',COUNT(IF(activeSessionCount>1,1,NULL)),
  'totalAttemptCount',(SELECT COUNT(*) FROM attempt),'totalWarningCount',(SELECT COALESCE(SUM(n),0) FROM warnings))
- FROM exam e LEFT JOIN participant p ON p.priority=1 GROUP BY e.id,e.title,e.status
+ FROM exam e LEFT JOIN ranked p ON p.priority=1 GROUP BY e.id,e.title,e.status

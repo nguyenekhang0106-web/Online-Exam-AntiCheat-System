@@ -32,9 +32,9 @@ public interface ConnectionFactory {
             throw new IllegalArgumentException("DB_URL must be a MySQL JDBC URL");
         }
         int maxWrite = PoolRegistry.configuredMaxPool();
-        int maxRead = Math.max(16, Math.min(48, (maxWrite * 2) / 3));
-        var writePool = PoolRegistry.forConfig(url, user, password, "W", maxWrite);
-        var readPool = PoolRegistry.forConfig(url, user, password, "R", maxRead);
+        int maxRead = Math.max(12, Math.min(24, (maxWrite * 2) / 3));
+        var writePool = PoolRegistry.forConfig(url, user, password, "W", maxWrite, Connection.TRANSACTION_READ_COMMITTED, false);
+        var readPool = PoolRegistry.forConfig(url, user, password, "R", maxRead, Connection.TRANSACTION_REPEATABLE_READ, true);
         return new ConnectionFactory() {
             @Override public Connection open() throws SQLException { return writePool.borrow(); }
             @Override public Connection openReadOnly() throws SQLException { return readPool.borrow(); }
@@ -56,7 +56,19 @@ public interface ConnectionFactory {
 
     final class PoolRegistry {
         private record Key(String url, String user, String password, String kind) {}
-        private record Physical(Connection raw, long returnedAtNanos) {}
+        private static final class Physical {
+            final Connection raw;
+            long returnedAtNanos;
+            boolean autoCommit = true;
+            boolean readOnly;
+            int isolation;
+
+            Physical(Connection raw, int isolation, boolean readOnly) {
+                this.raw = raw;
+                this.isolation = isolation;
+                this.readOnly = readOnly;
+            }
+        }
         private static final Map<Key, Pool> POOLS = new ConcurrentHashMap<>();
 
         static int configuredMaxPool() {
@@ -66,12 +78,13 @@ public interface ConnectionFactory {
                     return Math.max(8, Math.min(128, Integer.parseInt(raw.strip())));
                 } catch (NumberFormatException ignored) {}
             }
-            return 48;
+            int cores = Runtime.getRuntime().availableProcessors();
+            return Math.max(16, Math.min(24, cores * 2));
         }
 
-        static Pool forConfig(String url, String user, String password, String kind, int maxSize) {
+        static Pool forConfig(String url, String user, String password, String kind, int maxSize, int defaultIsolation, boolean defaultReadOnly) {
             return POOLS.compute(new Key(url, user, password, kind), (k, existing) ->
-                    existing != null && !existing.closed.get() ? existing : new Pool(url, user, password, maxSize));
+                    existing != null && !existing.closed.get() ? existing : new Pool(url, user, password, maxSize, defaultIsolation, defaultReadOnly));
         }
 
         static void closeAll() {
@@ -84,23 +97,35 @@ public interface ConnectionFactory {
         static final class Pool {
             private static final long VALIDATE_IDLE_NANOS = TimeUnit.SECONDS.toNanos(15);
             private final String url, user, password;
+            private final int defaultIsolation;
+            private final boolean defaultReadOnly;
             private final Semaphore permits;
             private final ArrayBlockingQueue<Physical> idle;
             final AtomicBoolean closed = new AtomicBoolean();
 
-            Pool(String url, String user, String password, int maxSize) {
+            Pool(String url, String user, String password, int maxSize, int defaultIsolation, boolean defaultReadOnly) {
                 this.url = url;
                 this.user = user;
                 this.password = password;
+                this.defaultIsolation = defaultIsolation;
+                this.defaultReadOnly = defaultReadOnly;
                 this.permits = new Semaphore(maxSize, true);
                 this.idle = new ArrayBlockingQueue<>(maxSize);
             }
 
-            private Connection createPhysical() throws SQLException {
+            private Physical createPhysical() throws SQLException {
                 Connection connection = DriverManager.getConnection(url, user, password);
-                try (PreparedStatement statement = connection.prepareStatement("SET SESSION time_zone = '+00:00'")) {
-                    statement.execute();
-                    return connection;
+                try {
+                    try (PreparedStatement statement = connection.prepareStatement("SET SESSION time_zone = '+00:00'")) {
+                        statement.execute();
+                    }
+                    if (defaultIsolation != Connection.TRANSACTION_REPEATABLE_READ) {
+                        connection.setTransactionIsolation(defaultIsolation);
+                    }
+                    if (defaultReadOnly) {
+                        connection.setReadOnly(true);
+                    }
+                    return new Physical(connection, defaultIsolation, defaultReadOnly);
                 } catch (SQLException | RuntimeException ex) {
                     closeQuietly(connection);
                     throw ex;
@@ -118,21 +143,21 @@ public interface ConnectionFactory {
                 }
                 if (!acquired) throw new SQLException("Database connection pool exhausted");
 
-                Connection raw = null;
+                Physical physical = null;
                 try {
                     long now = System.nanoTime();
                     Physical candidate;
                     while ((candidate = idle.poll()) != null) {
                         if (isUsable(candidate, now)) {
-                            raw = candidate.raw;
+                            physical = candidate;
                             break;
                         }
                         closeQuietly(candidate.raw);
                     }
-                    if (raw == null) raw = createPhysical();
-                    return wrap(raw);
+                    if (physical == null) physical = createPhysical();
+                    return wrap(physical);
                 } catch (SQLException | RuntimeException | Error ex) {
-                    if (raw != null) closeQuietly(raw);
+                    if (physical != null) closeQuietly(physical.raw);
                     permits.release();
                     throw ex;
                 }
@@ -148,9 +173,9 @@ public interface ConnectionFactory {
                 }
             }
 
-            private Connection wrap(Connection raw) {
+            private Connection wrap(Physical physical) {
+                Connection raw = physical.raw;
                 var leaseClosed = new AtomicBoolean();
-                var dirtyState = new AtomicBoolean();
                 return (Connection) Proxy.newProxyInstance(
                         Connection.class.getClassLoader(),
                         new Class<?>[]{Connection.class},
@@ -161,13 +186,34 @@ public interface ConnectionFactory {
                             if ("toString".equals(name)) return "PooledConnection[" + raw + "]";
                             if ("isClosed".equals(name)) return leaseClosed.get() || raw.isClosed();
                             if ("close".equals(name)) {
-                                if (leaseClosed.compareAndSet(false, true)) release(raw, dirtyState.get());
+                                if (leaseClosed.compareAndSet(false, true)) release(physical);
                                 return null;
                             }
                             if (leaseClosed.get()) throw new SQLException("Connection is closed");
-                            if ("setAutoCommit".equals(name) || "setReadOnly".equals(name) || "setTransactionIsolation".equals(name)) {
-                                dirtyState.set(true);
+                            if ("setAutoCommit".equals(name) && args != null && args.length == 1) {
+                                boolean target = (Boolean) args[0];
+                                if (physical.autoCommit == target) return null;
+                                raw.setAutoCommit(target);
+                                physical.autoCommit = target;
+                                return null;
                             }
+                            if ("getAutoCommit".equals(name)) return physical.autoCommit;
+                            if ("setReadOnly".equals(name) && args != null && args.length == 1) {
+                                boolean target = (Boolean) args[0];
+                                if (physical.readOnly == target) return null;
+                                raw.setReadOnly(target);
+                                physical.readOnly = target;
+                                return null;
+                            }
+                            if ("isReadOnly".equals(name)) return physical.readOnly;
+                            if ("setTransactionIsolation".equals(name) && args != null && args.length == 1) {
+                                int target = (Integer) args[0];
+                                if (physical.isolation == target) return null;
+                                raw.setTransactionIsolation(target);
+                                physical.isolation = target;
+                                return null;
+                            }
+                            if ("getTransactionIsolation".equals(name)) return physical.isolation;
                             try {
                                 return method.invoke(raw, args);
                             } catch (InvocationTargetException ite) {
@@ -176,27 +222,36 @@ public interface ConnectionFactory {
                         });
             }
 
-            private void release(Connection raw, boolean dirtyState) {
+            private void release(Physical physical) {
+                Connection raw = physical.raw;
                 boolean reusable = !closed.get();
                 try {
                     if (reusable) {
                         if (raw.isClosed()) {
                             reusable = false;
-                        } else if (dirtyState) {
-                            if (!raw.getAutoCommit()) {
+                        } else {
+                            if (!physical.autoCommit) {
                                 try { raw.rollback(); } catch (SQLException rollbackErr) { reusable = false; }
-                                if (reusable) raw.setAutoCommit(true);
+                                if (reusable) {
+                                    raw.setAutoCommit(true);
+                                    physical.autoCommit = true;
+                                }
                             }
-                            if (reusable && raw.isReadOnly()) raw.setReadOnly(false);
-                            if (reusable && raw.getTransactionIsolation() != Connection.TRANSACTION_READ_COMMITTED) {
-                                raw.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                            if (reusable && physical.readOnly != defaultReadOnly) {
+                                raw.setReadOnly(defaultReadOnly);
+                                physical.readOnly = defaultReadOnly;
+                            }
+                            if (reusable && physical.isolation != defaultIsolation) {
+                                raw.setTransactionIsolation(defaultIsolation);
+                                physical.isolation = defaultIsolation;
                             }
                         }
                     }
                 } catch (SQLException | RuntimeException e) {
                     reusable = false;
                 } finally {
-                    if (!reusable || closed.get() || !idle.offer(new Physical(raw, System.nanoTime()))) {
+                    physical.returnedAtNanos = System.nanoTime();
+                    if (!reusable || closed.get() || !idle.offer(physical)) {
                         closeQuietly(raw);
                     }
                     permits.release();

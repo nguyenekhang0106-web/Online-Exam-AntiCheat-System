@@ -45,15 +45,25 @@ public final class AuthenticationService {
     }
 
     public AuthUser current(String hash,boolean userActivity) throws SQLException {
+        var snapshot = jdbc.read(c -> {
+            var active = dao.activeShared(c, hash);
+            if (active == null) return null;
+            var roles = dao.roles(c, active.userId());
+            if (roles.isEmpty()) return null;
+            return new CheckedSession(new AuthUser(active.userId(), roles), active.staleTouch());
+        });
+        if (snapshot == null) return null;
+        if (!userActivity || !snapshot.staleTouch()) return snapshot.user();
         return jdbc.transaction(c -> {
             Long id=dao.active(c,hash);
             if (id==null) return null;
             var roles=dao.roles(c,id);
             if (roles.isEmpty()) return null;
-            if (userActivity) dao.touch(c,hash);
+            dao.touch(c,hash);
             return new AuthUser(id,roles);
         });
     }
+    private record CheckedSession(AuthUser user, boolean staleTouch) {}
 
     public void logout(String hash) throws SQLException {
         jdbc.transaction(c -> { dao.revoke(c,hash); return null; });

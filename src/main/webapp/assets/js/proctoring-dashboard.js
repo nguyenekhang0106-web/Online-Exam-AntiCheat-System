@@ -631,6 +631,11 @@
     if (!p.autoEnforcementEnabled) warning.append(node("small", p.warningThreshold == null ? "Không có ngưỡng tổng · chế độ cũ hoặc chưa cấu hình" : "Tự động kết thúc đang tắt"));
     const conn = node("div");
     conn.append(badge(p.connectionStatus, connections));
+    const webcamStates={OFF:"Không áp dụng",NOT_STARTED:"Chưa bật",UNKNOWN:"Chưa xác định",
+      CAMERA_READY:"Đã báo camera sẵn sàng",CAMERA_INTERRUPTED:"Camera gián đoạn",AI_UNAVAILABLE:"AI không khả dụng"};
+    conn.append(node("small","Webcam · "+(webcamStates[p.webcamState] || webcamStates.UNKNOWN)));
+    if(p.webcamReportedAt)conn.append(node("small","Báo cáo lúc "+utc(p.webcamReportedAt)));
+    if(p.faceEventCount)conn.append(node("small",p.faceEventCount+" tín hiệu AI · "+utc(p.latestFaceAt)));
     if (p.lastHeartbeatAt && p.connectionStatus !== "NOT_APPLICABLE") {
       conn.append(node("small", utc(p.lastHeartbeatAt)));
     }

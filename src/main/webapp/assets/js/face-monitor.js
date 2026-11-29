@@ -29,7 +29,7 @@ export function monitorFaces(panel,video,status){
     }
     function onStop(){stop("Camera đã dừng hoặc bị gián đoạn.");}
     function timeout(ms,action){clearTimeout(watchdog);watchdog=setTimeout(action,ms);}
-    const fail=()=>stop("AI không khả dụng.");
+    const fail=()=>{if(closed)return;stop("AI không khả dụng.");panel.dispatchEvent(new Event("webcam:ai-unavailable"));};
     function next(){callback=video.requestVideoFrameCallback(frame);}
     async function frame(time,metadata){
         if(closed)return;

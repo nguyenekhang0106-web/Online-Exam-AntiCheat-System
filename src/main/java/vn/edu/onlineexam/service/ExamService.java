@@ -170,9 +170,9 @@ public final class ExamService {
             exams.enforcement(c,id,enabled,enabled?limit:null,enabled?penalty:null);
         });
     }
-    public long webcam(Access a,long exam,long stamp,String mode,boolean noFace,int noSeconds,boolean many,int manySeconds)throws SQLException {
+    public long webcam(Access a,long exam,long stamp,String mode,boolean noFace,int noSeconds,boolean many,int manySeconds,boolean photo)throws SQLException {
         if(noSeconds<1 || noSeconds>120 || manySeconds<1 || manySeconds>120 || !Set.of("OFF","OPTIONAL","REQUIRED").contains(mode))throw new IllegalArgumentException();
-        return change(a,exam,stamp,"DRAFT","EXAM_WEBCAM_UPDATE",(c,e)->exams.webcam(c,exam,mode,noFace,noSeconds,many,manySeconds));
+        return change(a,exam,stamp,"DRAFT","EXAM_WEBCAM_UPDATE",(c,e)->exams.webcam(c,exam,mode,noFace,noSeconds,many,manySeconds,photo && !"OFF".equals(mode) && (noFace || many)));
     }
     public long customizePolicy(Access a,long exam,long stamp,String name,boolean focus,int tabs,
                                 boolean fullscreen,int exits,boolean paste)throws SQLException{

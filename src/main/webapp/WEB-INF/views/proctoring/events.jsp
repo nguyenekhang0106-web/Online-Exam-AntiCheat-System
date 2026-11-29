@@ -32,7 +32,7 @@
 <option value="<%=escape(term)%>"></option>
 <% }} %></datalist>
 <label>Loại sự kiện<select name="code"><option value="">Tất cả sự kiện</option>
-<% String[][] types={{"TAB_HIDDEN","Ẩn trang thi"},{"WINDOW_BLUR","Rời cửa sổ thi"},{"FULLSCREEN_EXIT","Thoát toàn màn hình"},{"COPY_ATTEMPT","Sao chép"},{"PASTE_ATTEMPT","Dán nội dung"},{"CONNECTION_LOST","Mất kết nối"},{"CONNECTION_RESTORED","Khôi phục kết nối"},{"HEARTBEAT_TIMEOUT","Quá hạn tín hiệu"},{"SESSION_REVOKED","Thu hồi phiên"},{"SESSION_EXPIRED","Hết hạn phiên"},{"SESSION_ACCESS_CHANGED","Thay đổi quyền"},{"CONCURRENT_SESSION_DETECTED","Phiên đồng thời"}};
+<% String[][] types={{"NO_FACE","Không thấy khuôn mặt"},{"MULTIPLE_FACES","Nhiều khuôn mặt"},{"CAMERA_READY","Camera sẵn sàng / khôi phục"},{"CAMERA_OFF","Camera đã tắt"},{"CAMERA_INTERRUPTED","Camera gián đoạn"},{"AI_UNAVAILABLE","AI không khả dụng"},{"TAB_HIDDEN","Ẩn trang thi"},{"WINDOW_BLUR","Rời cửa sổ thi"},{"FULLSCREEN_EXIT","Thoát toàn màn hình"},{"COPY_ATTEMPT","Sao chép"},{"PASTE_ATTEMPT","Dán nội dung"},{"CONNECTION_LOST","Mất kết nối"},{"CONNECTION_RESTORED","Khôi phục kết nối"},{"HEARTBEAT_TIMEOUT","Quá hạn tín hiệu"},{"SESSION_REVOKED","Thu hồi phiên"},{"SESSION_EXPIRED","Hết hạn phiên"},{"SESSION_ACCESS_CHANGED","Thay đổi quyền"},{"CONCURRENT_SESSION_DETECTED","Phiên đồng thời"}};
 for(var t:types){ %><option value="<%=t[0]%>" <%=t[0].equals(f.code())?"selected":""%>><%=t[1]%></option><% } %></select></label>
 <label>Nguồn<select name="source"><option value="">Tất cả nguồn</option>
 <% for(var source:new String[]{"BROWSER","SERVER","DERIVED"}){ %><option <%=source.equals(f.source())?"selected":""%>><%=source%></option><% } %></select></label>

@@ -82,6 +82,7 @@
     <li>Thoát toàn màn hình: <%=fullscreen?"đang theo dõi, giới hạn "+escape(rules.get("max_fullscreen_exits"))+" lần":"tắt"%>.</li>
     <li>Sao chép trong câu hỏi luôn được ghi nhận. Theo dõi dán: <%=paste?"bật":"tắt"%>.</li>
     <li>Webcam: <%="REQUIRED".equals(e.get("webcam_mode"))?"bắt buộc trước khi bắt đầu":"OPTIONAL".equals(e.get("webcam_mode"))?"sinh viên có thể bật":"tắt"%>.</li>
+    <% if("1".equals(String.valueOf(e.get("photo")))){ %><li>Lưu ảnh bằng chứng khi phát hiện bất thường · giữ 7 ngày.</li><% } %>
     <% if(!"OFF".equals(e.get("webcam_mode"))){ %>
     <li>Không có khuôn mặt: <%="1".equals(e.get("no_face"))?escape(e.get("no_seconds"))+" giây":"tắt"%>. Nhiều khuôn mặt: <%="1".equals(e.get("many_faces"))?escape(e.get("many_seconds"))+" giây":"tắt"%>.</li><% } %>
     <li>Heartbeat mỗi 30 giây. Hệ thống ghi nhận mất liên lạc sau 90 giây, kết nối lại và các phiên đăng nhập đồng thời.</li>
@@ -106,6 +107,7 @@
   <label>Thời gian liên tục (giây)<input type="number" name="noFaceSeconds" min="1" max="120" required value="<%=escape(Objects.requireNonNullElse(e.get("no_seconds"),5))%>"></label>
   <label><input type="checkbox" name="manyFaces" <%="1".equals(e.get("many_faces"))?"checked":""%>> Phát hiện nhiều khuôn mặt</label>
   <label>Thời gian liên tục (giây)<input type="number" name="manyFaceSeconds" min="1" max="120" required value="<%=escape(Objects.requireNonNullElse(e.get("many_seconds"),3))%>"></label>
+  <label><input type="checkbox" name="photo" <%="1".equals(String.valueOf(e.get("photo")))?"checked":""%>> Lưu ảnh khi có tín hiệu AI (7 ngày)</label>
   <button name="action" value="webcam">Lưu cấu hình webcam</button>
 </form><% } %></div><% } %>
 <% if(part==null || Set.of("edit","customizePolicy","enforcement").contains(part)){ %>

@@ -10,6 +10,81 @@ class VerifyAttempts {
     static long loginWindowStart;
     static void check(boolean value,String label){AcceptAuth.require(value,label);}
     static String csrf(AcceptAuth client)throws Exception{return "csrf="+AcceptAuth.csrf(client.send("student/account",null).body());}
+    static int photo(AcceptAuth student,long attempt,String key,String token,byte[] image)throws Exception{
+        var request=java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("student/proctoring/evidence?attempt="+attempt+"&key="+key))
+            .header("X-CSRF-Token",token).header("Content-Type","image/jpeg").POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(image)).build();
+        return student.http.send(request,java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode();
+    }
+    static void evidence(Connection c,AcceptAuth student,AcceptAuth teacher,long attempt,String key,String token)throws Exception{
+        var bytes=new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(64,48,java.awt.image.BufferedImage.TYPE_INT_RGB),"jpeg",bytes);
+        byte[] jpeg=bytes.toByteArray();
+        check(photo(student,attempt,key,token,jpeg)==409,"snapshot without opt-in");
+        // Enable policy on this disposable protocol fixture; the separate teacher UI test publishes a real opt-in snapshot.
+        sql(c,"UPDATE exams SET policy_snapshot_json=JSON_SET(policy_snapshot_json,'$.webcam.photo',1) WHERE id=(SELECT exam_id FROM exam_attempts WHERE id=?)",attempt);
+        check(photo(student,attempt,key,"wrong",jpeg)==403,"photo CSRF");
+        check(photo(student,attempt,key,token,new byte[9])==400,"not a JPEG");
+        check(photo(student,attempt,key,token,new byte[204801])==413,"JPEG limit");
+        var root=java.nio.file.Path.of("target","tomcat-smoke","private","online-exam-evidence");
+        try(var fault=c.createStatement()){
+            fault.execute("CREATE TRIGGER fail_photo BEFORE INSERT ON proctoring_evidence FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='rollback fixture'");
+            try{check(photo(student,attempt,key,token,jpeg)==503,"evidence insert rollback");}finally{fault.execute("DROP TRIGGER fail_photo");}
+            check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=? AND event_code='NO_FACE'",attempt)==1,"upload rollback preserves original event");
+            if(java.nio.file.Files.isDirectory(root)){
+                try(var listing=java.nio.file.Files.list(root)){check(listing.count()==0,"rollback immediately removes orphan file");}
+            }
+        }
+        var other=UUID.randomUUID().toString();
+        check(student.send("student/proctoring/events","csrf="+token+"&code=NO_FACE&attempt="+attempt+"&key="+other).statusCode()==201,"second AI event");
+        try(var pool=Executors.newFixedThreadPool(2)){
+            var one=pool.submit(()->photo(student,attempt,key,token,jpeg));
+            var two=pool.submit(()->photo(student,attempt,other,token,jpeg));
+            int first=one.get(),second=two.get();
+            check((first==204 && second==429)||(first==429 && second==204),"concurrent evidence quota");
+            String winner=first==204?key:other;
+            check(photo(student,attempt,winner,token,jpeg)==204,"photo retry");
+        }
+        long eid=scalar(c,"SELECT x.event_id FROM proctoring_evidence x JOIN proctoring_events v ON v.id=x.event_id WHERE v.attempt_id=?",attempt);
+        String storageKey;
+        try(var ps=c.prepareStatement("SELECT storage_key FROM proctoring_evidence WHERE event_id=?")){
+            ps.setLong(1,eid);try(var rs=ps.executeQuery()){rs.next();storageKey=rs.getString(1);}
+        }
+        String read="teacher/proctoring/evidence?attempt="+attempt+"&event="+eid;
+        var result=teacher.send(read,null);
+        check(result.statusCode()==200 && result.headers().firstValue("Cache-Control").orElse("").contains("no-store")
+            && "nosniff".equalsIgnoreCase(result.headers().firstValue("X-Content-Type-Options").orElse(""))
+            && result.headers().firstValue("Content-Type").orElse("").startsWith("image/jpeg"),"authorized private JPEG");
+        var reviewAvailable=teacher.send("teacher/proctoring/reviews/detail?attempt="+attempt,null);
+        check(reviewAvailable.statusCode()==200 && reviewAvailable.body().contains("../evidence?attempt="+attempt+"&amp;event="+eid),"review detail renders evidence link");
+        check(student.send(read,null).statusCode()==403 && teacher.send(read.replace("attempt="+attempt,"attempt=9999999"),null).statusCode()==404,"image access scoped to attempt");
+        sql(c,"UPDATE proctoring_evidence SET captured_at=UTC_TIMESTAMP()-INTERVAL 8 DAY,expires_at=UTC_TIMESTAMP()-INTERVAL 1 DAY WHERE event_id=?",eid);
+        check(teacher.send(read,null).statusCode()==404,"expired image inaccessible");
+        var reviewExpired=teacher.send("teacher/proctoring/reviews/detail?attempt="+attempt,null);
+        check(reviewExpired.statusCode()==200 && reviewExpired.body().contains("Đã hết hạn"),"review detail marks expired evidence");
+        var svc=new vn.edu.onlineexam.service.EvidenceService(new vn.edu.onlineexam.service.JdbcUnitOfWork(ConnectionFactory.fromEnvironment()),root);
+        // Simulate transient delete failure during sweep: deleted_at must stay NULL and succeed on retry once cleared.
+        var storedPath=root.resolve(storageKey);
+        java.nio.file.Files.setAttribute(storedPath,"dos:readonly",true);
+        try{
+            svc.sweep();
+            check(java.nio.file.Files.exists(storedPath) && scalar(c,"SELECT COUNT(*) FROM proctoring_evidence WHERE event_id=? AND deleted_at IS NULL",eid)==1,"failed delete leaves deleted_at NULL for retry");
+        }finally{
+            java.nio.file.Files.setAttribute(storedPath,"dos:readonly",false);
+        }
+        var orphan=root.resolve(eid+"-"+UUID.randomUUID()+".jpg");
+        java.nio.file.Files.write(orphan,jpeg);
+        java.nio.file.Files.setLastModifiedTime(orphan,java.nio.file.attribute.FileTime.from(java.time.Instant.now().minusSeconds(4000)));
+        svc.sweep();
+        check(!java.nio.file.Files.exists(storedPath) && !java.nio.file.Files.exists(orphan) && scalar(c,"SELECT COUNT(*) FROM proctoring_evidence WHERE event_id=? AND deleted_at IS NOT NULL",eid)==1,"expiry retry and orphan reconciliation");
+        try(var q=c.prepareStatement("INSERT INTO proctoring_evidence(event_id,storage_key,media_type,size_bytes,sha256,captured_at,expires_at,deleted_at) VALUES(?,UUID(),'image/jpeg',3,REPEAT('0',64),UTC_TIMESTAMP()-INTERVAL 8 DAY,UTC_TIMESTAMP()-INTERVAL 1 DAY,UTC_TIMESTAMP())")){
+            for(int n=1;n<30;n++){q.setLong(1,eid);q.addBatch();}q.executeBatch();
+        }
+        String nextKey=UUID.randomUUID().toString();
+        check(student.send("student/proctoring/events","csrf="+token+"&code=NO_FACE&attempt="+attempt+"&key="+nextKey).statusCode()==201,"event at image quota");
+        check(photo(student,attempt,nextKey,token,jpeg)==429,"30 lifetime evidence quota includes purged files");
+        check(photo(student,attempt,"..%2Foutside",token,jpeg)==400,"client path rejected");
+        System.out.println("PASS evidence scope, content, concurrency, retry, expiration and orphan cleanup");
+    }
     public static void main(String[] args)throws Exception{
         String url=System.getenv("DB_URL");
         check(url!=null && url.matches("jdbc:mysql://127[.]0[.]0[.]1:13367/role_test_[0-9a-f]{32}"),"scratch URL");
@@ -22,6 +97,15 @@ class VerifyAttempts {
         var factory=ConnectionFactory.fromEnvironment();
         if(args.length==2 && args[1].equals("restart")){
             AcceptAuth.base=java.net.URI.create("http://127.0.0.1:"+Integer.parseInt(args[0])+"/online-exam/");
+            if("1".equals(System.getenv("WEBCAM_UI_ONLY"))){
+                var teacher=VerifyRoles.login("teacher@attempt.invalid");
+                try(var c=factory.open()){
+                    long aid=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",1);
+                    long eid=scalar(c,"SELECT MAX(v.id) FROM proctoring_evidence x JOIN proctoring_events v ON v.id=x.event_id WHERE x.deleted_at IS NULL AND v.attempt_id=?",aid);
+                    check(teacher.send("teacher/proctoring/evidence?attempt="+aid+"&event="+eid,null).statusCode()==200,"image after restart");
+                }
+                System.out.println("PASS evidence survives Tomcat restart");return;
+            }
             var student=VerifyRoles.login("extra@enrollment.invalid");
             try(var c=factory.open()){
                 long id=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE status='FORCED_SUBMITTED' AND student_id=?",4);
@@ -104,8 +188,30 @@ class VerifyAttempts {
                     check(student.send("student/attempts","csrf="+AcceptAuth.csrf(student.send("student/account",null).body())+"&action=start&exam="+exam+"&previous=0").statusCode()==303,"admission without camera");
                     dormant[index++]=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",exam);
                 }
+                String route="student/proctoring/events",token=csrf(student);
+                String identity="&key="+UUID.randomUUID()+"&attempt=";
+                check(student.send(route,token+"&code=CAMERA_READY"+identity+dormant[0]).statusCode()==409,"webcam disabled");
+                check(student.send(route,token+"&code=MULTIPLE_FACES"+identity+dormant[1]).statusCode()==409,"individual rule disabled");
+                String episode=token+"&code=NO_FACE"+identity+dormant[1];
+                long optionalExam=scalar(c,"SELECT exam_id FROM exam_attempts WHERE id=?",dormant[1]);
+                var observer=CompletableFuture.runAsync(()->{
+                    try{browser(optionalExam,0,0,0,teacher,"--dashboard-webcam");}
+                    catch(Exception error){throw new CompletionException(error);}
+                });
+                dashboardStep(optionalExam,"webcam-ready");
+                check(student.send(route,episode).statusCode()==201 && student.send(route,episode).statusCode()==204,"webcam event retry");
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=? AND event_code='NO_FACE'",dormant[1])==1,"one face event");
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",dormant[1])==0,"AI has no enforcement");
+                observer.get(75,TimeUnit.SECONDS);
+                var snapshot=teacher.send("teacher/proctoring/dashboard/participants?examId="+optionalExam,null);
+                check(snapshot.statusCode()==200 && snapshot.body().replace(" ", "").contains("\"faceEventCount\":1"),"dashboard counts webcam signal");
+                evidence(c,student,teacher,dormant[1],identity.substring(5,41),token.substring(5));
                 browser(1,dormant[0],dormant[1],0,student,"--webcam-device");
-                check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id>? AND event_code LIKE '%CAMERA%'",0)==0,"camera generated no disciplinary events");
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_evidence x JOIN proctoring_events v ON v.id=x.event_id JOIN exam_attempts a ON a.id=v.attempt_id WHERE a.exam_id=?",1)>0,"real Edge evidence upload");
+                long requiredAttempt=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",1);
+                check(scalar(c,"SELECT COUNT(DISTINCT event_code) FROM proctoring_events WHERE attempt_id=? AND event_code IN ('NO_FACE','MULTIPLE_FACES')",requiredAttempt)==2,"browser delivered both AI codes");
+                check(student.send(route,token+"&code=NO_FACE&key="+UUID.randomUUID()+"&attempt="+requiredAttempt).statusCode()==409,"closed attempt rejects AI");
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id>? AND event_code='CAMERA_READY'",0)>0,"camera readiness delivered to MySQL");
             }
             return;
         }

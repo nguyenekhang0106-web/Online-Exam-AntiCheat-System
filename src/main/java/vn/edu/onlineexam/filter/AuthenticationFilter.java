@@ -60,7 +60,7 @@ public class AuthenticationFilter implements Filter {
                 return;
             }
             Object expected=session==null ? null : session.getAttribute("csrf");
-            if (expected==null || !expected.equals(req.getParameter("csrf"))) { res.sendError(403); return; }
+            if (expected==null || !expected.equals("/student/proctoring/evidence".equals(path) ? req.getHeader("X-CSRF-Token") : req.getParameter("csrf"))) { res.sendError(403); return; }
         }
         if (path.equals("/login") || path.equals("/logout") || path.endsWith("/account")) res.setHeader("Cache-Control","no-store");
         if (path.equals("/login") && req.getMethod().equals("GET")) {

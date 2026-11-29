@@ -1,4 +1,4 @@
-﻿# Run in a separate PowerShell process from the repository root after clean package.
+# Run in a separate PowerShell process from the repository root after clean package.
 param(
     [string]$MysqlBin='C:\Program Files\MySQL\MySQL Server 9.6\bin',
     [string]$TomcatHome='C:\Program Files\Apache Software Foundation\Tomcat 10.1',
@@ -35,7 +35,10 @@ try{
     return
  }
  & scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -AttemptMysql
- if($ExamUiOnly){return}
+ if($ExamUiOnly){
+    if($env:WEBCAM_UI_ONLY -eq '1'){& scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -AttemptMysql -VerifyRestart}
+    return
+ }
  & scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -AttemptMysql -VerifyRestart
  & scripts/verify-exam-layout.ps1 -Attempts
 }finally{ & "$MysqlBin\mysqladmin.exe" --no-defaults '--host=127.0.0.1' '--port=13367' --user=root shutdown }

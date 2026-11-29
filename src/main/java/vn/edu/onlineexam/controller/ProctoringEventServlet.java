@@ -37,10 +37,10 @@ public final class ProctoringEventServlet extends HttpServlet {
         s.setHeader("Cache-Control","no-store");
         if(!r.getServletPath().startsWith("/student/")){s.sendError(403);return;}
         try{
-            var allowed=Set.of("csrf","attempt","key","code","occurred");
+            var allowed=Set.of("csrf","attempt","key","code","occurred","photoExpected");
             for(var field:r.getParameterMap().entrySet())if(!allowed.contains(field.getKey()) || field.getValue().length!=1)throw new IllegalArgumentException();
             Long attempt=id(r,"attempt");if(attempt==null)throw new IllegalArgumentException();
-            var receipt=service.receive(access(r),attempt,r.getParameter("key"),r.getParameter("code"),time(r.getParameter("occurred")));
+            var receipt=service.receive(access(r),attempt,r.getParameter("key"),r.getParameter("code"),time(r.getParameter("occurred")),"1".equals(r.getParameter("photoExpected")));
             if(receipt.forced())s.setHeader("X-Attempt-State","FORCED_SUBMITTED");
             s.setStatus(receipt.created()?201:204);
         }catch(ProctoringService.Limited e){s.setHeader("Retry-After","60");s.sendError(429);}
