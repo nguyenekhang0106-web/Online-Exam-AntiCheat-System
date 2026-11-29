@@ -72,7 +72,7 @@ java.util.Map.entry("CONNECTION_RESTORED", "SERVER".equals(event.get("source")) 
 <% if("FORCED_SUBMITTED".equals(event.get("attempt_state"))){ %><p>Kết thúc theo ngưỡng · <%=event.get("warning_count")%> cảnh báo · Điểm gốc <%=event.get("raw_score")%> · Trừ <%=event.get("penalty_score")%> · Cuối <%=event.get("total_score")%> · <a href="reviews/detail?attempt=<%=event.get("attempt_id")%>">Xem cảnh báo kích hoạt #<%=event.get("trigger_warning_id")%></a></p><% } %>
 <details><summary>Chi tiết sự kiện</summary>
 <p>Sự kiện #<%=escape(event.get("id"))%> · <%=escape(event.get("observations"))%> bản ghi cùng mã và nguồn trong lượt.</p>
-<p>Mẫu khi công bố đề: <%=escape(event.get("policy_name"))%></p>
+<p>Mẫu khi công bố đề: <%=event.get("policy_name")==null?"Không áp dụng mẫu":escape(event.get("policy_name"))%></p>
 <p>Nguồn ghi nhận: <%=escape(event.get("source"))%> · Thời điểm phía sinh viên (UTC): <%=escape(event.get("client_occurred_at"))%></p>
 <p><%=java.util.Set.of("true","1").contains(String.valueOf(event.get("reviewed")))?"Đã xem xét":"Chưa xem xét"%></p></details></article><% } %></div>
 <nav class="event-actions" aria-label="Trang kết quả">

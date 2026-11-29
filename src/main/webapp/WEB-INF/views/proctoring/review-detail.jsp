@@ -47,7 +47,11 @@
 
 <div class="page-header">
 <h1>Xem xét lượt thi #<%=attempt.get("attempt_id")%></h1>
-<a href="<%=ctx%>/<%=isTeacher?"teacher":"admin"%>/proctoring/reviews">← Quay lại danh sách</a>
+<% if (isTeacher) { %>
+<a href="<%=ctx%>/teacher/proctoring/dashboard?examId=<%=attempt.get("exam_id")%>">← Quay lại giám sát cuộc thi</a>
+<% } else { %>
+<a href="<%=ctx%>/admin/proctoring/reviews">← Quay lại danh sách</a>
+<% } %>
 </div>
 
 <%-- ═══ Attempt Info ═══ --%>
