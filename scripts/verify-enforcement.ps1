@@ -1,7 +1,9 @@
 ﻿# Run in a separate PowerShell process from the repository root after clean package.
 param(
     [string]$MysqlBin='C:\Program Files\MySQL\MySQL Server 9.6\bin',
-    [string]$TomcatHome='C:\Program Files\Apache Software Foundation\Tomcat 10.1'
+    [string]$TomcatHome='C:\Program Files\Apache Software Foundation\Tomcat 10.1',
+    [switch]$ExamUiOnly,
+    [switch]$CatalogRegression
 )
 $ErrorActionPreference='Stop'
 if(!$env:JAVA_HOME -or !(Test-Path "$env:JAVA_HOME/bin/javac.exe")){throw 'Set JAVA_HOME to JDK 21+ first'}
@@ -27,7 +29,13 @@ try{
  foreach($m in Get-ChildItem database/migrations/V*.sql | Sort-Object { [int]($_.Name -replace '^V(\d+).*','$1') }){Get-Content -Raw -Encoding UTF8 $m.FullName | & "$MysqlBin\mysql.exe" @client $schema;if($LASTEXITCODE){throw 'DDL failed'}}
  $env:DB_URL="jdbc:mysql://127.0.0.1:13367/$schema";$env:DB_USER='attempt';$env:ATTEMPT_BROWSER='1'
  $env:ATTEMPT_FIXTURE_PASSWORD=[guid]::NewGuid().ToString('N')
+ $env:EXAM_UI_ONLY=if($ExamUiOnly){'1'}else{'0'}
+ if($CatalogRegression){
+    & scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -CatalogMysql
+    return
+ }
  & scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -AttemptMysql
+ if($ExamUiOnly){return}
  & scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -AttemptMysql -VerifyRestart
  & scripts/verify-exam-layout.ps1 -Attempts
 }finally{ & "$MysqlBin\mysqladmin.exe" --no-defaults '--host=127.0.0.1' '--port=13367' --user=root shutdown }

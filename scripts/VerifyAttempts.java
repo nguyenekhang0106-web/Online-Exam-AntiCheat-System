@@ -74,6 +74,29 @@ class VerifyAttempts {
         }
         AcceptAuth.base=java.net.URI.create("http://127.0.0.1:"+Integer.parseInt(args[0])+"/online-exam/");
 
+        if("1".equals(System.getenv("EXAM_UI_ONLY"))){
+            var teacher=VerifyRoles.login("teacher@attempt.invalid");
+            try(var c=factory.open()){
+                browser(0,0,0,0,teacher,"--catalog-ui");
+                check(scalar(c,"SELECT COUNT(*) FROM question_versions v JOIN questions q ON q.id=v.question_id WHERE q.author_id=? AND q.status='ARCHIVED' AND v.content LIKE 'UX catalog %'",2)==3,"UX.2 immutable version history");
+                browser(0,0,0,0,VerifyRoles.login("admin@attempt.invalid"),"--admin-ui");
+                check(scalar(c,"SELECT COUNT(*) FROM users WHERE user_code='UX_ACCOUNT' AND phone='0900001280' AND status='ACTIVE' AND id>?",0)==1,"UX.3 persisted profile and status");
+                sql(c,"INSERT INTO classes(id,class_code,class_name,academic_year) VALUES(1,'UX','UX fixture','2026-2027')");
+                sql(c,"INSERT INTO course_offerings(id,subject_id,class_id,teacher_id,academic_year,semester) VALUES(1,1,1,2,'2026-2027','1')");
+                sql(c,"INSERT INTO course_enrollments(offering_id,student_id,enrolled_at) VALUES(1,3,UTC_TIMESTAMP())");
+                sql(c,"INSERT INTO class_students(class_id,student_id,joined_at) VALUES(1,3,UTC_TIMESTAMP())");
+                long uiExam=verifyExamUi(c,teacher,"csrf="+AcceptAuth.csrf(teacher.send("teacher/account",null).body()));
+                var student=VerifyRoles.login("student@subject.invalid");
+                String detailUrl="teacher/exams?id="+uiExam+"&part=edit&expected=0";
+                check(student.send(detailUrl,null).statusCode()==403,"student cannot view teacher exam");
+                sql(c,"INSERT INTO exams(subject_id,created_by,title,duration_minutes,max_attempts,pass_percentage) VALUES(1,1,'Foreign fixture',20,1,50)");
+                long foreign=scalar(c,"SELECT id FROM exams WHERE created_by=? AND title='Foreign fixture'",1);
+                var request=java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("teacher/exams?id="+foreign+"&part=edit&expected=0"))
+                        .header("X-Partial-Update","exam-form").build();
+                check(teacher.http.send(request,java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode()==403,"fragment owner scope");
+            }
+            return;
+        }
         run(VerifyRoles.login("admin@attempt.invalid"),VerifyRoles.login("teacher@attempt.invalid"),VerifyRoles.login("student@subject.invalid"),2,3,factory);
     }
     static void status(AcceptAuth client,String body,int expected)throws Exception{
@@ -314,8 +337,28 @@ class VerifyAttempts {
         }
         verifyEnforcement(c,teacher,a,parallel,b,tc,false);
         verifyEnforcement(c,teacher,a,parallel,b,tc,true);
-        if("1".equals(System.getenv("ATTEMPT_BROWSER")))verifyRealtimeDashboard(c,teacher,a,parallel,b,tc);
+        if("1".equals(System.getenv("ATTEMPT_BROWSER"))){
+            long uiExam=verifyExamUi(c,teacher,tc);
+            browser(uiExam,0,0,0,a,"--policy-student");
+            check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE exam_id=? AND status='FORCED_SUBMITTED' AND penalty_score=2 AND total_score=GREATEST(0,raw_score-2)",uiExam)==1,"UI policy forced scoring");
+            verifyRealtimeDashboard(c,teacher,a,parallel,b,tc);
+        }
         return parallel;
+    }
+    static long verifyExamUi(Connection c,AcceptAuth teacher,String tc)throws Exception{
+            browser(0,0,0,0,teacher,"--policy-config");
+            long uiExam=scalar(c,"SELECT id FROM exams WHERE created_by=? AND title='Policy UI fixture'",2);
+            long fallback=scalar(c,"SELECT id FROM exams WHERE created_by=? AND title='Fallback UI fixture'",2);
+            String addFixture="&action=add&position=1&points=1&version=1";
+            VerifyExams.rollback(ConnectionFactory.fromEnvironment(),teacher,fallback,tc,addFixture,"SELECT COUNT(*) FROM exam_questions WHERE exam_id=?");
+            VerifyExams.race(teacher,VerifyRoles.login("teacher@attempt.invalid"),fallback,addFixture);
+            check(scalar(c,"SELECT COUNT(*) FROM audit_logs WHERE target_type='exams' AND target_id=? AND action_code='EXAM_ITEM_ADD'",fallback)==1,"one commit after rollback and concurrent writes");
+            check(scalar(c,"SELECT COUNT(*) FROM exams WHERE created_by=? AND title='Policy UI fixture'",2)==1,"double click creates one draft");
+            check(scalar(c,"SELECT COUNT(*) FROM exam_questions WHERE exam_id=? AND points=10 AND fixed_order=1",uiExam)==1,"UI question persisted");
+            check(scalar(c,"SELECT COUNT(*) FROM exams WHERE id=? AND duration_minutes=33 AND status='PUBLISHED'",uiExam)==1,"UI config persisted");
+            check(scalar(c,"SELECT COUNT(*) FROM audit_logs WHERE target_type='exams' AND target_id=? AND action_code='EXAM_ITEM_ADD'",uiExam)==2,"two question adds, two audits");
+            System.out.println("PASS UX.1 MySQL persistence, double-click create, audit rollback and two independent teacher sessions");
+            return uiExam;
     }
     static void realtimeStep(long exam,String step)throws Exception{
         var marker=java.nio.file.Path.of("target","rt-"+exam+"-"+step);
