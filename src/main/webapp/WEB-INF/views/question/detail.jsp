@@ -7,6 +7,7 @@
   boolean editable=draft && !used && !Boolean.TRUE.equals(row.get("hasAttachments"));
   request.setAttribute("pageCrumb", "Chi tiết " + title.toLowerCase(java.util.Locale.ROOT));
 %>
+<% boolean partial=Boolean.TRUE.equals(request.getAttribute("crudPartial")); if(!partial){ %>
 <!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -20,6 +21,8 @@
 <%@ include file="../layout/app-shell-start.jspf" %>
 
 <a class="back-link" href="<%=base%>">← Danh sách <%=title.toLowerCase(java.util.Locale.ROOT)%></a>
+<% } %>
+<div data-crud-region="catalog">
 <div class="page-header">
   <div class="page-header-info">
     <h1><%=title%> #<%=h(row.get("id"))%></h1>
@@ -37,7 +40,7 @@
     <% if(manage && (!questions || editable)){ %><a class="btn btn-primary" href="<%=base%>/edit?id=<%=h(row.get("id"))%>">Chỉnh sửa</a><% } %>
     <% if(questions && manage && !editable){ %><a class="btn btn-primary" href="<%=base%>/new?copy=<%=h(row.get("id"))%>">Tạo bản nháp để chỉnh sửa</a><% } %>
     <% if(questions && manage && !used && !"ARCHIVED".equals(row.get("status"))){ %>
-    <form method="post" style="display:flex;flex-wrap:wrap;gap:.5rem;margin:0">
+    <form <%=topics?"":"data-crud-write"%> method="post" style="display:flex;flex-wrap:wrap;gap:.5rem;margin:0">
       <input type="hidden" name="csrf" value="<%=h(session.getAttribute("csrf"))%>">
       <input type="hidden" name="id" value="<%=h(row.get("id"))%>">
       <input type="hidden" name="stamp" value="<%=h(row.get("stamp"))%>">
@@ -85,6 +88,8 @@
   </dl>
 </div>
 
+</div>
+<% if(!partial){ %>
 <% if(questions && manage){ %>
 <div class="card">
   <div class="card-header">
@@ -108,5 +113,7 @@
 <% } %>
 
 <%@ include file="../layout/app-shell-end.jspf" %>
+<% if(!topics){ %><script src="<%=root%>/assets/js/async-form.js"></script><% } %>
 </body>
 </html>
+<% } %>

@@ -9,6 +9,7 @@
   String heading=(create?"Tạo":"Sửa")+" "+title.toLowerCase(java.util.Locale.ROOT);
   request.setAttribute("pageCrumb", heading);
 %>
+<% boolean partial=Boolean.TRUE.equals(request.getAttribute("crudPartial")); if(!partial){ %>
 <!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -26,8 +27,10 @@
   <div class="page-header-info"><h1><%=heading%></h1></div>
 </div>
 
+<% } %>
+<div data-crud-region="catalog">
 <div class="card form-card">
-  <form class="subject-form" method="post" action="<%=base%>/<%=create?"new":"edit"%>">
+  <form <%=topics?"":"data-crud-write"%> class="subject-form" method="post" action="<%=base%>/<%=create?"new":"edit"%>">
     <input type="hidden" name="csrf" value="<%=h(session.getAttribute("csrf"))%>">
     <% if(!create){ %>
       <input type="hidden" name="id" value="<%=h(row.get("id"))%>">
@@ -121,25 +124,7 @@
       <div>
         <button type="button" class="btn btn-soft" id="add">+ Thêm phương án</button>
       </div>
-      <script>
-      const bank=document.querySelector('[name="bank"]');
-      const topicInput=document.querySelector('[name="topicCode"]');
-      const topicOptions=document.getElementById('question-topic-options');
-      const allTopics=document.getElementById('question-topic-source').content.querySelectorAll('option');
-      function suggestTopics(){
-          topicOptions.replaceChildren();
-          for(const option of allTopics){
-              if(option.dataset.bank===bank.value)topicOptions.append(option.cloneNode(true));
-          }
-      }
-      bank.addEventListener('change',()=>{topicInput.value='';suggestTopics();});
-      suggestTopics();
-      const answers=document.getElementById('answers');
-      const template=answers.firstElementChild?.cloneNode(true);
-      function numberAnswers(){Array.from(answers.children).forEach((f,i)=>{f.querySelector('legend').textContent='Phương án '+(i+1);f.querySelector('[name=correct]').value=i;f.querySelector('.remove').disabled=answers.children.length<=2;});}
-      document.getElementById('add').onclick=()=>{if(!template)return;const f=template.cloneNode(true);f.querySelector('textarea').value='';f.querySelector('[name=correct]').checked=false;answers.append(f);numberAnswers();};
-      answers.onclick=e=>{if(e.target.matches('.remove') && answers.children.length>2){e.target.closest('fieldset').remove();numberAnswers();}};numberAnswers();
-      </script>
+
     <% } %>
 
     <div class="form-actions">
@@ -149,6 +134,11 @@
   </form>
 </div>
 
+</div>
+<% if(!partial){ %>
 <%@ include file="../layout/app-shell-end.jspf" %>
+<script src="<%=root%>/assets/js/question-editor.js"></script>
+<% if(!topics){ %><script src="<%=root%>/assets/js/async-form.js"></script><% } %>
 </body>
 </html>
+<% } %>

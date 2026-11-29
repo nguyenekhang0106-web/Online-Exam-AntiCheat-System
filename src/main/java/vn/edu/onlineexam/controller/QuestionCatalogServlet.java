@@ -39,6 +39,11 @@ public final class QuestionCatalogServlet extends HttpServlet {
         var session=r.getSession(false);
         var a=new Access((AuthUser)r.getAttribute("authenticatedUser"),route[1].toUpperCase(Locale.ROOT),session==null?null:(String)session.getAttribute("sessionRef"));
         String base=r.getContextPath()+r.getServletPath();
+        boolean partial=m!=Module.topics && "crud-form".equals(r.getHeader("X-Partial-Update"));
+        if(partial && !post && (op.equals("/edit") || op.equals("/detail"))){
+            r.setAttribute("crudPartial",true);
+            s.setHeader("X-CRUD-Region","catalog");
+        }
         boolean manage=m==Module.topics || "TEACHER".equals(a.role());
         r.setAttribute("base",base);r.setAttribute("module",m.name());r.setAttribute("manage",manage);
         try{
@@ -82,6 +87,7 @@ public final class QuestionCatalogServlet extends HttpServlet {
             if(op.equals("/publish") || op.equals("/archive")){
                 try{catalog.transition(a,id,stamp,op.equals("/publish")?"PUBLISHED":"ARCHIVED");}
                 catch(QuestionBankService.Conflict conflict){
+                    if(partial){s.setStatus(409);s.setContentType("text/plain;charset=UTF-8");s.getWriter().print(conflict.getMessage());return;}
                     r.setAttribute("detail",catalog.detail(a,m,id));
                     r.setAttribute("notice",conflict.getMessage());
                     s.setStatus(409);
@@ -93,6 +99,11 @@ public final class QuestionCatalogServlet extends HttpServlet {
                 case banks -> catalog.bank(a,id,stamp,num(r,"subject",0),p(r,"name",""),p(r,"description",""),p(r,"visibility","PRIVATE"));
                 case questions -> catalog.question(a,id,stamp,draft(r),r.getParameter("topicCode"));
             };
+            if(partial){
+                s.setStatus(204);
+                if(op.equals("/new"))s.setHeader("X-CRUD-Location",base+"/detail?id="+id);
+                return;
+            }
             session.setAttribute("catalogNotice","Đã lưu thay đổi.");s.setStatus(303);s.setHeader("Location",base+"/detail?id="+id);
         }catch(SecurityException e){s.sendError(403);}
         catch(NoSuchElementException e){s.sendError(404);}
