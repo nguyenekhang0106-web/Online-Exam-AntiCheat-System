@@ -69,7 +69,7 @@
     <h2 class="card-title">Tạo đề nháp</h2>
     <span class="badge badge-pink">DRAFT</span>
   </div>
-  <form method="post" class="stack-form" style="max-width:100%">
+  <form data-exam-write method="post" class="stack-form" style="max-width:100%">
     <input type="hidden" name="csrf" value="${sessionScope.csrf}">
     <label>Môn học *
       <select name="subject" required>
@@ -84,6 +84,7 @@
 </div>
 <% } %>
 
+<script src="<%=request.getContextPath()%>/assets/js/async-form.js"></script>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>
 </html>

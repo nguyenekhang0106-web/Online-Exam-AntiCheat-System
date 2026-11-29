@@ -1,14 +1,25 @@
 <%@ page pageEncoding="UTF-8" %>
 <% request.setAttribute("pageCrumb", "Chi tiết đề thi"); %>
+<% String part=(String)request.getAttribute("part"); if(part==null){ %>
 <%@ include file="header.jspf" %>
+<% } %>
 <%
   var detail=(ExamService.Detail)request.getAttribute("detail");
   var e=detail.exam();
   boolean teacher="TEACHER".equals(request.getAttribute("roleLabel"));
-  boolean draft=teacher && "DRAFT".equals(e.get("status"));
+  boolean draft=teacher && "DRAFT".equals(e.get("status")) && detail.blockReason()==null;
+  Map<String,Object> rules=e;
+  if("DRAFT".equals(e.get("status"))){
+    var templates=(List<Map<String,Object>>)request.getAttribute("policies");
+    rules=templates==null?Map.of():templates.stream().filter(t->Objects.equals(t.get("id"),e.get("policy_id"))).findFirst().orElse(Map.of());
+  }
+  boolean focus=Set.of("true","1").contains(String.valueOf(rules.get("warn_on_focus_loss")));
+  boolean fullscreen=Set.of("true","1").contains(String.valueOf(rules.get("require_fullscreen")));
+  boolean paste=Set.of("true","1").contains(String.valueOf(rules.get("detect_paste")));
   boolean published=teacher && "PUBLISHED".equals(e.get("status"));
 %>
-
+<% if(part==null || Set.of("edit").contains(part)){ %>
+<div data-exam-region="header" style="display:contents">
 <a class="back-link" href="exams">← Danh sách đề</a>
 <div class="page-header">
   <div class="page-header-info">
@@ -22,9 +33,9 @@
     </div>
   </div>
   <% if(teacher){ %><a class="btn" href="<%=request.getContextPath()%>/teacher/proctoring/dashboard?examId=<%=e.get("id")%>">Giám sát cuộc thi</a><% } %>
-  <% if(teacher && !"ARCHIVED".equals(e.get("status"))){ %>
+  <% if(teacher && !"ARCHIVED".equals(e.get("status")) && (draft || !"DRAFT".equals(e.get("status")))){ %>
   <div class="page-actions">
-    <form method="post" style="margin:0">
+    <form data-exam-write method="post" style="margin:0">
       <%@ include file="keys.jspf" %>
       <button <%=detail.blockReason()!=null?"disabled aria-describedby='transition-note'":""%> class="<%=draft?"btn-success":published?"btn-danger":"btn"%>" name="action" value="<%=draft?"PUBLISHED":published?"CLOSED":"ARCHIVED"%>"><%=draft?"Công bố đề":published?"Đóng đề":"Lưu trữ đề"%></button>
     </form>
@@ -38,9 +49,16 @@
     <a href="exams?id=<%=e.get("id")%>">Kiểm tra lại</a>
   </p>
 <% } %>
+<% if(request.getAttribute("policyError")!=null){ %>
+  <p class="alert" role="alert"><%=escape(request.getAttribute("policyError"))%></p>
+<% } %>
+</div>
+<% } %>
+<% if(part==null || Set.of("edit","customizePolicy").contains(part)){ %>
+<div data-exam-region="config" style="display:contents">
 <% if(draft){ %>
 <div class="card">
-  <form method="post">
+  <form data-exam-write method="post">
     <fieldset style="margin:0;border:none;padding:0;background:transparent">
       <legend style="padding:0;margin-bottom:1rem;font-size:1.05rem">Sửa cấu hình</legend>
       <%@ include file="keys.jspf" %>
@@ -51,42 +69,70 @@
     </fieldset>
   </form>
 </div>
-<form method="post" class="card stack-form">
+<% } %>
+</div>
+<% } %>
+<% if(part==null || Set.of("edit","customizePolicy","enforcement").contains(part)){ %>
+<div data-exam-region="policy" style="display:contents">
+<section class="card" id="anti-cheat">
+  <h2>Cấu hình chống gian lận</h2>
+  <p>Mẫu quy định thi: <strong><%=rules.get("policy_name")==null?"Không áp dụng mẫu":escape(rules.get("policy_name"))%></strong></p>
+  <ul>
+    <li>Chuyển tab và rời cửa sổ: <%=focus?"đang theo dõi":"tắt"%>. <% if(focus){ %>Cho phép chuyển tab <%=escape(rules.get("max_tab_switches"))%> lần. Rời cửa sổ chỉ ghi nhận sự kiện.<% } %></li>
+    <li>Thoát toàn màn hình: <%=fullscreen?"đang theo dõi, giới hạn "+escape(rules.get("max_fullscreen_exits"))+" lần":"tắt"%>.</li>
+    <li>Sao chép trong câu hỏi luôn được ghi nhận. Theo dõi dán: <%=paste?"bật":"tắt"%>.</li>
+    <li>Heartbeat mỗi 30 giây. Hệ thống ghi nhận mất liên lạc sau 90 giây, kết nối lại và các phiên đăng nhập đồng thời.</li>
+  </ul>
+  <p>Tự động kết thúc: <%="1".equals(e.get("enforced"))?"sau "+escape(e.get("warn_limit"))+" cảnh báo, trừ "+escape(e.get("penalty"))+" điểm":"tắt"%>.</p>
+</section>
+</div>
+<% } %>
+<% if(part==null || Set.of("edit","customizePolicy","enforcement").contains(part)){ %>
+<div data-exam-region="enforcement" style="display:contents">
+<% if(draft){ %>
+<form data-exam-write method="post" class="card stack-form">
   <%@ include file="keys.jspf" %>
   <h2>Kết thúc lượt theo cảnh báo</h2>
-  <label><input type="checkbox" name="enforced" <%="1".equals(e.get("enforced"))?"checked":""%>> Tự động kết thúc lượt thi</label>
+  <label><input type="checkbox" name="enforced" <%=!focus && !fullscreen?"disabled":""%> <%="1".equals(e.get("enforced"))?"checked":""%>> Tự động kết thúc lượt thi</label>
+  <% if(!focus && !fullscreen){ %><p>Để bật tự động kết thúc, hãy lưu mẫu có theo dõi chuyển tab hoặc thoát toàn màn hình bên dưới.</p><% } %>
   <label>Tổng cảnh báo để kết thúc<input type="number" name="limit" min="1" value="<%=e.get("warn_limit")==null?"":escape(e.get("warn_limit"))%>"></label>
   <label>Điểm trừ<input type="number" name="penalty" min="0" step="0.01" value="<%=e.get("penalty")==null?"0":escape(e.get("penalty"))%>"></label>
   <p>Mỗi lần vượt giới hạn của một quy tắc tạo thêm một cảnh báo. Khi đạt tổng đã chọn, hệ thống chấm đáp án đã lưu và trừ điểm, thấp nhất là 0.</p>
   <button name="action" value="enforcement">Lưu quy định</button>
 </form>
-<% var policyOptions=(List<Map<String,Object>>)request.getAttribute("policies");
-   for(var template:policyOptions){ if(!Objects.equals(e.get("policy_id"),template.get("id")))continue; %>
-<details class="card">
-  <summary>Tùy chỉnh chính sách giám sát</summary>
-  <form method="post" class="stack-form">
+<% } %>
+</div>
+<% } %>
+<% if(part==null || Set.of("edit","customizePolicy").contains(part)){ %>
+<div data-exam-region="template" style="display:contents">
+<% if(draft){ %>
+<section class="card"><h2>Tạo hoặc tùy chỉnh mẫu giám sát</h2><form data-exam-write method="post" class="stack-form">
     <%@ include file="keys.jspf" %>
-    <p>Lưu thành mẫu mới cho đề nháp này từ mẫu <strong><%=escape(template.get("policy_name"))%></strong>.</p>
+    <p>Lưu thành mẫu mới cho đề nháp này để có thể chọn lại khi tạo đề khác.</p>
     <label>Tên mẫu mới<input name="policyName" maxlength="150" required></label>
-    <label><input type="checkbox" name="focus" <%=Set.of("1","true").contains(String.valueOf(template.get("warn_on_focus_loss")))?"checked":""%>> Theo dõi ẩn trang và mất tiêu điểm</label>
-    <label>Số lần ẩn trang tối đa mỗi lượt<input type="number" name="tabs" min="0" max="2147483647" required value="<%=template.get("max_tab_switches")%>"></label>
-    <label><input type="checkbox" name="fullscreen" <%=Set.of("1","true").contains(String.valueOf(template.get("require_fullscreen")))?"checked":""%>> Theo dõi thoát toàn màn hình</label>
-    <label>Số lần thoát toàn màn hình tối đa mỗi lượt<input type="number" name="exits" min="0" max="2147483647" required value="<%=template.get("max_fullscreen_exits")%>"></label>
-    <label><input type="checkbox" name="paste" <%=Set.of("1","true").contains(String.valueOf(template.get("detect_paste")))?"checked":""%>> Ghi nhận thao tác dán</label>
+    <label><input type="checkbox" name="focus" <%=Set.of("1","true").contains(String.valueOf(rules.get("warn_on_focus_loss")))?"checked":""%>> Theo dõi ẩn trang và mất tiêu điểm</label>
+    <label>Số lần ẩn trang tối đa mỗi lượt<input type="number" name="tabs" min="0" max="2147483647" required value="<%=rules.getOrDefault("max_tab_switches",0)%>"></label>
+    <label><input type="checkbox" name="fullscreen" <%=Set.of("1","true").contains(String.valueOf(rules.get("require_fullscreen")))?"checked":""%>> Theo dõi thoát toàn màn hình</label>
+    <label>Số lần thoát toàn màn hình tối đa mỗi lượt<input type="number" name="exits" min="0" max="2147483647" required value="<%=rules.getOrDefault("max_fullscreen_exits",0)%>"></label>
+    <label><input type="checkbox" name="paste" <%=Set.of("1","true").contains(String.valueOf(rules.get("detect_paste")))?"checked":""%>> Ghi nhận thao tác dán</label>
     <button name="action" value="customizePolicy">Lưu và áp dụng mẫu mới</button>
   </form>
-</details>
-<% } %><% } %>
-
-<% if(teacher){ BigDecimal total=BigDecimal.ZERO; %>
+</section>
+<% } %>
+</div>
+<% } %>
+<% if(teacher){ BigDecimal total=detail.items().stream().map(i -> (BigDecimal)i.get("points")).reduce(BigDecimal.ZERO,BigDecimal::add); if(part==null){ %>
 <div class="card">
+<% } %>
+<% if(part==null || Set.of("add","remove","revise").contains(part)){ %>
+<div data-exam-region="questions" style="display:contents">
   <div class="card-header">
     <h2 class="card-title">Nội dung đề</h2>
     <span class="badge badge-purple"><%=detail.items().size()%> câu nguồn</span>
   </div>
 
   <div class="item-list">
-  <% for(var item:detail.items()){ total=total.add((BigDecimal)item.get("points")); %>
+  <% for(var item:detail.items()){  %>
     <article>
       <div class="inline-meta" style="margin-top:0">
         <strong>Câu ở vị trí <%=item.get("fixed_order")%></strong>
@@ -95,7 +141,7 @@
       </div>
       <p class="description" style="margin-bottom:0"><%=escape(item.get("content"))%></p>
       <% if(draft){ %>
-      <form class="exam-item-form" method="post">
+      <form data-exam-write class="exam-item-form" method="post">
         <%@ include file="keys.jspf" %>
         <input type="hidden" name="version" value="<%=item.get("question_version_id")%>">
         <label>Thứ tự <input type="number" name="position" min="0" required value="<%=item.get("fixed_order")%>"></label>
@@ -108,12 +154,14 @@
   <% } %>
   </div>
 
-  <p class="alert alert-info" style="margin-bottom:0">
+</div>
+<% } if(part==null || Set.of("edit","add","remove","revise").contains(part)){ %>
+  <p data-exam-region="question-summary" class="alert alert-info" style="margin-bottom:0">
     Tập nguồn: <strong><%=detail.items().size()%></strong> câu · Tổng điểm nguồn: <strong><%=total%></strong>.
     Số câu mỗi lượt: <strong><%="RANDOM_PER_ATTEMPT".equals(e.get("selection_mode"))?e.get("question_count"):detail.items().size()%></strong>.
   </p>
 
-  <% if(draft){ %>
+  <% } if(draft){ if(part==null){ %>
   <div style="margin-top:1.25rem;padding-top:1.15rem;border-top:1px solid var(--border-subtle)">
     <h3 style="margin-bottom:.75rem">Chọn câu đã công bố</h3>
     <form class="filters" style="margin-bottom:1rem">
@@ -131,11 +179,15 @@
       <button class="btn">Lọc</button>
     </form>
 
-    <form class="filters" method="post">
+<% } if(part==null || Set.of("add","remove").contains(part)){ %>
+<div data-exam-region="picker">
+    <form data-exam-write class="filters" method="post">
       <%@ include file="keys.jspf" %>
       <label style="flex:2 1 260px">Câu hỏi
         <select required name="version">
-          <% for(var v:detail.choices()){ %><option value="<%=v.get("id")%>"><%=escape(v.get("bank_name"))%> · <%=escape(v.get("content"))%></option><% } %>
+          <% Set<Object> includedVersions=new HashSet<>();
+             for(var item:detail.items()) includedVersions.add(item.get("question_version_id"));
+             for(var v:detail.choices()){ if(includedVersions.contains(v.get("id"))) continue; %><option value="<%=v.get("id")%>"><%=escape(v.get("bank_name"))%> · <%=escape(v.get("content"))%></option><% } %>
         </select>
       </label>
       <label style="flex:0 1 120px">Thứ tự <input required type="number" min="0" name="position"></label>
@@ -143,20 +195,25 @@
       <button class="btn-primary" name="action" value="add">+ Thêm vào đề</button>
     </form>
 
+</div>
+<% } if(part==null || Set.of("add","remove","revise").contains(part)){ %>
+<div data-exam-region="question-validation">
     <% if(total.signum()==0){ %>
       <p class="alert alert-danger" style="margin-top:.85rem;margin-bottom:0">Để công bố, đề cần có câu hỏi hợp lệ và tổng điểm lớn hơn 0.</p>
     <% } %>
   </div>
-  <% } %>
-</div>
-<% } %>
-
-<div class="card exam-assignment">
+<% } if(part==null){ %></div><% } } if(part==null){ %></div><% } } %>
+<% if(part==null){ %><div class="card exam-assignment">
   <div class="card-header">
     <h2 class="card-title">Phân công thi</h2>
   </div>
+<% } %>
+<% if(part==null || Set.of("assign","reschedule","cancel","edit").contains(part)){ %>
+<div data-exam-region="calendar" style="display:contents">
   <%@ include file="calendar.jspf" %>
-
+</div>
+<% } %>
+<% if(part==null){ %>
   <% if(published){ %>
   <div class="assignment-editor">
     <h3>Thiết lập lịch theo đối tượng</h3>
@@ -164,7 +221,7 @@
     <% for(var scope:List.of("COURSE","STUDENT","CLASS","PUBLIC")){ var targets=Map.of("COURSE",detail.courses(),"CLASS",detail.classes(),"STUDENT",detail.students()).get(scope); %>
     <details class="assignment-panel" name="assignment-audience" <%=scope.equals("COURSE")?"open":""%>>
       <summary><%=Map.of("COURSE","Lớp học phần","STUDENT","Cá nhân","CLASS","Lớp hành chính","PUBLIC","Thi công khai").get(scope)%></summary>
-      <form method="post">
+      <form data-exam-write method="post">
         <%@ include file="keys.jspf" %>
         <input type="hidden" name="scope" value="<%=scope%>">
         <div class="assignment-fields">
@@ -189,10 +246,14 @@
     <% } %>
   </div>
 
+<% } } %>
+<% if(part==null || Set.of("assign","reschedule","cancel").contains(part)){ %>
+<div data-exam-region="revoke" style="display:contents">
+<% if(published){ %>
   <% if(!detail.schedule().isEmpty()){ %>
   <div class="form-actions" style="margin-top:.75rem;padding-top:.75rem;border-top:1px solid var(--border-subtle)">
     <% for(var slot:detail.schedule()){ %>
-    <form method="post" style="margin:0">
+    <form data-exam-write method="post" style="margin:0">
       <%@ include file="keys.jspf" %>
       <input type="hidden" name="scope" value="<%=slot.get("scope")%>">
       <input type="hidden" name="target" value="<%=slot.get("target")%>">
@@ -203,7 +264,12 @@
   <% } %>
   <% } %>
 </div>
+<% } %>
+<% if(part==null){ %>
+</div>
 
+<script src="<%=request.getContextPath()%>/assets/js/async-form.js"></script>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>
 </html>
+<% } %>

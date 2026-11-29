@@ -1,0 +1,322 @@
+(() => {
+  const selector = "form[data-exam-write],form[data-crud-write]";
+  const main = document.querySelector("main");
+  let busy = false;
+  let blocked = false;
+  let warning;
+  let leaving = false;
+  const toast = document.createElement("aside");
+  toast.className = "exam-toast";
+  toast.hidden = true;
+  const message = document.createElement("span");
+  message.setAttribute("role", "status");
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = "Đóng";
+  close.onclick = () => { toast.hidden = true; };
+  toast.append(message, close);
+  document.body.append(toast);
+  function notify(text) {
+    message.textContent = text;
+    toast.hidden = false;
+  }
+  const controls = form => [...form.elements].filter(el =>
+    el.name && !["hidden", "submit", "button"].includes(el.type));
+  const value = el => el.type === "password" ? !!el.value : el.type === "checkbox" ? el.checked : el.value;
+  const baseline = new WeakMap();
+  function remember(root) {
+    for (const form of root.querySelectorAll(selector)) {
+      for (const el of controls(form)) if (!baseline.has(el)) baseline.set(el, value(el));
+    }
+  }
+  remember(main);
+  const dirty = form => controls(form).some(el => value(el) !== baseline.get(el));
+  window.addEventListener("beforeunload", event => {
+    if (!leaving && [...main.querySelectorAll(selector)].some(dirty)) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  });
+  const actionOf = form => form.querySelector("button[name=action]")?.value;
+  function key(form) {
+    const action = actionOf(form);
+    return [action, form.elements.scope?.value, action === "revise" && form.elements.version.value,
+      action === "cancel" && form.elements.target.value].join(":");
+  }
+  function feedback(form, text, reload = false) {
+    let node = form.querySelector(".exam-feedback");
+    if (!node) {
+      node = document.createElement("p");
+      node.className = "exam-feedback";
+      node.setAttribute("role","alert");
+      form.append(node);
+    }
+    node.textContent = text;
+    if (reload) {
+      const link = document.createElement("a");
+      link.href = location.href;
+      link.textContent = "Mở dữ liệu mới trong tab khác";
+      link.target = "_blank";
+      link.rel = "noopener";
+      node.append(" ",link);
+    }
+  }
+  const headers = {"X-Partial-Update":"exam-form"};
+  async function request(url, options) {
+    const response = await fetch(url, {headers, ...options, cache:"no-store", signal:AbortSignal.timeout(30000)});
+    if (response.status === 401 || response.redirected && new URL(response.url).pathname.endsWith("/login")) {
+      blocked = true;
+      leaving = true;
+      main.hidden = true;
+      location.replace(response.redirected ? response.url : new URL(document.querySelector('script[src$="/assets/js/async-form.js"]').src).pathname.replace(/\/assets\/js\/async-form\.js$/, "/login"));
+      throw Error("Phiên đăng nhập đã hết hạn.");
+    }
+    if (response.redirected) throw Error("Phản hồi chuyển hướng ngoài dự kiến.");
+    return response;
+  }
+  function preserve(form, next) {
+    const changed = controls(form).filter(el => value(el) !== baseline.get(el));
+    if (!changed.length) return;
+    const oldBaseChanged = controls(form).some(el => {
+      const fresh = next.elements.namedItem(el.name);
+      return !fresh || baseline.get(el) !== value(fresh) || fresh.disabled !== el.disabled;
+    });
+    const missingChoice = changed.some(el => el.tagName === "SELECT" &&
+      ![...(next.elements.namedItem(el.name)?.options || [])].some(option => option.value === el.value));
+    if (oldBaseChanged || missingChoice || form.dataset.conflict) {
+      next.replaceWith(form);
+      form.dataset.conflict = "true";
+      feedback(form,"Dữ liệu gốc của form đã thay đổi. Đối chiếu bản mới trước khi lưu.",true);
+      return;
+    }
+    for (const el of changed) {
+      const fresh = next.elements.namedItem(el.name);
+      if (el.type === "checkbox") fresh.checked = el.checked;
+      else fresh.value = el.value;
+    }
+  }
+  function update(doc, submitted, button, stamp) {
+    const regions = [...doc.querySelectorAll("[data-exam-region]")];
+    if (!regions.length) throw Error("Thiếu nội dung cập nhật.");
+    const focused = document.activeElement === document.body ? button : document.activeElement;
+    const focusedForm = focused?.form;
+    const focusKey = focusedForm && key(focusedForm);
+    const focusName = focused?.name, focusValue = focused?.value;
+    const caret = focused?.selectionStart;
+    const selectionEnd = focused?.selectionEnd;
+    const anchor = focusedForm && focusedForm !== submitted ? focused : (button.isConnected ? button : submitted);
+    const top = anchor.getBoundingClientRect().top;
+    const targets = regions.map(region => {
+      const old = main.querySelector('[data-exam-region="'+CSS.escape(region.dataset.examRegion)+'"]');
+      if (!old) throw Error("Thiếu vùng cập nhật.");
+      return old;
+    });
+    regions.forEach((region,i) => {
+      const old = targets[i];
+      remember(region);
+      // Key rows by question version so editing one question keeps the others intact.
+      if (region.dataset.examRegion === "questions") {
+        const rows = new Map([...old.querySelectorAll(".exam-item-form")].map(f => [key(f),f]));
+        for (const next of region.querySelectorAll(".exam-item-form")) {
+          const prior = rows.get(key(next));
+          if (prior && prior !== submitted && controls(prior).every(el =>
+              baseline.get(el) === value(next.elements.namedItem(el.name)))) {
+            next.closest("article").replaceWith(prior.closest("article"));
+          }
+        }
+      }
+      const freshForms = [...region.querySelectorAll(selector)];
+      for (const form of old.querySelectorAll(selector)) {
+        if (form === submitted) continue;
+        const next = freshForms.find(f => key(f) === key(form));
+        if (next) preserve(form,next);
+      }
+      old.replaceWith(region);
+    });
+    for (const form of main.querySelectorAll(selector)) {
+      if (form.elements.stamp && !form.dataset.conflict) form.elements.stamp.value = stamp;
+    }
+    if ((!focused?.isConnected || document.activeElement === document.body) && focusedForm) {
+      const newForm = [...main.querySelectorAll(selector)].find(f => key(f) === focusKey);
+      const next = [...(newForm?.elements || [])].find(el => el.name === focusName &&
+        (el.type !== "submit" || el.value === focusValue)) || main.querySelector("button[value=add]");
+      next?.focus({preventScroll:true});
+      if (caret != null && next?.setSelectionRange) next.setSelectionRange(caret,selectionEnd);
+    }
+    const nextAnchor = anchor.isConnected ? anchor : document.activeElement;
+    if (nextAnchor && nextAnchor !== document.body)
+      window.scrollBy({top:nextAnchor.getBoundingClientRect().top-top,behavior:"instant"});
+  }
+  async function synchronize(action, result, submitted, button) {
+    if(submitted.hasAttribute("data-crud-write")){
+      const current = submitted.closest("[data-crud-region]");
+      const region = current.dataset.crudRegion;
+      const response = await request(location.href,{headers:{"X-Partial-Update":"crud-form"}});
+      if(!response.ok || response.headers.get("X-CRUD-Region") !== region) throw Error();
+      const doc=new DOMParser().parseFromString(await response.text(),"text/html");
+      const fresh=doc.querySelector('[data-crud-region="'+CSS.escape(region)+'"]');
+      if(!fresh || fresh.querySelector("script"))throw Error();
+      const formKey=f=>[f.getAttribute("action"),f.elements.id?.value,f.elements.role?.value].join(":");
+      const otherForms=[...fresh.querySelectorAll(selector)];
+      remember(fresh);
+      for(const form of current.querySelectorAll(selector)){
+        if(form===submitted || !dirty(form))continue;
+        const next=otherForms.find(f=>formKey(f)===formKey(form));
+        if(!next)throw Error();
+        preserve(form,next);
+      }
+      const previousKey = submitted.closest("[data-row-key]")?.dataset.rowKey;
+      for (const details of current.querySelectorAll("details[open]")) {
+        if (details.contains(submitted)) continue;
+        const key = details.closest("[data-row-key]")?.dataset.rowKey;
+        const counterpart = key && fresh.querySelector('[data-row-key="'+CSS.escape(key)+'"] details');
+        if (counterpart && counterpart.querySelector("form")?.getAttribute("action") === details.querySelector("form")?.getAttribute("action")) counterpart.open = true;
+      }
+      const top=button.getBoundingClientRect().top;
+      const keepFocus=document.activeElement===document.body || current.contains(document.activeElement);
+      const nextForm=otherForms.find(f=>formKey(f)===formKey(submitted));
+      current.replaceWith(fresh);
+      document.dispatchEvent(new Event("crud:updated"));
+      if(keepFocus){
+        const row = previousKey && fresh.querySelector('[data-row-key="'+CSS.escape(previousKey)+'"]');
+        const next=row?.querySelector("summary") || nextForm?.querySelector("button:not([type=button])") || fresh.querySelector("a,summary,button");
+        if(next){next.focus({preventScroll:true});window.scrollBy({top:next.getBoundingClientRect().top-top,behavior:"instant"});}
+      }
+      return;
+    }
+    const url = new URL(location.href);
+    url.searchParams.set("id",result.examId);
+    url.searchParams.set("part",action);
+    url.searchParams.set("expected",result.stamp);
+    const fragment = await request(url,{method:"GET"});
+    if (!fragment.ok || fragment.headers.get("X-Exam-Fragment") !== action) throw Error();
+    const doc = new DOMParser().parseFromString(await fragment.text(),"text/html");
+    if (warning?.open) warning.close();
+    submitted.inert = false;
+    button.disabled = false;
+    update(doc,submitted,button,result.stamp);
+  }
+  main.addEventListener("submit", async event => {
+    const form = event.target;
+    if (!form.matches(selector) || !event.submitter) return;
+    event.preventDefault();
+    if (busy || blocked || form.dataset.conflict) return;
+    const button = event.submitter;
+    const body = new URLSearchParams(new FormData(form,button));
+    const action = body.get("action");
+    const submittedForm = warning?.contains(form)
+      ? [...main.querySelectorAll("details form")].find(f => f.elements.scope.value === body.get("scope")) || form
+      : form;
+    const sentValues = new Map(controls(submittedForm).map(el => [el, value(el)]));
+    const navigate = ["create","PUBLISHED","CLOSED","ARCHIVED"].includes(action);
+    if (navigate && [...main.querySelectorAll(selector)].some(f => f !== form && dirty(f))
+        && !confirm("Có dữ liệu chưa lưu ở form khác. Tiếp tục chuyển trang?")) return;
+    busy = true;
+    form.inert = true;
+    button.disabled = true;
+    form.setAttribute("aria-busy","true");
+    form.querySelector(".exam-feedback")?.remove();
+    let committed = false;
+    let result;
+    try {
+      const generic=form.hasAttribute("data-crud-write");
+      const response = await request(button.getAttribute("formaction") || form.getAttribute("action") || location.href,
+        {method:form.method,body,headers:generic?{"X-Partial-Update":"crud-form"}:headers});
+      if (response.headers.get("X-Exam-Warning") === "overlap") {
+        warning?.remove();
+        warning = document.createElement("dialog");
+        const doc = new DOMParser().parseFromString(await response.text(),"text/html");
+        const card = doc.querySelector(".card");
+        if (!card) throw Error();
+        warning.append(card);
+        const back = warning.querySelector("a");
+        back.onclick = e => { e.preventDefault(); warning.close(); };
+        main.append(warning);
+        warning.showModal();
+        return;
+      }
+      if (!response.ok) {
+        if (response.status === 403) {
+          const access = await request(location.href,{method:"HEAD",headers:{}});
+          if (access.status === 403 || access.status === 404) {
+            blocked = true;
+            main.hidden = true;
+            notify("Bạn không còn quyền xem nội dung này.");
+            return;
+          }
+        }
+        const messages = {400:"Dữ liệu chưa hợp lệ.",403:"Quyền truy cập hoặc mã CSRF không hợp lệ.",
+          404:"Không tìm thấy dữ liệu trong phạm vi truy cập.",409:"Phiên bản hoặc trạng thái đã thay đổi.",
+          422:"Kiểm tra lại dữ liệu nhập.",503:"Dịch vụ tạm thời chưa sẵn sàng."};
+        const text = response.headers.get("Content-Type")?.startsWith("text/plain")
+          ? await response.text() : messages[response.status] || "Máy chủ báo lỗi.";
+        feedback(form,text,response.status === 409);
+        notify(text);
+        return;
+      }
+      if(generic){
+        if(response.status!==204)throw Error();
+        committed=true;
+        const destination=response.headers.get("X-CRUD-Location");
+        if(destination){
+          const url=new URL(destination,location.href);
+          if(url.origin!==location.origin)throw Error();
+          leaving=true;location.assign(url);return;
+        }
+        await synchronize(action,null,form,button);
+        notify("Đã lưu thay đổi.");return;
+      }
+      result = await response.json();
+      if (!/^\d+$/.test(result.examId) || !/^\d+$/.test(result.stamp)
+          || action !== "create" && result.examId !== body.get("id")) throw Error();
+      committed = true;
+      const url = new URL(location.href);
+      url.searchParams.set("id",result.examId);
+      if (navigate) {
+        leaving = true;
+        url.search = new URLSearchParams({id:result.examId});
+        location.assign(url);
+        return;
+      }
+      const anchorButton = submittedForm === form ? button : [...submittedForm.querySelectorAll("button")]
+        .find(b => b.value === action) || button;
+      await synchronize(action,result,submittedForm,anchorButton);
+      if (submittedForm.isConnected) for (const [el,v] of sentValues) baseline.set(el,v);
+      notify("Đã lưu thay đổi.");
+    } catch {
+      blocked = true;
+      const text = committed ? "Đã lưu. Hãy tải lại để đồng bộ giao diện." :
+        "Chưa xác định được kết quả lưu. Kiểm tra dữ liệu trước khi gửi lại.";
+      notify(text);
+      feedback(form,text,true);
+      if (committed && !navigate) {
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.textContent = "Đồng bộ lại";
+        form.querySelector(".exam-feedback").append(" ",retry);
+        retry.onclick = async () => {
+          if ([...sentValues].some(([el,v]) => value(el) !== v)) {
+            notify("Form đã được sửa tiếp. Hãy đối chiếu bản chính thức ở tab mới.");
+            return;
+          }
+          retry.disabled = true;
+          try {
+            await synchronize(action,result,submittedForm,button);
+            if (submittedForm.isConnected) for (const [el,v] of sentValues) baseline.set(el,v);
+            blocked = false;
+            form.querySelector(".exam-feedback")?.remove();
+            notify("Đã đồng bộ dữ liệu.");
+          } catch {
+            notify("Chưa thể đồng bộ. Hãy đối chiếu dữ liệu ở tab mới.");
+            retry.disabled = false;
+          }
+        };
+      }
+    } finally {
+      form.inert = false;
+      button.disabled = false;
+      form.removeAttribute("aria-busy");
+      busy = false;
+    }
+  });
+})();

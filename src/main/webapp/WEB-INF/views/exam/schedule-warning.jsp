@@ -1,6 +1,8 @@
 <%@ page pageEncoding="UTF-8" %>
 <% request.setAttribute("pageCrumb","Trùng lịch thi"); %>
+<% if(request.getAttribute("fragmentWarning")==null){ %>
 <%@ include file="header.jspf" %>
+<% } %>
 <div class="card">
   <h1>Trùng thời gian với đề thi khác</h1>
   <% var conflicts=(List<Map<String,Object>>)request.getAttribute("conflicts");
@@ -27,7 +29,7 @@
     </article>
   <% } %>
   <p>Lịch bạn vừa nhập chưa được lưu. Bạn có thể giữ khung giờ này nếu phù hợp.</p>
-  <form method="post" action="exams" class="form-actions">
+  <form data-exam-write method="post" action="exams" class="form-actions">
     <% for(String key:List.of("id","stamp","scope","target","opens","closes","limit","action")){ %>
       <input type="hidden" name="<%=key%>" value="<%=escape(Objects.toString(request.getParameter(key),""))%>">
     <% } %>
@@ -36,5 +38,6 @@
     <a class="btn" href="exams?id=<%=escape(request.getParameter("id"))%>">Quay lại đề thi</a>
   </form>
 </div>
+<% if(request.getAttribute("fragmentWarning")==null){ %>
 <%@ include file="../layout/app-shell-end.jspf" %>
-</body></html>
+</body></html><% } %>

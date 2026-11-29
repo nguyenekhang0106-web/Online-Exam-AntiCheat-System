@@ -1461,3 +1461,17 @@ form.answer > fieldset > legend {
 .assignment-fields { padding: 1rem; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap: .85rem 1rem; }
 .assignment-fields .assignment-target, .assignment-fields .form-actions { grid-column: 1/-1; margin: 0; }
 .assignment-fields label, .assignment-fields input, .assignment-fields select { min-width: 0; }
+.exam-toast {
+  position: fixed;
+  z-index: 100;
+  inset: .75rem .75rem auto auto;
+  max-width: min(28rem, calc(100vw - 1.5rem));
+  padding: .7rem 1rem;
+  background: #202d49;
+  color: white;
+  border-radius: .6rem;
+  box-shadow: 0 3px 16px #10182c33;
+}
+.exam-toast button { margin-inline-start: .6rem; }
+.exam-feedback { color: #963b19; }
+form[data-exam-write][aria-busy=true] button:disabled { cursor: progress; opacity: .6; }

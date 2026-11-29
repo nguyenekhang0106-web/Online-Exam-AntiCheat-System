@@ -50,6 +50,12 @@ public class AuthenticationFilter implements Filter {
         String path=req.getServletPath();
         var session=req.getSession(false);
         if (!java.util.Set.of("GET","HEAD","OPTIONS").contains(req.getMethod())) {
+            if ("/teacher/exams".equals(path) && "exam-form".equals(req.getHeader("X-Partial-Update"))
+                    && (session==null || session.getAttribute("sessionRef")==null)) {
+                res.setHeader("Cache-Control","no-store");
+                res.sendError(401);
+                return;
+            }
             Object expected=session==null ? null : session.getAttribute("csrf");
             if (expected==null || !expected.equals(req.getParameter("csrf"))) { res.sendError(403); return; }
         }
