@@ -155,6 +155,14 @@ public final class LiveCameraSocket {
             }catch(SQLException|RuntimeException denied){viewer.end();}
         }
     }
+    public static void revokeSessions(Set<String> refs) {
+        List<LiveCameraSocket> snapshot;
+        synchronized (students) {
+            snapshot = new ArrayList<>(students.values());
+            snapshot.addAll(viewers);
+        }
+        snapshot.stream().filter(socket -> socket.ref != null && refs.contains(socket.ref)).forEach(LiveCameraSocket::end);
+    }
     static void shutdown(){
         List<LiveCameraSocket> snapshot;
         synchronized(students){snapshot=List.copyOf(students.values());}

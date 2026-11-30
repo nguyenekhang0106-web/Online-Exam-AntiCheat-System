@@ -59,6 +59,11 @@ public final class DashboardSockets implements ServletContextListener {
         return connections.add(socket);
     }
     void remove(DashboardSocket socket){connections.remove(socket);}
+    public static void revokeSessions(ServletContext context, Set<String> refs) {
+        if (context.getAttribute(KEY) instanceof DashboardSockets registry) {
+            registry.connections.forEach(socket -> socket.revokeSession(refs));
+        }
+    }
     public enum Kind { ATTEMPT_STARTED, ATTEMPT_PROGRESS_UPDATED, HEARTBEAT_UPDATED, PROCTORING_EVENT_CREATED,
         CONNECTION_STATUS_CHANGED, CONCURRENT_SESSION_CHANGED, WARNING_CREATED, ATTEMPT_SUBMITTED, ATTEMPT_FORCED_SUBMITTED, REVIEW_UPDATED, EXAM_UPDATED }
     public record Change(UUID eventId,Kind kind,long examId,Long attemptId,java.time.Instant observedAt){

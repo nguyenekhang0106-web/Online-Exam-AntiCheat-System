@@ -1349,6 +1349,45 @@ form.answer > fieldset > legend {
   font-size: .95rem;
 }
 
+.auth-password-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .5rem;
+  margin-top: .35rem;
+}
+
+.auth-password-field input { min-width: 0; }
+.auth-password-field button { white-space: nowrap; }
+.auth-password-field button[hidden] { display: none; }
+.auth-password-field:has(button[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.auth-password-field:has(.login-password-toggle) { display: block; position: relative; }
+.auth-password-field:has(.login-password-toggle:not([hidden])) input { padding-inline-end: 3rem; }
+.login-password-toggle {
+  position: absolute;
+  inset-block: 1px;
+  inset-inline-end: 1px;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.login-password-toggle:hover { background: var(--primary-soft); color: var(--primary-hover); }
+.login-password-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.login-password-toggle svg { width: 1.25rem; height: 1.25rem; }
+.login-password-toggle .eye-closed, .login-password-toggle.is-showing .eye-open { display: none; }
+.login-password-toggle.is-showing .eye-closed { display: block; }
+.login-recovery { display: inline-block; margin-top: .6rem; }
+.login-registration { text-align: center; margin-top: 1rem; }
+.account-secondary-form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-top: 1rem; }
+.account-otp-input { font-variant-numeric: tabular-nums; letter-spacing: .35em; }
+.registration-details dd { overflow-wrap: anywhere; margin: 0 0 .8rem; }
+
 /* ---------- Question Option Editor (question/form.jsp) ---------- */
 #answers {
   display: grid;

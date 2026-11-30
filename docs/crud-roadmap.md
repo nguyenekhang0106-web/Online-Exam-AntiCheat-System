@@ -35,3 +35,5 @@ Giai đoạn 1 chuẩn bị DataSource từ cấu hình ngoài WAR, Filter phiê
 7D.4 giữ trạng thái PARTIAL. Camera vật lý và tồn đọng độ trễ chuyển sang 7G. Phạm vi 7D.5A là một viewer theo yêu cầu trên Dashboard hiện có, signaling qua Jakarta WebSocket, truyền video qua WebRTC và giới hạn bốn kết nối cho mỗi giảng viên. Multi-Camera Dashboard và SFU thuộc phạm vi sau. [Contract 7D.5A](webrtc-live-contract.md)
 
 7D.5B bổ sung tab xem tối đa bốn camera theo yêu cầu. 7D.5C kiểm thử thời gian phát liên tục, tải, quyền và vòng đời trên bản WAR cô lập. Nghiệm thu camera vật lý và WAN/TURN thực tế chuyển sang 7G. [Contract và checklist nghiệm thu](webrtc-live-contract.md)
+
+Trước 7G.1, luồng tài khoản bổ sung đăng ký sinh viên, xác thực email, hàng đợi ADMIN duyệt và khôi phục mật khẩu. V12 là thay đổi schema độc lập đã được phê duyệt, dùng lại users, quyền, ghi danh học vụ và token reset hiện có. [Contract và cách bật SMTP](account-registration-contract.md)

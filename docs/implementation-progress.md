@@ -1033,3 +1033,32 @@ Log bàn giao `target/verify-profile.log` dừng ở lỗi JDBC `Public Key Retr
 | Môi trường ngoài fixture | NOT RUN. DEV, production, thiết bị di động thật, Edge có giao diện và trình duyệt khác. |
 
 `verify-profile.ps1` cuối exit 0. Bằng chứng gồm `target/verify-profile-expanded.log`, `target/profile-final-build.log`, `target/profile-final-auth.log`, `target/profile-final-js.log`, `target/profile-mysql-ed9f45f0/tomcat/logs/stderr.log` và sáu ảnh trong `target/screenshots-profile`. Hai cổng scratch đã đóng sau khi chạy. Dừng sau My Profile & Account UI, trước 7G.1.
+
+## Account Registration, Email Verification & Password Recovery · trước 7G.1
+
+V12 đã được phê duyệt. Ba bảng mới lưu hồ sơ chờ, challenge OTP và quota. Tái sử dụng trạng thái email của `users`, token reset và bản ghi `login_sessions`. ADMIN chỉ tạo STUDENT sau khi xác nhận email và đối soát mã sinh viên/lớp, trong cùng transaction với vai trò, liên kết lớp và audit. Tài khoản cũ ACTIVE có vai trò đăng nhập có thể phục hồi qua hộp thư đã lưu. Reset giữ nguyên `email_verified_at`. [DDL, index, retention và quy trình SMTP](account-registration-contract.md)
+
+`AccountLifecycleServlet`, `AccountLifecycleService` và `AccountLifecycleDao` triển khai MVC. `AccountOtpMail` dùng Angus Mail và hai mẫu MIME tiếng Việt. Các JSP account-lifecycle và admin/registrations, liên kết login/sidebar, `password-visibility.js`, `account-lifecycle.js` và CSS dùng Fluent 2 / Indigo hiện tại. Reset thu hồi session trong transaction và đóng Dashboard/WebRTC signaling sau commit.
+
+Runner `verify-profile.ps1 -AccountLifecycle` phục hồi schema V1–V11 trong MySQL scratch, chạy VerifyProfile trước khi thêm V12, kiểm tra dữ liệu cũ sau restart và dùng SMTP sink loopback cho bộ `VerifyAccountLifecycle` và Edge. `VerifyAccountOtpMail` kiểm tra lớp transport riêng. Các lần chạy trung gian đã phát hiện cú pháp switch expression trong JSP vượt mức Java của Jasper và các lỗi dữ liệu/quyền của fixture rollback. Đã thay cú pháp JSP và sửa fixture trên scratch.
+
+WAR cuối được dựng mới trong `target/account-v12-clean-build/target` với SHA-256 `AFCFF8061E50AFB3F2E2F937817BF462319F5A5BBD2CC7D7FA0FBB7FDD137D9C`. Build này loại bỏ nhiễu `target/classes` do IDE sinh. Runner nhận `-ArtifactDirectory` và dùng WAR cùng thư viện/lớp đã đóng gói của đúng bản build. Hash WAR đã kiểm tra khớp bản Tomcat triển khai.
+
+| Nghiệm thu | Kết quả |
+|---|---|
+| V12 và hồi quy thích ứng | PASS. V1–V11 có dữ liệu được nâng lên V12. VerifyAuth và My Profile đủ ba vai trò, gồm lưu và đọc sau restart. |
+| Đăng ký và ADMIN | PASS. OTP đúng/sai/hết hạn/gửi lại, chỉ một request xác thực đồng thời thành công, hạn 5 sai, quota email, RBAC, CSRF, IDOR, mass assignment, XSS và tham số SQL. Duyệt/từ chối có audit. Chặn trùng email/mã và duyệt đồng thời. Lỗi audit làm rollback việc tạo tài khoản và lớp. |
+| Khôi phục mật khẩu và dữ liệu thi | PASS. Phản hồi chung cho tài khoản hợp lệ, không tồn tại, bị khóa hoặc ngừng hoạt động. Kiểm tra SMTP lỗi, quota IP, quyền reset hết hạn, một lần, ràng buộc phiên và rollback. Giữ trạng thái xác minh của tài khoản cũ. Thu hồi mọi phiên cũ, đóng Dashboard WebSocket và cặp signaling khi reset. Lượt thi và hàng đáp án fixture giữ nguyên. |
+| Edge và WebRTC | PASS. Edge headless 390/1280 CSS px chạy đăng ký, dán OTP, cooldown, chờ duyệt, ADMIN duyệt và reset rồi đăng nhập lại. Trong ca video thật từ camera giả qua loopback, reset đóng peer nhận, dừng track clone và giữ nguồn camera của sinh viên. |
+| SMTP và retention | PASS. Hai mẫu MIME tiếng Việt, từ chối DATA, timeout và STARTTLS bắt buộc trên sink. Dọn challenge, grant và hồ sơ hết hạn trên MySQL scratch, giữ audit. |
+| Môi trường vận hành | NOT RUN. Gmail/SMTP thật, DEV, production HTTPS/WSS qua proxy, camera vật lý và thiết bị di động thật. |
+
+Bằng chứng gồm `target/account-v12-build.log`, `target/account-v12-auth.log`, `target/account-v12-smtp.log`, `target/account-v12-verified.log` và 16 ảnh trong `target/screenshots-account-v12`. Lần chạy cuối exit 0. V12 chỉ chạy trên MySQL scratch. 7D.4 giữ PARTIAL. Dừng trước 7G.1.
+
+### Account Lifecycle V12 · kích hoạt DEV local
+
+Launcher cũ chỉ chuyển đường dẫn `.env` cho JDBC, còn tính năng tài khoản đọc biến môi trường Tomcat. `.env` chưa có cờ Account Lifecycle. `scripts/run-local.ps1` hiện nạp các biến Account Lifecycle, giữ ưu tiên của biến đã có trong tiến trình và build sạch trong `.local/tomcat-vscode/build`. Task VS Code tiếp tục gọi launcher hiện có. `.env.example` có mẫu Gmail STARTTLS và `.env` vẫn được Git bỏ qua.
+
+`online_exam_dev` đã có V12. Backup `.local/backups/dev-v12-20261130-224916/online_exam_dev.sql` có SHA-256 lưu cạnh dump. Phục hồi thử trên MySQL scratch khớp số dòng của cả 40 bảng và định nghĩa ba bảng V12 khớp DDL trong repo. Không áp lại migration và không chạy seed. Số dòng DEV sau restart và smoke test vẫn khớp baseline backup.
+
+Tomcat local cổng 18080 đã triển khai WAR mới. Login có hai liên kết đúng vị trí và nút mắt có nhãn trợ năng. GET login, register và forgot-password trả 200. POST gửi OTP với placeholder Gmail trả 503 kèm thông báo cấu hình, trước khi ghi hồ sơ hay OTP. Kiểm tra Edge 390/1280 trên DEV có ảnh ở `target/screenshots-account-local-dev`. GET route ADMIN khi chưa đăng nhập chuyển về login. Luồng ADMIN đã đăng nhập PASS trên fixture dùng cùng WAR (`target/account-v12-local-regression-final.log`). Nghiệm thu trực tiếp phía ADMIN đã đăng nhập trên DEV và gửi Gmail thật ở trạng thái NOT RUN.

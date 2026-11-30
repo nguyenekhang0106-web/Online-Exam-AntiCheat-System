@@ -2,12 +2,19 @@ param(
     [string]$MysqlBin = 'C:\Program Files\MySQL\MySQL Server 9.6\bin',
     [string]$TomcatHome = 'C:\Program Files\Apache Software Foundation\Tomcat 10.1',
     [int]$MysqlPort = 13367,
-    [int]$HttpPort = 18089
+    [int]$HttpPort = 18089,
+    [switch]$AccountLifecycle,
+    [int]$SmtpPort = 18125,
+    [string]$ArtifactDirectory
 )
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path $PSScriptRoot -Parent
-$war = Join-Path $root 'target/online-exam.war'
+if (!$ArtifactDirectory) { $ArtifactDirectory = Join-Path $root 'target' }
+$ArtifactDirectory = (Resolve-Path -LiteralPath $ArtifactDirectory).ProviderPath
+$war = Join-Path $ArtifactDirectory 'online-exam.war'
+$warLib = Join-Path $ArtifactDirectory 'online-exam/WEB-INF/lib'
+$warClasses = Join-Path $ArtifactDirectory 'online-exam/WEB-INF/classes'
 if (!(Test-Path $war)) { throw 'Build WAR first: .\mvnw.cmd package' }
 if (!$env:JAVA_HOME) { throw 'Set JAVA_HOME first.' }
 
@@ -15,13 +22,15 @@ $mysqld = Join-Path $MysqlBin 'mysqld.exe'
 $mysql = Join-Path $MysqlBin 'mysql.exe'
 $mysqladmin = Join-Path $MysqlBin 'mysqladmin.exe'
 
-foreach ($port in @($MysqlPort, $HttpPort)) {
+$ports = @($MysqlPort, $HttpPort)
+if ($AccountLifecycle) { $ports += @($SmtpPort, ($SmtpPort + 1)) }
+foreach ($port in $ports) {
     if ($port -lt 1024 -or $port -gt 65535) { throw "Invalid scratch port: $port" }
     if (netstat -ano -p tcp | Select-String ":$port\s+\S+\s+LISTENING\s") {
         throw "Port $port is already occupied. Check for an active runner."
     }
 }
-if ($MysqlPort -eq $HttpPort) { throw 'MySQL and Tomcat require different scratch ports.' }
+if (($ports | Select-Object -Unique).Count -ne $ports.Count) { throw 'Scratch ports must be distinct.' }
 
 $dbDir = Join-Path $root ("target/profile-mysql-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $dataDir = Join-Path $dbDir 'data'
@@ -32,11 +41,12 @@ if ($LASTEXITCODE) { throw 'mysqld initialize failed' }
 
 $dbProc = Start-Process -FilePath $mysqld -ArgumentList @(
     '--no-defaults', "--datadir=$dataDir", '--bind-address=127.0.0.1', "--port=$MysqlPort",
-    '--character-set-server=utf8mb4', '--collation-server=utf8mb4_0900_ai_ci', '--mysqlx=OFF'
+    '--character-set-server=utf8mb4', '--collation-server=utf8mb4_0900_ai_ci', '--mysqlx=OFF', '--skip-log-bin'
 ) -WindowStyle Hidden -PassThru
 
 $tcBase = Join-Path $dbDir 'tomcat'
 $tcProc = $null
+$smtpProc = $null
 
 function Start-IsolatedTomcat {
     foreach ($d in @('conf', 'logs', 'temp', 'webapps', 'work')) {
@@ -56,7 +66,7 @@ function Start-IsolatedTomcat {
 </Server>
 "@ | Set-Content -Encoding UTF8 (Join-Path $tcBase 'conf/server.xml')
     Copy-Item -Force $war (Join-Path $tcBase 'webapps/online-exam.war')
-    $cp = (Join-Path $TomcatHome 'bin/bootstrap.jar') + ';' + (Join-Path $TomcatHome 'bin/tomcat-juli.jar') + ";$root/target/online-exam/WEB-INF/lib/*"
+    $cp = (Join-Path $TomcatHome 'bin/bootstrap.jar') + ';' + (Join-Path $TomcatHome 'bin/tomcat-juli.jar') + ";$warLib/*"
     $args = @('-Djdbc.drivers=com.mysql.cj.jdbc.Driver', "-Dcatalina.home=`"$TomcatHome`"", "-Dcatalina.base=`"$tcBase`"",
         "-Djava.io.tmpdir=`"$tcBase/temp`"", '-cp', "`"$cp`"", 'org.apache.catalina.startup.Bootstrap', 'start')
     $p = Start-Process -FilePath (Join-Path $env:JAVA_HOME 'bin/java.exe') -ArgumentList $args `
@@ -116,10 +126,11 @@ try {
     $env:DB_URL = "jdbc:mysql://127.0.0.1:$MysqlPort/${schema}?sslMode=REQUIRED"
     $env:DB_USER = 'profile_check'
     $env:DB_PASSWORD = $scratchPassword
+    $env:ACCOUNT_LIFECYCLE_ENABLED = '0'
 
     $checkClasses = Join-Path $root 'target/profile-check'
     New-Item -ItemType Directory -Force $checkClasses | Out-Null
-    $javaCp = "$root/target/classes;$root/target/online-exam/WEB-INF/lib/*;$checkClasses"
+    $javaCp = "$warClasses;$warLib/*;$checkClasses"
     & "$env:JAVA_HOME/bin/javac.exe" --release 21 -encoding UTF-8 -cp $javaCp -d $checkClasses "$root/scripts/VerifyProfile.java"
     if ($LASTEXITCODE) { throw 'VerifyProfile compilation failed' }
 
@@ -130,13 +141,43 @@ try {
     # Restart Tomcat against same MySQL scratch schema to verify persistence
     if ($tcProc -and !$tcProc.HasExited) { Stop-Process -Id $tcProc.Id -Force; $tcProc.WaitForExit() }
     Start-Sleep -Milliseconds 500
+    if ($AccountLifecycle) {
+        Get-Content -Raw -Encoding UTF8 (Join-Path $root 'database/migrations/V12__add_account_registration_and_otp.sql') |
+            & $mysql --no-defaults --protocol=TCP -h 127.0.0.1 -P $MysqlPort -u root --default-character-set=utf8mb4 $schema
+        if ($LASTEXITCODE) { throw 'Migration V12 failed on populated V11' }
+        Write-Output 'PASS additive migration V12 on populated scratch V11'
+        $env:ACCOUNT_TEST_SINK_TOKEN = [guid]::NewGuid().ToString('N')
+        $env:ACCOUNT_OTP_HMAC_SECRET = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes([guid]::NewGuid().ToString('N')))
+        $env:ACCOUNT_SMTP_HOST = '127.0.0.1'
+        $env:ACCOUNT_SMTP_PORT = "$SmtpPort"
+        $env:ACCOUNT_SMTP_SECURITY = 'LOOPBACK_TEST'
+        $env:ACCOUNT_SMTP_FROM = 'sender@example.invalid'
+        $env:ACCOUNT_SMTP_USER = ''
+        $env:ACCOUNT_SMTP_PASSWORD = ''
+        $env:ACCOUNT_LIFECYCLE_ENABLED = '1'
+        $env:ONLINE_EXAM_WS_ORIGINS = "http://127.0.0.1:$HttpPort"
+        $sinkOut = Join-Path $dbDir 'smtp.out.log'
+        $smtpProc = Start-Process -FilePath (Get-Command node.exe).Source -ArgumentList @('scripts/account-smtp-sink.mjs', "$SmtpPort") `
+            -WindowStyle Hidden -PassThru -RedirectStandardOutput $sinkOut -RedirectStandardError (Join-Path $dbDir 'smtp.err.log')
+        for ($i = 0; $i -lt 40 -and !(Select-String -Path $sinkOut -Pattern 'PASS isolated SMTP' -Quiet); $i++) {
+            if ($smtpProc.HasExited) { throw 'SMTP sink exited early' }
+            Start-Sleep -Milliseconds 200
+        }
+        if (!(Select-String -Path $sinkOut -Pattern 'PASS isolated SMTP' -Quiet)) { throw 'SMTP sink did not start' }
+    }
     $tcProc = Start-IsolatedTomcat
     & "$env:JAVA_HOME/bin/java.exe" -cp $javaCp VerifyProfile "$HttpPort" restart
     if ($LASTEXITCODE) { throw 'VerifyProfile restart phase failed' }
 
+    if ($AccountLifecycle) {
+        & "$env:JAVA_HOME/bin/java.exe" -cp $javaCp "$root/scripts/VerifyAccountLifecycle.java" "$HttpPort" "$($SmtpPort + 1)"
+        if ($LASTEXITCODE) { throw 'VerifyAccountLifecycle failed' }
+    }
+
     Write-Output 'PASS VerifyProfile complete (3 roles, security, concurrency, Edge 390/1280, and Tomcat restart)'
 } finally {
     if ($tcProc -and !$tcProc.HasExited) { Stop-Process -Id $tcProc.Id -Force; $tcProc.WaitForExit() }
+    if ($smtpProc -and !$smtpProc.HasExited) { Stop-Process -Id $smtpProc.Id -Force; $smtpProc.WaitForExit() }
     if ($dbProc -and !$dbProc.HasExited) {
         try { & $mysqladmin --no-defaults --protocol=TCP -h 127.0.0.1 -P $MysqlPort -u root shutdown 2>$null | Out-Null } catch {}
         if (!$dbProc.WaitForExit(5000)) { Stop-Process -Id $dbProc.Id -Force }

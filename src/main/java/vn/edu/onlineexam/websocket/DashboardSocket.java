@@ -35,6 +35,9 @@ public final class DashboardSocket {
     private volatile Subscription subscription=new Subscription(0);
     Subscription subscription(){return subscription;}
     private volatile boolean overflow;
+    synchronized void revokeSession(Set<String> refs) {
+        if (ref != null && refs.contains(ref)) disconnect();
+    }
     void overflow(){overflow=true;}
     void recoverOverflow(){
         if(overflow){
