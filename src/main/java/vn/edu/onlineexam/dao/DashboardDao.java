@@ -19,18 +19,18 @@ public final class DashboardDao {
     private static final String PARTICIPANTS = load("participants");
     private static final String EVENTS = load("events");
 
-    public record ExamChoice(long id,String title,String status,boolean publicExam) {}
+    public record ExamChoice(long id,String title,String status,boolean publicExam,boolean live) {}
 
     public List<ExamChoice> choices(Connection connection,long owner) throws SQLException {
         String sql = """
-                SELECT e.id,e.title,e.status,EXISTS(SELECT 1 FROM exam_public_assignments p WHERE p.exam_id=e.id)
+                SELECT e.id,e.title,e.status,EXISTS(SELECT 1 FROM exam_public_assignments p WHERE p.exam_id=e.id),JSON_VALUE(e.policy_snapshot_json,'$.webcam.live')
                 FROM exams e WHERE e.created_by=? ORDER BY e.created_at DESC,e.id DESC
                 """;
         try (var statement=connection.prepareStatement(sql)) {
             statement.setLong(1,owner);
             try (var rows=statement.executeQuery()) {
                 var choices=new ArrayList<ExamChoice>();
-                while(rows.next()) choices.add(new ExamChoice(rows.getLong(1),rows.getString(2),rows.getString(3),rows.getBoolean(4)));
+                while(rows.next()) choices.add(new ExamChoice(rows.getLong(1),rows.getString(2),rows.getString(3),rows.getBoolean(4),rows.getInt(5)==1));
                 return choices;
             }
         }

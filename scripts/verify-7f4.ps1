@@ -8,6 +8,8 @@ param(
     [string]$Label = 'baseline',
     [switch]$OnlySecurity,
     [switch]$OnlyLoad,
+    [switch]$ProfileLoad,
+    [string]$WarFile,
     [switch]$Sustained,
     [switch]$SkipHttps
 )
@@ -21,6 +23,7 @@ if (!$env:JAVA_HOME) {
 }
 if (!$env:JAVA_HOME -or !(Test-Path "$env:JAVA_HOME/bin/javac.exe")) { throw 'Set JAVA_HOME to JDK 21+ first' }
 $war = Join-Path $root 'target/online-exam.war'
+if ($WarFile) { $war = (Resolve-Path -LiteralPath $WarFile).Path }
 if (!(Test-Path $war)) { throw 'Build WAR first: .\mvnw.cmd -o clean package' }
 
 foreach ($p in @($MysqlPort, $Port, $HttpsPort)) {
@@ -28,6 +31,13 @@ foreach ($p in @($MysqlPort, $Port, $HttpsPort)) {
 }
 
 $dir = Join-Path (Resolve-Path target) ('scratch-7f4-' + [guid]::NewGuid().ToString('N'))
+if ($ProfileLoad) {
+    $profileDir = Join-Path $root ('.local/validation-7d4/profile-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory $profileDir | Out-Null
+    Get-FileHash -LiteralPath $war | Select-Object Hash,Path | Export-Csv "$profileDir/war.csv" -NoTypeInformation
+    Get-Process -Name java,mysqld,msedge,node -ErrorAction SilentlyContinue |
+        Select-Object Id,ProcessName,StartTime,CPU | Export-Csv "$profileDir/processes-before.csv" -NoTypeInformation
+}
 New-Item -ItemType Directory $dir | Out-Null
 & "$MysqlBin\mysqld.exe" --no-defaults --initialize-insecure "--datadir=$dir"
 if ($LASTEXITCODE) { throw 'MySQL init failed' }
@@ -64,8 +74,7 @@ try {
     $env:PERF_LABEL = $Label
     $env:PERF_MODE = if ($Sustained) { 'sustained' } elseif ($OnlySecurity) { 'security' } elseif ($OnlyLoad) { 'load' } else { 'all' }
 
-    $base = Join-Path $root 'target/tomcat-7f4'
-    if (Test-Path $base) { Remove-Item -Recurse -Force $base }
+    $base = "$dir-tomcat"
     foreach ($d in @('conf', 'logs', 'temp', 'webapps', 'work')) {
         New-Item -ItemType Directory -Force (Join-Path $base $d) | Out-Null
     }
@@ -114,8 +123,25 @@ try {
     & "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 --release 21 -cp $cp -d $classes "$root/scripts/Verify7F4.java"
     if ($LASTEXITCODE) { throw 'Verify7F4 compilation failed' }
 
-    & "$env:JAVA_HOME/bin/java.exe" -cp $cp Verify7F4 "$Port" "$($tomcatProc.Id)" "$Label" "$(Join-Path $base 'logs')"
-    if ($LASTEXITCODE) { throw 'Verify7F4 failed' }
+    if ($ProfileLoad) {
+        & "$MysqlBin/mysql.exe" @client -e "SELECT @@version,@@innodb_flush_log_at_trx_commit,@@sync_binlog,@@max_connections" > "$profileDir/mysql-settings.txt"
+        Write-Output "PROFILE $profileDir label=$Label freeBytes=$([IO.DriveInfo]::new([IO.Path]::GetPathRoot($root)).AvailableFreeSpace)"
+        & "$env:JAVA_HOME/bin/jcmd.exe" $tomcatProc.Id JFR.start name=load settings=profile 'jdk.InitialEnvironmentVariable#enabled=false' 'jdk.InitialSystemProperty#enabled=false'
+        if ($LASTEXITCODE) {throw 'Cannot start JVM profiling'}
+        $counter = Start-Process typeperf.exe -ArgumentList @('"\LogicalDisk(D:)\Avg. Disk sec/Write"','"\LogicalDisk(D:)\Avg. Disk sec/Read"','"\LogicalDisk(D:)\Current Disk Queue Length"','"\Processor(_Total)\% Processor Time"','-si','1','-o', ('"'+$profileDir+'/disk.csv"')) -PassThru -WindowStyle Hidden
+    }
+    try {
+        & "$env:JAVA_HOME/bin/java.exe" -cp $cp Verify7F4 "$Port" "$($tomcatProc.Id)" "$Label" "$(Join-Path $base 'logs')"
+        $testExit = $LASTEXITCODE
+    } finally {
+        if ($ProfileLoad) {
+            if (!$counter.HasExited) {Stop-Process -Id $counter.Id}
+            & "$env:JAVA_HOME/bin/jcmd.exe" $tomcatProc.Id JFR.stop name=load "filename=$profileDir/tomcat.jfr"
+            & "$MysqlBin/mysql.exe" @client -e "SELECT EVENT_NAME,COUNT_STAR,ROUND(SUM_TIMER_WAIT/1e12,3) seconds FROM performance_schema.events_waits_summary_global_by_event_name WHERE EVENT_NAME LIKE 'wait/io/file/innodb/%' ORDER BY SUM_TIMER_WAIT DESC LIMIT 8" > "$profileDir/mysql-io.txt"
+            & "$MysqlBin/mysql.exe" @client -e "SELECT LEFT(DIGEST_TEXT,160), COUNT_STAR, ROUND(SUM_TIMER_WAIT/1e12,3) statement_seconds, ROUND(SUM_LOCK_TIME/1e12,3) lock_seconds FROM performance_schema.events_statements_summary_by_digest WHERE SCHEMA_NAME='$schema' ORDER BY SUM_TIMER_WAIT DESC LIMIT 12" > "$profileDir/mysql-statements.txt"
+        }
+    }
+    if ($testExit) { throw 'Verify7F4 failed' }
 
     if (!$SkipHttps -and !$OnlyLoad) {
         $tlsDir = Join-Path $root 'target/tls-7f4'
@@ -136,4 +162,8 @@ try {
         $tomcatProc.WaitForExit(10000) | Out-Null
     }
     & "$MysqlBin\mysqladmin.exe" --no-defaults '--host=127.0.0.1' "--port=$MysqlPort" --user=root shutdown 2>$null
+    if ($ProfileLoad) {
+        Get-Process -Name java,mysqld,msedge,node -ErrorAction SilentlyContinue |
+            Select-Object Id,ProcessName,StartTime,CPU | Export-Csv "$profileDir/processes-after.csv" -NoTypeInformation
+    }
 }

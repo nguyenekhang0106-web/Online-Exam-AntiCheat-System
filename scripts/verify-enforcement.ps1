@@ -11,6 +11,7 @@ if(!(Test-Path 'target/online-exam.war')){throw 'Build WAR first'}
 $env:ONLINE_EXAM_WS_ORIGINS="http://127.0.0.1:18085"
 $env:ONLINE_EXAM_WARNINGS_FROM_UTC=[datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
 $dir=Join-Path (Resolve-Path target) ('scratch-'+[guid]::NewGuid().ToString('N'))
+$env:ONLINE_EXAM_EVIDENCE_DIR="$dir-evidence"
 if(netstat -ano -p tcp | Select-String ':(13367|18085)\s+\S+\s+LISTENING'){throw 'Busy test port'}
 New-Item -ItemType Directory $dir | Out-Null
 & "$MysqlBin\mysqld.exe" --no-defaults --initialize-insecure "--datadir=$dir"
@@ -36,7 +37,7 @@ try{
  }
  & scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -AttemptMysql
  if($ExamUiOnly){
-    if($env:WEBCAM_UI_ONLY -eq '1'){& scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -AttemptMysql -VerifyRestart}
+    if($env:WEBCAM_UI_ONLY -eq '1' -and $env:LIVE_CAMERA_TEST -ne '1'){& scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -AttemptMysql -VerifyRestart}
     return
  }
  & scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -AttemptMysql -VerifyRestart

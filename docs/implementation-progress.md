@@ -943,3 +943,23 @@ Tiếp quản phần triển khai đang dở của Codex trên nhánh `feature/e
 - **Hồi quy danh mục & vai trò (`target/7d3b-catalog-verified.log`, exit 0):** PASS 6/6 suite.
 - **Hồi quy toàn hệ thống (`target/7d3b-full-final.log`, exit 0):** PASS 7A–7E.5, UX.1, 7E.3, Real-time Dashboard 7F.1–7F.3C (bao gồm `ownership-revoked` và `revocation wins pending enforcement`), WebSocket reload/logout, Tomcat restart và 10/10 bố cục Edge 390/1280 px.
 - **NOT RUN / Giới hạn:** chưa kiểm thử trên camera vật lý thật (dùng fake video device của Edge), chưa chạy trực tiếp trên `online_exam_dev` hay triển khai Linux/Nginx thật, và chưa tạo migration mới (đề xuất duy nhất chờ duyệt nếu cần ở giai đoạn sau là `UNIQUE(event_id)` trên `proctoring_evidence`). Phạm vi dừng tại 7D.3B, chưa chuyển sang 7D.4 hay 7G.
+
+## 7D.4 · Webcam Validation — PARTIAL
+
+[Biên bản kiểm thử webcam](webcam-validation-7d4.md) ghi kết quả Edge với MediaPipe thật, tải JPEG đồng thời và giới hạn của mẫu thử. Dashboard vượt mục tiêu p95 khi 100 sinh viên cùng đề. Kiểm thử camera vật lý còn chờ thực hiện.
+
+### Kiểm tra lại hiệu năng trên WAR cuối
+
+**PARTIAL.** Đã tách xử lý JPEG và đồng bộ file khỏi khoảng giữ khóa JDBC trong EvidenceService. Kiểm tra lại quyền, lượt, event và quota trước khi commit metadata. Các tải OFF, chỉ event và event + JPEG dùng MySQL cô lập và pool mặc định; thử pool 48 không cải thiện ổn định. Tại 100 sinh viên cùng đề, hai lượt JPEG trên WAR cuối đạt participants p95 46–47 ms, nhưng lượt đối chứng lặp lại lên 2882 ms, E2E 8484 ms và autosave 1001 ms. Tính toàn vẹn dữ liệu và mục tiêu độ trễ được nghiệm thu riêng. Camera vật lý chờ người dùng kiểm tra. Xem [bảng đo và giới hạn suy luận](webcam-validation-7d4.md).
+
+WAR E957 trước vòng ổn định đã PASS Maven, webcam, catalog và full regression. Hai lần chạy suite UX riêng từng timeout ở UX.2.
+
+**Nghiệm thu cuối 7D.4 — PARTIAL.** WAR A48C đã PASS build, UX.1–UX.5 trên Edge, upload/cleanup, thu hồi phiên và hết hạn giữa hai transaction, giữ ảnh qua restart. Đã sửa race giữa bộ quét file tạm quá một giờ và transaction công bố metadata. Bốn lượt tải mới–cũ–cũ–mới đều PASS toàn vẹn ở cả bốn tầng. WAR mới vẫn FAIL mục tiêu độ trễ với 100 sinh viên cùng đề: participants p95 1370 và 1040 ms, E2E 3290 và 2250 ms. Chưa quy được nguyên nhân gốc cho hạ tầng. Camera vật lý NOT RUN, chờ người dùng nghiệm thu. [Biên bản và đường dẫn log](webcam-validation-7d4.md)
+
+## 7D.5A · WebRTC theo yêu cầu
+
+Đã triển khai policy live trên đề DRAFT, thông báo trước thi, viewer từng sinh viên trên Dashboard và signaling Jakarta WebSocket riêng. Tối đa bốn cặp đang xem cho mỗi giảng viên trong một JVM. Sinh viên chia sẻ clone của track video hiện có và thấy chỉ báo khi giảng viên xem. Server tự kiểm tra lại cặp đang ghép và giải phóng slot sau khi kết thúc lượt, mất quyền hoặc mất liên lạc.
+
+**PASS trên loopback HTTPS/WSS** với hai profile Edge, media thật từ camera giả 320×240 ở 8 FPS, hai lần bắt đầu xem sau 4213/2407 ms. Đã xác nhận start/stop/reconnect, một lần mở camera, giới hạn slot, role/ownership/session, timeout, AI và JPEG, autosave, heartbeat và submit. Camera vật lý và tồn đọng độ trễ 7D.4 chờ 7G; 7D.4 vẫn PARTIAL. TURN/WAN và bốn video thật cùng lúc chưa chạy. [Contract, file thay đổi, số đo và giới hạn nghiệm thu](webrtc-live-contract.md)
+
+Hồi quy Dashboard và lượt thi trên WAR cuối cũng PASS, gồm cập nhật qua WS, logout/reload, điểm sau restart và 10/10 bố cục Edge. Bằng chứng tại `target/7d5a-dashboard-regression.log`.

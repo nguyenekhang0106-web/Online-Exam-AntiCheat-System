@@ -31,12 +31,24 @@ foreach ($dir in @('conf', 'logs', 'temp', 'webapps', 'work')) {
 foreach ($file in @('web.xml', 'catalina.properties')) {
     Copy-Item (Join-Path $TomcatHome "conf/$file") (Join-Path $base "conf/$file")
 }
+$liveTls=''
+if ($env:LIVE_CAMERA_TEST -eq '1' -and $AttemptMysql -and $Port -eq 18085) {
+    $cert=Join-Path $base 'conf/live-fixture.p12'
+    if (!(Test-Path $cert)) {
+        & "$env:JAVA_HOME/bin/keytool.exe" -genkeypair -alias local -keyalg RSA -storetype PKCS12 -keystore $cert -storepass localfixture -dname 'CN=127.0.0.1' -ext 'SAN=IP:127.0.0.1' -validity 10
+        if ($LASTEXITCODE) {throw 'Scratch TLS fixture failed'}
+    }
+    $liveTls='<Connector address="127.0.0.1" port="18445" SSLEnabled="true" scheme="https" secure="true"><SSLHostConfig><Certificate certificateKeystoreFile="conf/live-fixture.p12" certificateKeystorePassword="localfixture" type="RSA"/></SSLHostConfig></Connector>'
+}
 @"
 <Server port="-1">
   <Service name="Catalina">
     <Connector address="127.0.0.1" port="$Port" protocol="HTTP/1.1" />
+    $liveTls
     <Engine name="Catalina" defaultHost="localhost">
-      <Host name="localhost" appBase="webapps" unpackWARs="false" autoDeploy="false" />
+      <Host name="localhost" appBase="webapps" unpackWARs="false" autoDeploy="false">
+        <Valve className="org.apache.catalina.valves.AccessLogValve" pattern="%t %m %U %s %D" />
+      </Host>
     </Engine>
   </Service>
 </Server>
@@ -44,6 +56,7 @@ foreach ($file in @('web.xml', 'catalina.properties')) {
 Copy-Item $war (Join-Path $base 'webapps/online-exam.war')
 if ($AttemptMysql -and $env:DB_URL -match '^jdbc:mysql://127\.0\.0\.1:13367/role_test_[a-f0-9]{32}$') {
     $env:ONLINE_EXAM_WS_ORIGINS="http://127.0.0.1:$Port"
+    if ($liveTls) {$env:ONLINE_EXAM_WS_ORIGINS+=',https://127.0.0.1:18445'}
     $env:WS_FIXTURE_MARKER=Join-Path $base ("signal-"+[guid]::NewGuid())
     $fixture=Join-Path $base 'fixture'
     $classes=Join-Path $fixture 'WEB-INF/classes'

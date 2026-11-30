@@ -57,48 +57,80 @@ public final class EvidenceService {
         if(a==null || a.actor()==null || !roles.contains(a.role()) || !a.actor().roles().contains(a.role())
             || !Long.valueOf(a.actor().id()).equals(active) || !auth.roles(c,a.actor().id()).contains(a.role()))throw new SecurityException();
     }
+    private record Target(long exam,long event,boolean present) {}
+
+    private Target target(Connection c,Access actor,long attempt,String key)throws SQLException{
+        c.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+        actor(c,actor,Set.of("STUDENT"),false);
+        var row=new ProctoringEventDao().lock(c,attempt,actor.actor().id());
+        var now=new AttemptDao().now(c);
+        if(!"IN_PROGRESS".equals(row.get("status")) || !now.isBefore((LocalDateTime)row.get("deadline_at"))
+            || !"1".equals(String.valueOf(row.get("photo"))) || !Set.of("OPTIONAL","REQUIRED").contains(String.valueOf(row.get("camera_mode"))))throw new IllegalStateException();
+        var event=evidence.event(c,attempt,key);
+        String flag="NO_FACE".equals(event.get("event_code"))?"no_face":"many_faces";
+        if(!"1".equals(String.valueOf(row.get(flag))))throw new IllegalStateException();
+        long id=((Number)event.get("id")).longValue();
+        return new Target(AttemptDao.num(row,"exam_id"),id,evidence.present(c,id));
+    }
+
     public void upload(Access a,long attempt,String key,byte[] image)throws SQLException{
         if(!UUID.fromString(key).toString().equals(key))throw new IllegalArgumentException();
-        Path[] written=new Path[1];
-        try{
-            jdbc.transaction(c->{
-                c.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
-                actor(c,a,Set.of("STUDENT"),false);
-                var row=new ProctoringEventDao().lock(c,attempt,a.actor().id());
-                var now=new AttemptDao().now(c);
-                if(!"IN_PROGRESS".equals(row.get("status")) || !now.isBefore((LocalDateTime)row.get("deadline_at"))
-                    || !"1".equals(String.valueOf(row.get("photo"))) || !Set.of("OPTIONAL","REQUIRED").contains(String.valueOf(row.get("camera_mode"))))throw new IllegalStateException();
-                var event=evidence.event(c,attempt,key);
-                String flag="NO_FACE".equals(event.get("event_code"))?"no_face":"many_faces";
-                if(!"1".equals(String.valueOf(row.get(flag))))throw new IllegalStateException();
-                long id=((Number)event.get("id")).longValue();
-                if(evidence.present(c,id))return null;
-                if(image==null)evidence.failed(c,id);
-                else{
-                    if(evidence.limited(c,attempt))throw new ProctoringService.Limited();
-                    byte[] jpeg=sanitize(image);
-                    String name=id+"-"+UUID.randomUUID()+".jpg";
-                    Path path=file(name);
-                    try{
-                        Files.createDirectories(root);
-                        try(var channel=java.nio.channels.FileChannel.open(path,StandardOpenOption.WRITE,StandardOpenOption.CREATE_NEW,LinkOption.NOFOLLOW_LINKS)){
-                            var buffer=java.nio.ByteBuffer.wrap(jpeg);
-                            while(buffer.hasRemaining())channel.write(buffer);
-                            channel.force(true);
-                        }
-                        written[0]=path;
-                    }catch(IOException failure){throw new SQLException("Evidence storage unavailable",failure);}
-                    evidence.save(c,id,name,jpeg);
-                }
-                jdbc.changed(c,Kind.PROCTORING_EVENT_CREATED,AttemptDao.num(row,"exam_id"),attempt);
-                return null;
-            });
-        }catch(SQLException | RuntimeException | Error failure){
-            if(written[0]!=null){
-                try{Files.deleteIfExists(written[0]);}catch(IOException ignored){}
+        // Reject unauthorized, duplicate and limited requests before spending CPU or disk.
+        var initial=jdbc.transaction(c->{
+            var t=target(c,a,attempt,key);
+            if(!t.present()){
+                if(image==null){
+                    evidence.failed(c,t.event());
+                    jdbc.changed(c,Kind.PROCTORING_EVENT_CREATED,t.exam(),attempt);
+                }else if(evidence.limited(c,attempt))throw new ProctoringService.Limited();
             }
-            throw failure;
+            return t;
+        });
+        if(initial.present() || image==null)return;
+        byte[] jpeg=sanitize(image);
+        String name=initial.event()+"-"+UUID.randomUUID()+".jpg";
+        Path path=file(name);
+        boolean created=false;
+        boolean retained=false;
+        try{
+            Files.createDirectories(root);
+            try(var channel=java.nio.channels.FileChannel.open(path,StandardOpenOption.WRITE,StandardOpenOption.CREATE_NEW,LinkOption.NOFOLLOW_LINKS)){
+                created=true;
+                var buffer=java.nio.ByteBuffer.wrap(jpeg);
+                while(buffer.hasRemaining())channel.write(buffer);
+                channel.force(true);
+            }
+            // The file is private and unaddressable via HTTP until this transaction commits.
+            retained=jdbc.transaction(c->{
+                var t=target(c,a,attempt,key);
+                if(t.event()!=initial.event())throw new IllegalStateException();
+                if(t.present())return false;
+                if(evidence.limited(c,attempt))throw new ProctoringService.Limited();
+                evidence.lockEvent(c,t.event());
+                if(!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS))throw new SQLException("Staged evidence unavailable");
+                evidence.save(c,t.event(),name,jpeg);
+                jdbc.changed(c,Kind.PROCTORING_EVENT_CREATED,t.exam(),attempt);
+                return true;
+            });
+        }catch(IOException failure){throw new SQLException("Evidence storage unavailable",failure);}
+        finally{
+            if(created && !retained){
+                // An ambiguous commit must never remove a file referenced by committed metadata.
+                try{removeUnreferenced(initial.event(),name);}
+                catch(SQLException deferred){ /* orphan reconciliation retries later */ }
+            }
         }
+    }
+    private void removeUnreferenced(long event,String name)throws SQLException{
+        jdbc.transaction(c->{
+            // Wait for an in-flight publication, including a commit whose reply was lost.
+            evidence.lockEvent(c,event);
+            if(!evidence.referenced(c,event,name)){
+                try{Files.deleteIfExists(file(name));}
+                catch(IOException failure){throw new SQLException("Evidence removal deferred",failure);}
+            }
+            return null;
+        });
     }
     public byte[] read(Access a,long attempt,long event)throws SQLException{
         return jdbc.read(c->{
@@ -128,9 +160,7 @@ public final class EvidenceService {
             for(Path path:files){
                 String key=path.getFileName().toString();
                 if(!key.matches("[1-9][0-9]{0,17}-[0-9a-f-]{36}\\.jpg") || !Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS) || !Files.getLastModifiedTime(path).toInstant().isBefore(cutoff))continue;
-                if(!jdbc.read(c->evidence.referenced(c,Long.parseLong(key.substring(0,key.indexOf('-'))),key))){
-                    try{Files.deleteIfExists(file(key));}catch(IOException ignored){}
-                }
+                removeUnreferenced(Long.parseLong(key.substring(0,key.indexOf('-'))),key);
             }
         }
     }

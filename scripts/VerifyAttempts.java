@@ -7,7 +7,134 @@ import vn.edu.onlineexam.util.ConnectionFactory;
 /** Independent, synthetic fixtures on the dedicated loopback MySQL instance. */
 class VerifyAttempts {
     static final String route="student/attempts";
+    static void verifySingleFlight(ConnectionFactory factory) throws Exception {
+        var opens = new java.util.concurrent.atomic.AtomicInteger();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var service = new vn.edu.onlineexam.service.DashboardService(() -> {
+            opens.incrementAndGet();
+            entered.countDown();
+            try {
+                if (!release.await(5, TimeUnit.SECONDS)) throw new SQLException("reader gate timeout");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new SQLException(e);
+            }
+            return factory.openReadOnly();
+        });
+        var actor = new vn.edu.onlineexam.model.AuthUser(2, Set.of("TEACHER"));
+        var query = new vn.edu.onlineexam.model.DashboardQuery(1,1,20,"","","",null,"newest");
+        Callable<vn.edu.onlineexam.model.DashboardResponse> read = () -> service.read(actor,"participants",query);
+        var first = new FutureTask<>(read);
+        var second = new FutureTask<>(read);
+        Thread.ofPlatform().start(first);
+        try {
+            check(entered.await(5, TimeUnit.SECONDS),"reader opens connection");
+            var follower = Thread.ofPlatform().start(second);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (follower.getState() != Thread.State.WAITING && System.nanoTime()<deadline) Thread.sleep(5);
+            check(follower.getState()==Thread.State.WAITING,"follower waits for shared read");
+        } finally { release.countDown(); }
+        check(first.get(5,TimeUnit.SECONDS)==second.get(5,TimeUnit.SECONDS) && opens.get()==1,"single SQL snapshot");
+        read.call();
+        check(opens.get()==2,"later read is fresh");
+        System.out.println("PASS concurrent dashboard readers share one JDBC snapshot; later read opens fresh connection");
+    }
+    static void verifyEvidenceFinalChecks(Connection c,java.nio.file.Path root,long attempt,String key,byte[] jpeg)throws Exception{
+        var factory=ConnectionFactory.fromEnvironment();
+        try(var q=c.prepareStatement("SELECT l.session_hash,a.student_id,a.deadline_at FROM exam_attempts a JOIN login_sessions l ON l.user_id=a.student_id WHERE a.id=? AND l.revoked_at IS NULL ORDER BY l.id DESC LIMIT 1")){
+            q.setLong(1,attempt);
+            try(var row=q.executeQuery()){
+                check(row.next(),"active evidence fixture");
+                String session=row.getString(1);
+                var actor=new vn.edu.onlineexam.service.QuestionBankService.Access(
+                    new vn.edu.onlineexam.model.AuthUser(row.getLong(2),Set.of("STUDENT")),"STUDENT",session);
+                var deadline=row.getObject(3,java.time.LocalDateTime.class);
+                for(boolean revoke:List.of(true,false)){
+                    var opens=new java.util.concurrent.atomic.AtomicInteger();
+                    var jdbc=new vn.edu.onlineexam.service.JdbcUnitOfWork(()->{
+                        if(opens.incrementAndGet()==2){
+                            try(var files=java.nio.file.Files.list(root)){
+                                check(files.count()==1,"private JPEG before final transaction");
+                            }catch(java.io.IOException ex){throw new SQLException(ex);}
+                            if(revoke)sql(c,"UPDATE login_sessions SET revoked_at=UTC_TIMESTAMP(3) WHERE session_hash=?",session);
+                            else sql(c,"UPDATE exam_attempts SET deadline_at=UTC_TIMESTAMP(3) WHERE id=?",attempt);
+                        }
+                        return factory.open();
+                    });
+                    try{
+                        new vn.edu.onlineexam.service.EvidenceService(jdbc,root).upload(actor,attempt,key,jpeg);
+                        throw new AssertionError("final evidence check accepted");
+                    }catch(SecurityException ex){if(!revoke)throw ex;}
+                    catch(IllegalStateException ex){if(revoke)throw ex;}
+                    finally{
+                        if(revoke)sql(c,"UPDATE login_sessions SET revoked_at=NULL WHERE session_hash=?",session);
+                        else sql(c,"UPDATE exam_attempts SET deadline_at=? WHERE id=?",deadline,attempt);
+                    }
+                    check(opens.get()>=3,"final rejection checked committed reference");
+                    try(var files=java.nio.file.Files.list(root)){check(files.count()==0,"final rejection removed JPEG");}
+                    check(scalar(c,"SELECT COUNT(*) FROM proctoring_evidence x JOIN proctoring_events e ON e.id=x.event_id WHERE e.attempt_id=?",attempt)==0,"final rejection has no metadata");
+                }
+                System.out.println("PASS evidence revocation and deadline after file force, metadata and filesystem cleanup");
+                var opens=new java.util.concurrent.atomic.AtomicInteger();
+                var sweeper=new vn.edu.onlineexam.service.EvidenceService(new vn.edu.onlineexam.service.JdbcUnitOfWork(factory),root);
+                var paused=new vn.edu.onlineexam.service.JdbcUnitOfWork(()->{
+                    if(opens.incrementAndGet()==2){
+                        try(var files=java.nio.file.Files.list(root)){
+                            var staged=files.findFirst().orElseThrow();
+                            java.nio.file.Files.setLastModifiedTime(staged,java.nio.file.attribute.FileTime.from(java.time.Instant.now().minusSeconds(4000)));
+                            sweeper.sweep();
+                            check(!java.nio.file.Files.exists(staged),"orphan sweep won before publication");
+                        }catch(java.io.IOException ex){throw new SQLException(ex);}
+                    }
+                    return factory.open();
+                });
+                try{
+                    new vn.edu.onlineexam.service.EvidenceService(paused,root).upload(actor,attempt,key,jpeg);
+                    throw new AssertionError("published a swept JPEG");
+                }catch(SQLException expected){check("Staged evidence unavailable".equals(expected.getMessage()),"swept JPEG rejection");}
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_evidence x JOIN proctoring_events e ON e.id=x.event_id WHERE e.attempt_id=?",attempt)==0,"no dangling metadata after sweep");
+                System.out.println("PASS aged staged JPEG swept between transactions, publication rejected");
+            }
+        }
+    }
     static long loginWindowStart;
+    static VerifyDashboardSocket liveWire(AcceptAuth client,String role,long exam,long attempt){
+        return new VerifyDashboardSocket(client,VerifyDashboardSocket.origin,"ws/live/"+role+"/"+exam+"/"+attempt);
+    }
+    static void verifyLiveAccess(Connection c,AcceptAuth teacher,AcceptAuth student,long exam,long attempt,long off)throws Exception{
+        try(var disabled=liveWire(student,"STUDENT",0,off);
+            var wrongRole=liveWire(student,"TEACHER",exam,attempt);
+            var wrongExam=liveWire(teacher,"TEACHER",exam+1,attempt)){
+            disabled.expect("CLOSED");wrongRole.expect("CLOSED");wrongExam.expect("CLOSED");
+        }
+        var sockets=new ArrayList<VerifyDashboardSocket>();
+        try{
+            for(int i=0;i<5;i++){
+                sql(c,"INSERT INTO exams(subject_id,created_by,title,status,duration_minutes,pass_percentage,policy_snapshot_json) SELECT subject_id,created_by,CONCAT('Live quota ',?),status,duration_minutes,pass_percentage,policy_snapshot_json FROM exams WHERE id=?",i,exam);
+                long copy=scalar(c,"SELECT MAX(id) FROM exams WHERE created_by=?",2);
+                sql(c,"INSERT INTO exam_attempts(exam_id,student_id,attempt_no,started_at,deadline_at) SELECT ?,student_id,1,started_at,deadline_at FROM exam_attempts WHERE id=?",copy,attempt);
+                long run=scalar(c,"SELECT id FROM exam_attempts WHERE exam_id=?",copy);
+                sql(c,"INSERT INTO attempt_sessions(attempt_id,session_token_hash,opened_at,last_seen_at) SELECT ?,SHA2(CONCAT(?,':',l.session_hash),256),UTC_TIMESTAMP(),UTC_TIMESTAMP() FROM login_sessions l JOIN attempt_sessions s ON s.session_token_hash=SHA2(CONCAT(s.attempt_id,':',l.session_hash),256) WHERE s.attempt_id=? AND l.revoked_at IS NULL LIMIT 1",run,run,attempt);
+                var sender=liveWire(student,"STUDENT",0,run);sockets.add(sender);sender.expect("CONFIG");
+                var watch=liveWire(teacher,"TEACHER",copy,run);sockets.add(watch);watch.expect("CONFIG");
+                watch.expect(i<4?"START":"CLOSED");
+                if(i==4){
+                    sockets.get(1).close();sockets.get(0).expect("CLOSED");
+                    var again=liveWire(teacher,"TEACHER",copy,run);sockets.add(again);again.expect("CONFIG");again.expect("START");
+                    sql(c,"UPDATE exams SET created_by=1 WHERE id=?",copy);
+                    again.socket.sendText("PING",true).join();again.expect("CLOSED");sender.expect("CLOSED");
+                }
+            }
+            var invalidSender=sockets.get(2);
+            invalidSender.socket.sendText("OFFER \"v=0\"",true).join();
+            invalidSender.expect("CLOSED");sockets.get(3).expect("CLOSED");
+            sql(c,"UPDATE login_sessions SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=?",2);
+            var revoked=sockets.get(5);
+            revoked.expect("CLOSED");sockets.get(4).expect("CLOSED");
+            System.out.println("PASS live OFF, RBAC, exam scope, four per teacher, slot reuse, ownership change, invalid signal and session revocation");
+        }finally{for(var socket:sockets)socket.close();}
+    }
     static void check(boolean value,String label){AcceptAuth.require(value,label);}
     static String csrf(AcceptAuth client)throws Exception{return "csrf="+AcceptAuth.csrf(client.send("student/account",null).body());}
     static int photo(AcceptAuth student,long attempt,String key,String token,byte[] image)throws Exception{
@@ -25,7 +152,8 @@ class VerifyAttempts {
         check(photo(student,attempt,key,"wrong",jpeg)==403,"photo CSRF");
         check(photo(student,attempt,key,token,new byte[9])==400,"not a JPEG");
         check(photo(student,attempt,key,token,new byte[204801])==413,"JPEG limit");
-        var root=java.nio.file.Path.of("target","tomcat-smoke","private","online-exam-evidence");
+        var root=java.nio.file.Path.of(Objects.requireNonNull(System.getenv("ONLINE_EXAM_EVIDENCE_DIR"),"isolated evidence directory required"));
+        verifyEvidenceFinalChecks(c,root,attempt,key,jpeg);
         try(var fault=c.createStatement()){
             fault.execute("CREATE TRIGGER fail_photo BEFORE INSERT ON proctoring_evidence FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='rollback fixture'");
             try{check(photo(student,attempt,key,token,jpeg)==503,"evidence insert rollback");}finally{fault.execute("DROP TRIGGER fail_photo");}
@@ -68,6 +196,7 @@ class VerifyAttempts {
         try{
             svc.sweep();
             check(java.nio.file.Files.exists(storedPath) && scalar(c,"SELECT COUNT(*) FROM proctoring_evidence WHERE event_id=? AND deleted_at IS NULL",eid)==1,"failed delete leaves deleted_at NULL for retry");
+            check(teacher.send(read,null).statusCode()==404,"expired image remains unreadable after failed delete");
         }finally{
             java.nio.file.Files.setAttribute(storedPath,"dos:readonly",false);
         }
@@ -158,6 +287,7 @@ class VerifyAttempts {
             sql(c,"INSERT INTO exams(subject_id,created_by,title,duration_minutes,max_attempts,pass_percentage) VALUES(1,2,'Exam4',20,2,50)");
         }
         AcceptAuth.base=java.net.URI.create("http://127.0.0.1:"+Integer.parseInt(args[0])+"/online-exam/");
+        verifySingleFlight(factory);
 
         if("1".equals(System.getenv("WEBCAM_UI_ONLY"))){
             var teacher=VerifyRoles.login("teacher@attempt.invalid");
@@ -188,6 +318,33 @@ class VerifyAttempts {
                     check(student.send("student/attempts","csrf="+AcceptAuth.csrf(student.send("student/account",null).body())+"&action=start&exam="+exam+"&previous=0").statusCode()==303,"admission without camera");
                     dormant[index++]=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",exam);
                 }
+                if("1".equals(System.getenv("LIVE_CAMERA_TEST"))){
+                    long exam=scalar(c,"SELECT exam_id FROM exam_attempts WHERE id=?",dormant[1]);
+                    sql(c,"UPDATE exams SET policy_snapshot_json=JSON_SET(policy_snapshot_json,'$.webcam.live',1,'$.webcam.photo',1,'$.webcam.no_seconds',1) WHERE id=?",exam);
+                    var camera=CompletableFuture.runAsync(()->{
+                        try{browser(dormant[1],exam,0,0,student,"--live-student");}
+                        catch(Exception failure){throw new CompletionException(failure);}
+                    });
+                    browser(dormant[1],exam,0,0,teacher,"--live-teacher");
+                    camera.get(60,TimeUnit.SECONDS);
+                    check(scalar(c,"SELECT COUNT(*) FROM proctoring_evidence x JOIN proctoring_events e ON e.id=x.event_id WHERE e.attempt_id=?",dormant[1])>0,"live-enabled paper retained AI evidence");
+                    System.out.println("PASS AI event with stored JPEG on live-enabled attempt");
+                    verifyLiveAccess(c,teacher,student,exam,dormant[1],dormant[0]);
+                    try(var idleStudent=liveWire(student,"STUDENT",0,dormant[1])){
+                        idleStudent.expect("CONFIG");
+                        try(var idleViewer=liveWire(VerifyRoles.login("teacher@attempt.invalid"),"TEACHER",exam,dormant[1])){
+                            idleViewer.expect("CONFIG");idleViewer.expect("START");
+                            check("CLOSED".equals(idleViewer.replies.poll(35,TimeUnit.SECONDS)),"silent pair timed out");
+                            idleStudent.expect("CLOSED");
+                        }
+                    }
+                    System.out.println("PASS silent signaling pair timed out on both sides");
+                    status(student,csrf(student)+"&action=submit&id="+dormant[1],303);
+                    check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE id=? AND status='SUBMITTED' AND graded_at IS NOT NULL",dormant[1])==1,"live attempt graded");
+                    try(var terminal=liveWire(student,"STUDENT",0,dormant[1])){terminal.expect("CLOSED");}
+                    System.out.println("PASS submitted and graded live attempt denies further signaling");
+                    return;
+                }
                 String route="student/proctoring/events",token=csrf(student);
                 String identity="&key="+UUID.randomUUID()+"&attempt=";
                 check(student.send(route,token+"&code=CAMERA_READY"+identity+dormant[0]).statusCode()==409,"webcam disabled");
@@ -206,12 +363,38 @@ class VerifyAttempts {
                 var snapshot=teacher.send("teacher/proctoring/dashboard/participants?examId="+optionalExam,null);
                 check(snapshot.statusCode()==200 && snapshot.body().replace(" ", "").contains("\"faceEventCount\":1"),"dashboard counts webcam signal");
                 evidence(c,student,teacher,dormant[1],identity.substring(5,41),token.substring(5));
-                browser(1,dormant[0],dormant[1],0,student,"--webcam-device");
-                check(scalar(c,"SELECT COUNT(*) FROM proctoring_evidence x JOIN proctoring_events v ON v.id=x.event_id JOIN exam_attempts a ON a.id=v.attempt_id WHERE a.exam_id=?",1)>0,"real Edge evidence upload");
+                try(var wire=new VerifyDashboardSocket(teacher,VerifyDashboardSocket.origin)){
+                    wire.expect("CONNECTED");
+                    wire.command("SUBSCRIBE",1,"SUBSCRIBED");
+                    browser(1,dormant[0],dormant[1],0,student,"--webcam-device");
+                    long attempt=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",1);
+                    long event=scalar(c,"SELECT MAX(v.id) FROM proctoring_evidence x JOIN proctoring_events v ON v.id=x.event_id WHERE v.attempt_id=? AND v.event_code IN ('NO_FACE','MULTIPLE_FACES')",attempt);
+                    check(event>0 && wire.replies.stream().anyMatch(msg -> msg.contains("PROCTORING_EVENT_CREATED") && msg.contains("\"attemptId\":"+attempt+",")),"same attempt WebSocket event invalidation");
+                    var participants=teacher.send("teacher/proctoring/dashboard/participants?examId=1",null);
+                    long episodes=scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=? AND event_code IN ('NO_FACE','MULTIPLE_FACES')",attempt);
+                    check(participants.statusCode()==200 && episodes>=2 && participants.body().replace(" ","").matches("(?s).*\"faceEventCount\":" + episodes + "[,}].*"),"real detector dashboard count");
+                    var review=teacher.send("teacher/proctoring/reviews/detail?attempt="+attempt,null);
+                    check(review.statusCode()==200 && review.body().contains("../evidence?attempt="+attempt+"&amp;event="+event),"same AI episode review link");
+                    check(teacher.send("teacher/proctoring/evidence?attempt="+attempt+"&event="+event,null).statusCode()==200,"same episode evidence readable");
+                    System.out.println("PASS real AI attempt linked across WS, Dashboard REST, Review and authenticated Evidence");
+                }
                 long requiredAttempt=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",1);
                 check(scalar(c,"SELECT COUNT(DISTINCT event_code) FROM proctoring_events WHERE attempt_id=? AND event_code IN ('NO_FACE','MULTIPLE_FACES')",requiredAttempt)==2,"browser delivered both AI codes");
                 check(student.send(route,token+"&code=NO_FACE&key="+UUID.randomUUID()+"&attempt="+requiredAttempt).statusCode()==409,"closed attempt rejects AI");
                 check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id>? AND event_code='CAMERA_READY'",0)>0,"camera readiness delivered to MySQL");
+                for (String terminal : List.of("timeout","force")) {
+                    sql(c,"INSERT INTO exams(subject_id,created_by,title,status,duration_minutes,pass_percentage,policy_snapshot_json) SELECT subject_id,created_by,?,'PUBLISHED',15,50,JSON_SET(policy_snapshot_json,'$.webcam.mode','OPTIONAL','$.require_fullscreen',1,'$.max_fullscreen_exits',0,'$.enforcement',JSON_OBJECT('version',1,'enabled',1,'warning_limit',1,'penalty_points',1)) FROM exams WHERE id=1",terminal);
+                    long exam=scalar(c,"SELECT MAX(id) FROM exams WHERE created_by=?",2);
+                    sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(?,1,1,1)",exam);
+                    sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(?,3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)",exam);
+                    status(student,token+"&action=start&exam="+exam+"&previous=0",303);
+                    long attempt=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",exam);
+                    boolean timed=terminal.equals("timeout");
+                    if(timed)sql(c,"UPDATE exam_attempts SET deadline_at=UTC_TIMESTAMP(3)+INTERVAL 40 SECOND WHERE id=?",attempt);
+                    browser(attempt,0,timed?1:2,0,student,"--webcam-device");
+                    check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE id=? AND status='"+(timed?"AUTO_SUBMITTED":"FORCED_SUBMITTED")+"'",attempt)==1,"terminal status persisted");
+                }
+                browser(dormant[1],0,0,0,student,"--webcam-device");
             }
             return;
         }
@@ -322,7 +505,12 @@ class VerifyAttempts {
             String cookie=existing==null?"":",\"fixtureCookie\":\""+existing.id()+"\"";
             out.write("{\"base\":\""+AcceptAuth.base+"\",\"id\":"+id+",\"question\":"+question+",\"correct\":"+correct+",\"wrong\":"+wrong+",\"password\":\""+VerifyRoles.password+"\""+cookie+"}");
         }
-        if(!process.waitFor(mode.equals("--webcam-device")?180:90,TimeUnit.SECONDS)){process.destroyForcibly();throw new AssertionError("browser timeout");}
+        if(!process.waitFor(mode.equals("--webcam-device")?180:90,TimeUnit.SECONDS)){
+            var descendants=process.descendants().toList();
+            process.destroyForcibly();
+            descendants.forEach(ProcessHandle::destroyForcibly);
+            throw new AssertionError("browser timeout "+mode);
+        }
         check(process.exitValue()==0,"live browser");
     }
     static void verifyWarnings(Connection c,AcceptAuth client,AcceptAuth other,AcceptAuth teacher,long id)throws Exception{

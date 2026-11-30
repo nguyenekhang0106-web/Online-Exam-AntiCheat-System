@@ -13,9 +13,12 @@ final class VerifyDashboardSocket implements WebSocket.Listener,AutoCloseable {
     final WebSocket socket;
     static final String origin="http://127.0.0.1:18085";
     VerifyDashboardSocket(AcceptAuth client,String site){
+        this(client,site,"ws/teacher/proctoring/dashboard");
+    }
+    VerifyDashboardSocket(AcceptAuth client,String site,String path){
         var builder=client.http.newWebSocketBuilder();
         if(site!=null)builder.header("Origin",site);
-        socket=builder.buildAsync(URI.create(AcceptAuth.base.resolve("ws/teacher/proctoring/dashboard").toString().replace("http:","ws:")),this).join();
+        socket=builder.buildAsync(URI.create(AcceptAuth.base.resolve(path).toString().replace("http:","ws:")),this).join();
     }
     public CompletionStage<?> onText(WebSocket ws,CharSequence data,boolean last){
         partial.append(data);

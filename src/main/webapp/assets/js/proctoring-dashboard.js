@@ -641,6 +641,12 @@
     }
     const actions = node("div");
     actions.append(review(p.attemptId));
+    if (p.attemptStatus === "IN_PROGRESS" && exam.selectedOptions[0]?.dataset.live === "true") {
+      const watch = document.createElement("button");
+      watch.type = "button"; watch.textContent = "Xem camera";
+      watch.onclick = () => window.dispatchEvent(new CustomEvent("live:watch", {detail:{attempt:p.attemptId, exam:exam.value, name:p.fullName}}));
+      actions.append(watch);
+    }
     if (p.attemptStatus === "FORCED_SUBMITTED") {
       const more = node("details");
       more.dataset.attemptId = String(p.attemptId);

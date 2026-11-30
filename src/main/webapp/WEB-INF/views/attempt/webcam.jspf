@@ -1,13 +1,14 @@
 <%@ page pageEncoding="UTF-8" %>
 <section class="card" data-webcam="<%=p.webcam()%>" data-photo="<%=p.photo()%>" aria-label="Kiểm tra webcam">
   <h2>Webcam · <%="REQUIRED".equals(p.webcam())?"Bắt buộc":"Tùy chọn"%></h2>
-  <p>Bạn có thể kiểm tra hình ảnh để chuẩn bị cho việc giám sát lượt thi. Trong khi làm bài, giảng viên có thể xem trạng thái camera và các lần phát hiện bất thường theo quy định của đề. Hệ thống không ghi hình, thu âm hoặc gửi video.</p>
+  <p>Bạn có thể kiểm tra hình ảnh để chuẩn bị cho việc giám sát lượt thi. Trong khi làm bài, giảng viên có thể xem trạng thái camera và các lần phát hiện bất thường theo quy định của đề. <%=p.live()?"Giảng viên phụ trách có thể yêu cầu xem video trực tiếp trong khi bạn thi. Bạn sẽ thấy chỉ báo khi camera được chia sẻ. Không thu âm hay ghi hình.":"Hệ thống không ghi hình, thu âm hoặc gửi video."%></p>
   <% if(p.photo()){ %><p>Khi đủ ngưỡng không có mặt hoặc nhiều khuôn mặt, hệ thống có thể lưu một ảnh JPEG để giảng viên xem xét. Tối đa một ảnh mỗi phút, 30 ảnh mỗi lượt, lưu trong 7 ngày.</p><% } %>
   <video muted playsinline hidden style="max-width:100%;width:220px;height:auto"></video>
   <p role="status">Chưa kiểm tra camera.</p>
 <% var facePaper=(vn.edu.onlineexam.service.AttemptService.Paper)request.getAttribute("paper"); if(facePaper!=null && (facePaper.noFaceSeconds()>0 || facePaper.manyFaceSeconds()>0)){ %>
 <p id="face-state" role="status" data-none="<%=facePaper.noFaceSeconds()%>" data-many="<%=facePaper.manyFaceSeconds()%>">Chờ webcam.</p>
 <% } %>
+  <% if(facePaper!=null && p.live()){ %><strong role="status" data-live-student="<%=facePaper.id()%>" data-endpoint="<%=request.getContextPath()%>/ws/live"></strong><script type="module" src="<%=request.getContextPath()%>/assets/js/live-camera.js"></script><% } %>
   <button type="button" data-camera-start>Bật webcam</button>
   <button type="button" data-camera-stop hidden>Tắt webcam</button>
 </section>

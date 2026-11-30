@@ -32,4 +32,7 @@ public final class EvidenceDao extends QuestionCatalogDao {
     public boolean referenced(Connection c,long event,String key)throws SQLException {
         return exists(c,"SELECT id FROM proctoring_evidence WHERE event_id=? AND storage_key=? AND deleted_at IS NULL",event,key);
     }
+    public void lockEvent(Connection c,long event)throws SQLException {
+        rows(c,"SELECT id FROM proctoring_events WHERE id=? FOR UPDATE",event);
+    }
 }

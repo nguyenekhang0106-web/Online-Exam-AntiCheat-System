@@ -12,9 +12,11 @@ const {base,id,question,correct,wrong,password,fixtureCookie}=JSON.parse(input);
 const origin=new URL(base);
 if(origin.protocol!=="http:" || origin.hostname!=="127.0.0.1" || !/^jdbc:mysql:\/\/127\.0\.0\.1:13367\/role_test_[\da-f]{32}$/.test(process.env.DB_URL||"")) throw Error("Scratch fixture required");
 const profile=await mkdtemp(join(process.cwd(),"target","attempt-edge-"));
+const liveTest=process.argv.some(arg=>arg.startsWith("--live-"));
+if(liveTest){origin.protocol="https:";origin.port="18445";}
 const edge=spawn(join(process.env["ProgramFiles(x86)"],"Microsoft","Edge","Application","msedge.exe"),[
-    ...(process.argv.includes("--webcam-device")?["--use-fake-device-for-media-stream"]:[]),
-    "--headless",...(process.argv.includes("--webcam-device")?["--enable-unsafe-swiftshader"]:["--disable-gpu"]),"--disable-extensions","--no-first-run","--remote-debugging-port=0",
+    ...(liveTest?["--ignore-certificate-errors","--use-fake-device-for-media-stream"]:process.argv.includes("--webcam-device")?["--use-fake-device-for-media-stream"]:[]),
+    "--headless",...(process.argv.includes("--webcam-device") || liveTest?["--enable-unsafe-swiftshader"]:["--disable-gpu"]),"--disable-extensions","--no-first-run","--remote-debugging-port=0",
     "--remote-debugging-address=127.0.0.1","--user-data-dir="+profile,"about:blank"
 ],{stdio:"ignore",windowsHide:true});
 let ws;
@@ -30,7 +32,13 @@ try{ await (async()=>{
     const calls=new Map();let sequence=0;
     ws.addEventListener("message",event=>{const msg=JSON.parse(event.data);if(calls.has(msg.id)){calls.get(msg.id)(msg);calls.delete(msg.id);}});
     async function call(method,params={}){
-        const id=++sequence;const result=new Promise(resolve=>calls.set(id,resolve));
+        const id=++sequence;
+        const result=new Promise((resolve,reject)=>{
+            const timer=process.argv.includes("--catalog-ui") && setTimeout(()=>{
+                calls.delete(id);reject(Error("Edge CDP timeout: "+method));
+            },20000);
+            calls.set(id,message=>{clearTimeout(timer);resolve(message);});
+        });
         ws.send(JSON.stringify({id,method,params}));const message=await result;
         if(message.error)throw Error("Browser command failed: "+method);
         return message.result;
@@ -38,6 +46,16 @@ try{ await (async()=>{
     async function evaluate(expression){const r=await call("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error("Browser evaluation failed");return r.result.value;}
     const navigate=path=>call("Page.navigate",{url:new URL(path,origin).href});
     await call("Page.enable");await call("Network.enable");
+    if(process.argv.includes("--catalog-ui")){
+        await call("Runtime.enable");
+        ws.addEventListener("message",event=>{
+            const {method,params}=JSON.parse(event.data);
+            if(method==="Network.responseReceived" && ["Document","Fetch"].includes(params.type))
+                console.log("UX HTTP",params.response.status,new URL(params.response.url).pathname);
+            if(method==="Runtime.exceptionThrown" || method==="Runtime.consoleAPICalled")
+                console.log("UX console",params.exceptionDetails?.text ?? params.type);
+        });
+    }
     if(fixtureCookie){
         await call("Network.setCookie",{name:"JSESSIONID",value:fixtureCookie,url:origin.href,path:origin.pathname.replace(/\/$/,""),httpOnly:true});
     }else{
@@ -46,16 +64,126 @@ try{ await (async()=>{
     await evaluate("document.querySelector('input[name=email]').value='student@subject.invalid';document.querySelector('input[type=password]').value="+JSON.stringify(password)+";document.querySelector('form').requestSubmit()");
     await until(()=>evaluate("location.pathname.endsWith('/account')"),"student login");
     }
+    if(liveTest){
+        ws.addEventListener("message",event=>{
+            const {method,params}=JSON.parse(event.data);
+            if(method==="Network.webSocketFrameReceived" || method==="Network.webSocketFrameSent"){
+                const type=params.response.payloadData.split(" ")[0];
+                if(["START","CONFIG","OFFER","ANSWER","ICE","PING","PONG"].includes(type))
+                    console.log(process.argv.at(-1),method,type);
+            }
+        });
+        const marker=process.env.WS_FIXTURE_MARKER+"-live";
+        if(process.argv.includes("--live-student")){
+            await call("Browser.setPermission",{permission:{name:"camera"},setting:"granted",origin:origin.origin});
+            await call("Page.addScriptToEvaluateOnNewDocument",{source:`
+                window.cameraCalls=0;const acquire=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+                navigator.mediaDevices.getUserMedia=(...args)=>{cameraCalls++;return acquire(...args)};
+                window.sockets=[];const WS=WebSocket;window.WebSocket=class extends WS{constructor(...args){super(...args);sockets.push(this)}};
+                window.peers=[];const PC=RTCPeerConnection;window.RTCPeerConnection=class extends PC{constructor(...args){super(...args);peers.push(this)}};
+                window.aiFrames=0;const W=Worker;window.Worker=class extends W{constructor(...args){super(...args);this.addEventListener("message",({data})=>{if(data.type==="count")aiFrames++})}};
+            `});
+            await navigate("student/attempts?action=take&id="+id);
+            await until(()=>evaluate("document.readyState==='complete' && !!document.querySelector('[data-live-student]')"),"live notice");
+            await evaluate("document.querySelector('[data-camera-start]').click()");
+            try{await until(()=>evaluate("sockets.some(s=>s.url.startsWith('wss:') && s.readyState===1) && document.querySelector('video').videoWidth && peers.length===0"),"idle preview WSS");}
+            catch(error){console.log(await evaluate("({calls:cameraCalls,width:document.querySelector('video').videoWidth,notice:document.querySelector('[data-webcam] [role=status]').textContent,sockets:sockets.map(s=>s.readyState)})"));throw error;}
+            await call("Performance.enable");
+            async function sample(label){
+                const metrics=async()=>Object.fromEntries((await call("Performance.getMetrics")).metrics.map(m=>[m.name,m.value]));
+                const before=await metrics();
+                const frames=await evaluate("aiFrames");
+                const bytes=()=>evaluate("(async()=>{const pc=peers.at(-1);if(!pc)return 0;return [...(await pc.getStats()).values()].find(s=>s.type==='outbound-rtp' && s.kind==='video')?.bytesSent || 0})()");
+                const sent=await bytes(), start=Date.now();
+                await pause(1200);
+                const payloadKbps=Math.round(8*((await bytes())-sent)/(Date.now()-start));
+                const after=await metrics();
+                const interaction=await evaluate(`(async()=>{
+                    const form=document.querySelector('.answer'), start=performance.now();
+                    const revision=form.elements.revision.value;
+                    const opt=form.querySelector('[name=option]:not(:checked)');
+                    opt.click();
+                    while(form.elements.revision.value===revision){if(performance.now()-start>8000)throw Error("autosave timeout");await new Promise(r=>setTimeout(r,10));}
+                    const saved=performance.now(), t=document.querySelector('#timeout');
+                    const r=await fetch("proctoring/heartbeat",{method:"POST",body:new URLSearchParams({csrf:t.elements.csrf.value,attempt:t.elements.id.value})});
+                    if(r.status!==204)throw Error("heartbeat failed");
+                    return {autosaveMs:Math.round(saved-start),heartbeatMs:Math.round(performance.now()-saved)};
+                })()`);
+                console.log("Live sender",label,{rendererTaskMs:Math.round((after.TaskDuration-before.TaskDuration)*1000),
+                    sampleMs:Math.round((after.Timestamp-before.Timestamp)*1000),payloadKbps,jsHeapMiB:Math.round(after.JSHeapUsedSize/1048576),aiFrames:(await evaluate("aiFrames"))-frames,...interaction});
+            }
+            await until(()=>evaluate("aiFrames>=5"),"warm AI worker before comparison",200);
+            await sample("OFF");
+            await writeFile(marker,"ready");
+            await until(()=>evaluate("peers[0]?.connectionState==='connected' && !!document.querySelector('[data-live-student]').textContent"),"student indicator",300);
+            await sample("ON");
+            console.log("Sender RTP",await evaluate(`(async()=>{
+                const stats=[...(await peers[0].getStats()).values()].find(s=>s.type==='outbound-rtp' && s.kind==='video');
+                return {width:stats.frameWidth,height:stats.frameHeight,fps:stats.framesPerSecond,bytesSent:stats.bytesSent,framesEncoded:stats.framesEncoded};
+            })()`));
+            // Drive a known face -> empty transition through the real worker while the cloned track is live.
+            const reference=await readFile("scripts/fixtures/astronaut.png");
+            await evaluate(`(async()=>{
+                const img=new Image();img.src=${JSON.stringify("data:image/png;base64,"+reference.toString("base64"))};await img.decode();
+                const video=document.querySelector('[data-webcam] video');window.liveSource=video.srcObject;
+                const canvas=document.createElement('canvas');canvas.width=384;canvas.height=192;
+                const ctx=canvas.getContext('2d');window.showFace=true;
+                const draw=()=>{ctx.fillStyle='#444';ctx.fillRect(0,0,384,192);if(showFace)ctx.drawImage(img,145,30,164,164,0,0,192,192)};
+                draw();window.drawLive=setInterval(draw,80);window.sceneStream=canvas.captureStream(12);
+                video.srcObject=sceneStream;await video.play();
+            })()`);
+            await until(()=>evaluate("document.querySelector('#face-state').textContent.includes('một khuôn mặt')"),"live known face",180);
+            await evaluate("showFace=false");
+            try{await until(()=>evaluate("performance.getEntriesByType('resource').some(e=>e.name.includes('/proctoring/evidence?'))"),"live JPEG request",180);}
+            catch(error){console.log(await evaluate("({face:document.querySelector('#face-state').textContent,threshold:document.querySelector('#face-state').dataset.none,photo:document.querySelector('[data-webcam]').dataset.photo,monitor:document.querySelector('#monitor-status').textContent})"));throw error;}
+            await evaluate("document.querySelector('[data-webcam] video').srcObject=liveSource;clearInterval(drawLive);sceneStream.getTracks().forEach(t=>t.stop())");
+            await writeFile(marker+".sampled","ok");
+            await until(()=>evaluate("peers[0]?.connectionState==='closed' && !document.querySelector('[data-live-student]').textContent && document.querySelector('video').srcObject.active"),"stop preserves preview");
+            await until(()=>evaluate("sockets.length>1 && sockets.at(-1).readyState===1"),"student reconnect");
+            await writeFile(marker+".again","ready");
+            await until(()=>evaluate("peers[1]?.connectionState==='connected' && cameraCalls===1"),"second watch same acquisition");
+            await until(()=>readFile(marker+".end","utf8"),"second stream observed");
+            await evaluate("document.querySelector('#confirm').click()");
+            await until(()=>evaluate("!document.querySelector('[data-live-student]')"),"leave paper closes camera");
+            await until(()=>readFile(marker+".done","utf8"),"viewer completion");
+            console.log("PASS WSS reconnect, indicator, original stream and single camera permission");
+        }else{
+            await navigate("teacher/proctoring/dashboard?examId="+question);
+            await until(()=>readFile(marker,"utf8"),"student WSS",350);
+            const button="[...document.querySelectorAll('#participants button')].find(b=>b.textContent==='Xem camera')";
+            for(let round=0;round<2;round++){
+                if(round)await until(()=>readFile(marker+".again","utf8"),"reconnect marker");
+                await until(()=>evaluate("!!"+button),"participant live control");
+                const start=Date.now();
+                await evaluate(button+".click()");
+                await until(()=>evaluate("document.querySelector('#live-view video').videoWidth>0 && document.querySelector('#live-view video').srcObject?.getAudioTracks().length===0"),"decoded remote video",200);
+                const video=await evaluate("(()=>{const v=document.querySelector('#live-view video');return {width:v.videoWidth,height:v.videoHeight,frames:v.getVideoPlaybackQuality().totalVideoFrames}})()");
+                console.log("PASS real HTTPS/WSS remote video",round+1,Date.now()-start,"ms",video);
+                if(!round)await until(()=>readFile(marker+".sampled","utf8"),"sender sample and live evidence",350);
+                await pause(1800);
+                if(!round)await evaluate("document.querySelector('#live-view button').click()");
+                else{
+                    await writeFile(marker+".end","ok");
+                    await until(()=>evaluate("!document.querySelector('#live-view video').srcObject"),"viewer cleanup when student leaves");
+                }
+            }
+            await writeFile(marker+".done","ok");
+        }
+        return;
+    }
     if(process.argv.includes("--webcam-policy")){
         await navigate("teacher/exams?id="+id);
         const field="document.querySelector('[name=cameraMode]')";
         await until(()=>evaluate("!!document.querySelector('.exam-toast') && "+field+"?.value==='OFF'"),"default OFF");
+        if(await evaluate(field+".form.elements.live.checked"))throw Error("live must default off");
         for(const mode of ["OPTIONAL","REQUIRED"]){
+            if(process.env.LIVE_CAMERA_TEST==="1")await evaluate(field+".form.elements.live.checked=true");
             await evaluate("window.previous="+field+";previous.value="+JSON.stringify(mode)+";previous.form.elements.noFace.checked=true;previous.form.elements.manyFaces.checked=true;previous.form.elements.photo.checked=true;previous.form.querySelector('button').click()");
             await until(()=>evaluate(field+"!==window.previous && "+field+"?.value==="+JSON.stringify(mode)),"save mode "+mode);
         }
         await evaluate("document.querySelector('button[value=PUBLISHED]').click()");
         await until(()=>evaluate("!"+field+" && document.querySelector('#anti-cheat')?.textContent.includes('bắt buộc')"),"published policy");
+        if(process.env.LIVE_CAMERA_TEST==="1" && !await evaluate("document.querySelector('#anti-cheat').textContent.includes('trực tiếp')"))throw Error("missing live policy after publication");
         console.log("PASS webcam OFF/OPTIONAL/REQUIRED teacher AJAX and publication");return;
     }
     if(process.argv.includes("--webcam-device")){
@@ -75,6 +203,33 @@ try{ await (async()=>{
                 terminate(){if(this.faceFixture){this.faceFixture=false;workerStats.active--;}super.terminate();}
             };
         `});
+        if(!question){
+            await call("Browser.setPermission",{permission:{name:"camera"},setting:"granted",origin:origin.origin});
+            await navigate("student/attempts?action=take&id="+id);
+            await until(()=>evaluate("document.readyState==='complete' && !!document.querySelector('[data-camera-start]')"),"terminal paper ready");
+            await evaluate("document.querySelector('[data-camera-start]').click()");
+            await until(()=>evaluate("workerStats.samples.length>1"),"worker before terminal action",240);
+            if(correct){
+                await evaluate("window.testTrack=document.querySelector('video').srcObject.getVideoTracks()[0];window.addEventListener('pagehide',()=>sessionStorage.setItem('terminalCleanup',String(testTrack.readyState==='ended' && workerStats.active===0)))");
+                if(correct===2){
+                    await evaluate(`(async()=>{
+                        const form=document.querySelector('#timeout');
+                        const response=await fetch("proctoring/events",{method:"POST",body:new URLSearchParams({csrf:form.elements.csrf.value,attempt:form.elements.id.value,code:"FULLSCREEN_EXIT",key:crypto.randomUUID()})});
+                        if(response.headers.get("X-Attempt-State")!=="FORCED_SUBMITTED")throw Error("expected server forced submission");
+                    })()`);
+                    await until(()=>evaluate("sessionStorage.getItem('terminalCleanup')==='true' || (window.testTrack?.readyState==='ended' && workerStats.active===0)"),"forced submission cleanup on navigation or heartbeat",400);
+                }else{
+                    await until(()=>evaluate("sessionStorage.getItem('terminalCleanup')==='true' && !document.querySelector('#timeout')"),"deadline navigation cleanup",600);
+                }
+                console.log("PASS live track and worker released at "+(correct===1?"deadline":"forced submission"));
+                return;
+            }
+            await evaluate(`(async()=>{window.testTrack=document.querySelector('video').srcObject.getVideoTracks()[0];
+                const r=await fetch(new URL("logout",${JSON.stringify(origin.href)}),{method:"POST",body:new URLSearchParams({csrf:document.querySelector('#timeout').elements.csrf.value})});
+                if(!r.redirected)throw Error("logout redirect");})()`);
+            await until(()=>evaluate("testTrack.readyState==='ended' && workerStats.active===0"),"real logout and heartbeat revocation",400);
+            console.log("PASS server logout invalidates active exam; heartbeat stops camera and worker");return;
+        }
         for(const [attempt,optional] of [[question,false],[correct,true]]){
             await navigate("student/attempts?action=take&id="+attempt);
             await until(()=>evaluate("location.search.endsWith('id="+attempt+"') && document.readyState==='complete' && !!document.querySelector('#remaining')"),"dormant paper");
@@ -105,12 +260,29 @@ try{ await (async()=>{
             await evaluate("document.querySelector('[data-camera-start]').click()");
         }
         try{await until(()=>evaluate("window.workerStats.samples.length>=8"),"real detector on generated camera frames",240);}catch(e){console.log(await evaluate("({state:document.querySelector('#face-state')?.textContent,frames:window.workerStats?.samples.length,camera:document.querySelector('[data-webcam] [role=status]')?.textContent,contact:document.querySelector('#contact-status')?.textContent,monitor:document.querySelector('#monitor-status')?.textContent})"));throw e;}
-        // Exercise the DOM-to-HTTP bridge separately from the labelled model frames below.
-        await evaluate(`(()=>{window.faceReceipts=new Set();const send=window.fetch.bind(window);window.fetch=async(...args)=>{
-            const r=await send(...args);if(String(args[0]).endsWith("proctoring/events") && r.ok)faceReceipts.add(args[1].body.get("code"));return r;};
-            const panel=document.querySelector("[data-webcam]");for(const state of ["NO_FACE","MULTIPLE_FACES"])
-            panel.dispatchEvent(new CustomEvent("face:state",{detail:{version:1,state}}));})()`);
-        await until(()=>evaluate("faceReceipts.has('NO_FACE') && faceReceipts.has('MULTIPLE_FACES')"),"AI event receipts");
+        // Feed known frames to the actual preview. The existing monitor, worker, event queue and upload remain active.
+        const sample=await readFile("scripts/fixtures/astronaut.png");
+        await evaluate(`(async()=>{
+            window.faceReceipts=new Set();const send=window.fetch.bind(window);
+            window.fetch=async(...args)=>{const r=await send(...args);
+                if(String(args[0]).endsWith("proctoring/events") && r.ok)faceReceipts.add(args[1].body.get("code"));return r;};
+            const img=new Image();img.src=${JSON.stringify("data:image/png;base64,"+sample.toString("base64"))};await img.decode();
+            const canvas=document.createElement("canvas");canvas.width=384;canvas.height=192;
+            const ctx=canvas.getContext("2d");
+            window.scene=1;
+            const draw=()=>{ctx.fillStyle="#444";ctx.fillRect(0,0,384,192);
+                for(let n=0;n<scene;n++)ctx.drawImage(img,145,30,164,164,192*n,0,192,192);};
+            draw();window.sceneTimer=setInterval(draw,80);
+            const video=document.querySelector("video");window.previousStream=video.srcObject;
+            window.fixtureStream=canvas.captureStream(12);video.srcObject=fixtureStream;await video.play();
+        })()`);
+        await until(()=>evaluate("document.querySelector('#face-state').textContent.includes('một khuôn mặt')"),"model sees single face");
+        await evaluate("window.scene=0");
+        await until(()=>evaluate("faceReceipts.has('NO_FACE')"),"blank frames to event API",240);
+        await evaluate("window.scene=2");
+        await until(()=>evaluate("faceReceipts.has('MULTIPLE_FACES')"),"two-face frames to event API",240);
+        await evaluate("document.querySelector('video').srcObject=previousStream;clearInterval(sceneTimer);fixtureStream.getTracks().forEach(t=>t.stop())");
+        console.log("PASS real MediaPipe preview frames -> threshold -> event API");
         const version=await(await fetch("http://127.0.0.1:"+port+"/json/version")).json();
         const browserSocket=new WebSocket(version.webSocketDebuggerUrl);
         await once(browserSocket,"open");
@@ -123,17 +295,33 @@ try{ await (async()=>{
             const mem=spawnSync("powershell",["-NoProfile","-Command","(Get-Process -Id "+ids.join(",")+" -ErrorAction SilentlyContinue | Measure-Object PrivateMemorySize64 -Sum).Sum"],{encoding:"utf8",windowsHide:true});
             return {cpu:processes.reduce((total,p)=>total+p.cpuTime,0),ramMiB:Number(mem.stdout.trim())/1048576,time:Date.now()};
         }
+        async function answerAndContact(){
+            return evaluate(`(async()=>{
+                const form=document.querySelector('.answer'),opt=form.querySelector('[name=option]:not(:checked)') || form.querySelector('[name=option]');
+                const revision=form.elements.revision.value,t=performance.now();opt.click();
+                while(form.elements.revision.value===revision){if(performance.now()-t>10000)throw Error("save timeout");await new Promise(r=>setTimeout(r,10));}
+                const saved=performance.now(),timeout=document.querySelector('#timeout');
+                const response=await fetch("proctoring/heartbeat",{method:"POST",body:new URLSearchParams({csrf:timeout.elements.csrf.value,attempt:timeout.elements.id.value})});
+                if(response.status!==204)throw Error("heartbeat");
+                return {autosaveMs:Math.round(saved-t),heartbeatMs:Math.round(performance.now()-saved)};
+            })()`);
+        }
         try{
             const before=await resources();
             await pause(3000);
             const after=await resources();
             const latency=await evaluate("({meanMs:workerStats.samples.reduce((a,b)=>a+b,0)/workerStats.samples.length, fps:1000*(workerStats.times.length-1)/(workerStats.times.at(-1)-workerStats.times[0]),frames:workerStats.samples.length})");
             console.log("Edge synthetic camera metrics", {...latency,cpuCorePercent:(after.cpu-before.cpu)*100000/(after.time-before.time),edgePrivateMiB:after.ramMiB});
+            console.log("AI ON interaction",await answerAndContact());
+            // Isolate detector overhead while keeping preview, device, exam, Edge and viewport identical.
+            await evaluate("document.querySelector('[data-webcam]').dispatchEvent(new Event('webcam:stopped'))");
+            const idleBefore=await resources(), frameCount=await evaluate("workerStats.samples.length");
+            await pause(3000);
+            const idleAfter=await resources();
+            if(!await evaluate("workerStats.active===0 && workerStats.samples.length==="+frameCount+" && document.querySelector('video').srcObject.active"))throw Error("AI-off control");
+            console.log("AI OFF preview active",{cpuCorePercent:(idleAfter.cpu-idleBefore.cpu)*100000/(idleAfter.time-idleBefore.time),edgePrivateMiB:idleAfter.ramMiB,inferenceFps:0,...await answerAndContact()});
+            await call("Page.reload");await until(()=>evaluate("workerStats.samples.length>=2"),"restore detector");
         }finally{browserSocket.close();}
-        await evaluate("window.answerStart=performance.now();document.querySelector('.answer [name=option]').click()");
-        await until(()=>evaluate("document.querySelector('.answer output').textContent==='Đã lưu'"),"autosave with AI");
-        console.log("Observed autosave ms with AI",await evaluate("Math.round(performance.now()-answerStart)"));
-        const sample=await readFile("scripts/fixtures/astronaut.png");
         const verifyFaces=async function(url,image){
             const {faceTimeline}=await import(new URL("assets/js/face-monitor.js",url));
             const t=faceTimeline(5,3);
@@ -159,10 +347,12 @@ try{ await (async()=>{
             try{
                 if((await exchange({type:"init"})).type!=="ready")throw Error("model load");
                 const counts=[],latencies=[];
-                for(const scene of ["blank","single","double","dark","occluded"]){
+                for(const scene of ["blank","single","double","dark","occluded","roll30","roll60","background"]){
                     const canvas=document.createElement("canvas");canvas.width=384;canvas.height=192;
                     const ctx=canvas.getContext("2d");ctx.fillStyle="#444";ctx.fillRect(0,0,384,192);
-                    if(scene!=="blank")ctx.drawImage(img,145,30,164,164,16,0,192,192);
+                    if(scene.startsWith("roll")){ctx.translate(112,96);ctx.rotate(Number(scene.slice(4))*Math.PI/180);ctx.translate(-112,-96);}
+                    if(scene==="background")ctx.drawImage(img,0,0,100,100,0,0,384,192);
+                    if(scene!=="blank" && scene!=="background")ctx.drawImage(img,145,30,164,164,16,0,192,192);
                     if(scene==="double")ctx.drawImage(img,145,30,164,164,198,0,182,192);
                     if(scene==="dark"){ctx.fillStyle="rgba(0,0,0,.8)";ctx.fillRect(0,0,384,192);}
                     if(scene==="occluded"){ctx.fillStyle="#333";ctx.fillRect(40,115,136,44);}
@@ -174,7 +364,7 @@ try{ await (async()=>{
             }finally{worker.terminate();}
         };
         const metrics=await evaluate("("+verifyFaces.toString()+")("+JSON.stringify(origin.href)+","+JSON.stringify("data:image/png;base64,"+sample.toString("base64"))+")");
-        console.log("Real detector blank/single/double/dark/occluded",metrics);
+        console.log("Real detector blank/single/double/dark/occluded/roll30/roll60/background",metrics);
         if(metrics.counts.slice(0,3).join()!=="0,1,2")throw Error("unexpected real model counts");
         await call("Page.reload");
         await until(()=>evaluate(ready),"restored stream");
@@ -571,6 +761,9 @@ try{ await (async()=>{
             if(!await evaluate("window.started===performance.timeOrigin"))throw Error("catalog navigation");
         }
         await open("teacher/banks/edit?id=1");
+        const screenshot=join(profile,"catalog.png");
+        await writeFile(screenshot,Buffer.from((await call("Page.captureScreenshot")).data,"base64"));
+        console.log("UX.2 bank editor screenshot",screenshot);
         await evaluate("(()=>{const f="+form+";window.originalStamp=f.elements.stamp.value;f.elements.stamp.value='-1';f.elements.description.value='pending bank';f.querySelector('.btn-primary').click()})()");
         try{await until(()=>evaluate("!!document.querySelector('.exam-feedback a')"),"catalog version conflict");}
         catch(e){console.log(await evaluate("({path:location.pathname,notice:document.querySelector('.exam-feedback')?.textContent,invalid:[...document.querySelectorAll(':invalid')].map(x=>x.name),scripts:[...document.scripts].map(s=>s.src.split('/').pop())})"));throw e;}

@@ -36,6 +36,16 @@ public final class Verify7F4 {
     }
 
     // ── Loopback Multi-IP Real HTTP Client ──
+    static boolean jpegLoad(){return "7d4-webcam".equals(System.getenv("PERF_LABEL"));}
+    static boolean webcamLoad(){return jpegLoad() || "7d4-events".equals(System.getenv("PERF_LABEL"));}
+    static byte[] fixtureJpeg() throws Exception{
+        var out=new java.io.ByteArrayOutputStream();
+        var image=new java.awt.image.BufferedImage(320,240,java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var random=new Random(704);
+        for(int y=0;y<240;y++)for(int x=0;x<320;x++)image.setRGB(x,y,random.nextInt());
+        javax.imageio.ImageIO.write(image,"jpeg",out);
+        return out.toByteArray();
+    }
     static final class Client {
         final String email;
         final int ipOctet;
@@ -145,7 +155,7 @@ public final class Verify7F4 {
             double rps = elapsedSec > 0 ? total / elapsedSec : 0;
             System.out.printf("TIER_SUMMARY [%s] duration=%.2fs totalReq=%d throughput=%.1f req/s statuses=%s netErr=%d 5xx=%d 429=%d%n",
                     tier, elapsedSec, total, rps, statusCounts, errNet, err5xx, err429);
-            for (String op : List.of("start", "take", "save", "heartbeat", "events", "claim", "submit",
+            for (String op : List.of("start", "take", "save", "heartbeat", "events", "face_event", "jpeg_upload", "claim", "submit",
                     "dash_summary", "dash_participants", "dash_events", "ws_delivery", "dash_e2e")) {
                 if (samplesMs.containsKey(op)) System.out.println(summaryLine(op, samplesMs.get(op)));
             }
@@ -506,7 +516,7 @@ public final class Verify7F4 {
         try (var ps = c.prepareStatement(
                 "INSERT INTO exams(subject_id,created_by,title,duration_minutes,max_attempts,pass_percentage,status,published_at,policy_snapshot_json) " +
                         "VALUES(1,?,?,45,3,50,'PUBLISHED',UTC_TIMESTAMP(3),?)", Statement.RETURN_GENERATED_KEYS)) {
-            ps.setLong(1, teacherId); ps.setString(2, title); ps.setString(3, policyJson);
+            ps.setLong(1, teacherId); ps.setString(2, title); ps.setString(3, webcamLoad()?policyJson.replaceFirst("\\{","{\"webcam\":{\"mode\":\"OPTIONAL\",\"no_face\":1,\"no_seconds\":5,\"photo\":"+(jpegLoad()?1:0)+"},"):policyJson);
             ps.executeUpdate();
             try (var rs = ps.getGeneratedKeys()) { rs.next(); examId = rs.getLong(1); }
         }
@@ -556,6 +566,7 @@ public final class Verify7F4 {
 
         for (var m : monitors) m.start();
 
+        byte[] jpeg=jpegLoad()?fixtureJpeg():null;
         var pool = Executors.newFixedThreadPool(Math.min(students.size(), 100), r -> { var t = new Thread(r); t.setDaemon(true); return t; });
         var startedAttempts = new ConcurrentHashMap<Client, Long>();
         var activeNonForced = new ConcurrentLinkedQueue<Client>();
@@ -592,7 +603,23 @@ public final class Verify7F4 {
                     t0 = System.nanoTime();
                     var hb1 = st.post("student/proctoring/heartbeat", "csrf=" + enc(st.csrf) + "&attempt=" + attemptId, null);
                     metrics.record("heartbeat", (System.nanoTime() - t0) / 1_000_000L, hb1.statusCode());
+                    check(hb1.statusCode()==204,"initial heartbeat");
 
+                    if(webcamLoad()){
+                        String key=UUID.randomUUID().toString();
+                        long start=System.nanoTime();
+                        var signal=st.post("student/proctoring/events","csrf="+enc(st.csrf)+"&attempt="+attemptId+"&code=NO_FACE&key="+key+(jpeg==null?"":"&photoExpected=1"),null);
+                        metrics.record("face_event",(System.nanoTime()-start)/1000000,signal.statusCode());
+                        check(signal.statusCode()==201,"face event");
+                        if(jpeg!=null){
+                            var request=HttpRequest.newBuilder(base.resolve("student/proctoring/evidence?attempt="+attemptId+"&key="+key)).timeout(Duration.ofSeconds(30))
+                                .header("X-CSRF-Token",st.csrf).header("Content-Type","image/jpeg").POST(HttpRequest.BodyPublishers.ofByteArray(jpeg)).build();
+                            start=System.nanoTime();
+                            var upload=st.http.send(request,HttpResponse.BodyHandlers.discarding());
+                            metrics.record("jpeg_upload",(System.nanoTime()-start)/1000000,upload.statusCode());
+                            check(upload.statusCode()==204,"JPEG upload");
+                        }
+                    }
                     // 4. Autosave 4 answers sequentially with JSON revision chaining
                     for (int qIdx = 0; qIdx < Math.min(4, qa.size()); qIdx++) {
                         long[] pair = qa.get(qIdx);
@@ -601,6 +628,7 @@ public final class Verify7F4 {
                                 "csrf=" + enc(st.csrf) + "&action=save&id=" + attemptId + "&question=" + pair[0] + "&revision=0&option=" + pair[1],
                                 "application/json");
                         metrics.record("save", (System.nanoTime() - t0) / 1_000_000L, saveRes.statusCode());
+                        check(saveRes.statusCode()==200,"autosave acknowledged");
                         Thread.sleep(sustained ? (900 + ThreadLocalRandom.current().nextInt(900)) : (60 + ThreadLocalRandom.current().nextInt(90)));
                     }
 
@@ -630,6 +658,7 @@ public final class Verify7F4 {
                         t0 = System.nanoTime();
                         var hb2 = st.post("student/proctoring/heartbeat", "csrf=" + enc(st.csrf) + "&attempt=" + attemptId, null);
                         metrics.record("heartbeat", (System.nanoTime() - t0) / 1_000_000L, hb2.statusCode());
+                        check(hb2.statusCode()==204,"second heartbeat");
                         activeNonForced.add(st);
                     }
                 } catch (Exception e) {
@@ -700,11 +729,24 @@ public final class Verify7F4 {
         String inList = String.join(",", tierExams.stream().map(String::valueOf).toList());
         try (var st = c.createStatement()) {
             long attemptsInDb = queryLong(st, "SELECT COUNT(*) FROM exam_attempts WHERE exam_id IN (" + inList + ")");
+            long completeAnswers=queryLong(st,"SELECT COUNT(*) FROM (SELECT a.id FROM exam_attempts a JOIN attempt_questions q ON q.attempt_id=a.id JOIN attempt_answers ans ON ans.attempt_question_id=q.id JOIN attempt_answer_choices ch ON ch.answer_id=ans.id WHERE a.exam_id IN ("+inList+") GROUP BY a.id HAVING COUNT(DISTINCT q.id)=4) saved");
+            check(completeAnswers==students.size(),"four persisted answers per attempt");
+            if(System.getenv().getOrDefault("PERF_LABEL","").startsWith("7d4-")){
+                check(metrics.netErrors.get()==0 && metrics.count5xx()==0 && metrics.count429()==0,"load HTTP and transport health");
+                String faces=" FROM proctoring_events v JOIN exam_attempts a ON a.id=v.attempt_id WHERE a.exam_id IN ("+inList+") AND v.event_code='NO_FACE'";
+                check(queryLong(st,"SELECT COUNT(*)"+faces)==(webcamLoad()?students.size():0),"webcam workload event count");
+                if(!jpegLoad())check(queryLong(st,"SELECT COUNT(*) FROM proctoring_evidence x JOIN proctoring_events v ON v.id=x.event_id JOIN exam_attempts a ON a.id=v.attempt_id WHERE a.exam_id IN ("+inList+")")==0,"no evidence files expected");
+            }
             long terminalGraded = queryLong(st, "SELECT COUNT(*) FROM exam_attempts WHERE exam_id IN (" + inList + ") AND status IN ('SUBMITTED','FORCED_SUBMITTED') AND graded_at IS NOT NULL");
             long forcedCount = queryLong(st, "SELECT COUNT(*) FROM exam_attempts WHERE exam_id IN (" + inList + ") AND status='FORCED_SUBMITTED'");
             long dupWarnings = queryLong(st, "SELECT COUNT(*) FROM (SELECT source_event_id FROM proctoring_warnings w JOIN exam_attempts a ON a.id=w.attempt_id WHERE a.exam_id IN (" + inList + ") GROUP BY source_event_id HAVING COUNT(*)>1) x");
             long badScore = queryLong(st, "SELECT COUNT(*) FROM exam_attempts WHERE exam_id IN (" + inList + ") AND graded_at IS NOT NULL AND total_score <> GREATEST(0, raw_score - penalty_score)");
             long dupAttemptPerStudent = queryLong(st, "SELECT COUNT(*) FROM (SELECT exam_id,student_id FROM exam_attempts WHERE exam_id IN (" + inList + ") GROUP BY exam_id,student_id HAVING COUNT(*)>1) x");
+            if(jpeg!=null){
+                String evidence=" FROM proctoring_evidence x JOIN proctoring_events v ON v.id=x.event_id JOIN exam_attempts a ON a.id=v.attempt_id WHERE a.exam_id IN ("+inList+") AND v.event_code='NO_FACE'";
+                check(queryLong(st,"SELECT COUNT(*)"+evidence)==students.size() && queryLong(st,"SELECT COUNT(DISTINCT a.id)"+evidence)==students.size(),"one JPEG per simulated student");
+                System.out.println("JPEG_IO "+tierName+" uploadedBytes="+((long)jpeg.length*students.size())+" storedBytes="+queryLong(st,"SELECT SUM(x.size_bytes)"+evidence));
+            }
             boolean ok = attemptsInDb == students.size() && terminalGraded == students.size()
                     && dupWarnings == 0 && dupAttemptPerStudent == 0 && badScore == 0 && leaks == 0;
             System.out.printf("INTEGRITY [%s] status=%s startedAttempts=%d dbAttempts=%d terminalGraded=%d forced=%d dupWarnings=%d dupAttempts=%d badScore=%d leaks=%d%n",

@@ -42,7 +42,7 @@ public final class ExamServlet extends HttpServlet {
                 else {
                     id=number(r,"id");long stamp=number(r,"stamp");
                     switch(action){
-                        case "webcam" -> nextStamp=service.webcam(access,id,stamp,p(r,"cameraMode"), "on".equals(p(r,"noFace")), Integer.parseInt(Objects.requireNonNullElse(r.getParameter("noFaceSeconds"),"5")), "on".equals(p(r,"manyFaces")), Integer.parseInt(Objects.requireNonNullElse(r.getParameter("manyFaceSeconds"),"3")), "on".equals(p(r,"photo")));
+                        case "webcam" -> nextStamp=service.webcam(access,id,stamp,p(r,"cameraMode"), "on".equals(p(r,"noFace")), Integer.parseInt(Objects.requireNonNullElse(r.getParameter("noFaceSeconds"),"5")), "on".equals(p(r,"manyFaces")), Integer.parseInt(Objects.requireNonNullElse(r.getParameter("manyFaceSeconds"),"3")), "on".equals(p(r,"photo")), "on".equals(p(r,"live")));
                         case "enforcement" -> {
                             boolean enabled="on".equals(p(r,"enforced"));
                             try{
