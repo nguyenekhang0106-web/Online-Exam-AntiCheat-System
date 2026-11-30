@@ -8,6 +8,7 @@ import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
+import java.io.UnsupportedEncodingException;
 import java.util.Map;
 import java.util.Properties;
 
@@ -101,24 +102,88 @@ public final class AccountOtpMail {
 
         try {
             var message = new MimeMessage(session);
-            message.setFrom(from);
+            message.setFrom(new InternetAddress(from.getAddress(), "Online Exam", "UTF-8"));
             message.setRecipient(Message.RecipientType.TO, to);
             message.setSubject(purpose.title + " | Online Exam", "UTF-8");
 
             var plain = new MimeBodyPart();
-            plain.setText("Dùng mã " + otp + " để " + purpose.action
-                    + ". Mã có hiệu lực 5 phút và chỉ dùng một lần. Không chia sẻ mã này."
-                    + " Nếu bạn không yêu cầu mã, hãy bỏ qua email.", "UTF-8");
+            plain.setText("""
+                    Online Exam — Hệ thống thi trực tuyến
+
+                    %s
+                    Dùng mã sau để %s:
+
+                    %s
+
+                    Mã có hiệu lực 5 phút và chỉ dùng một lần.
+                    Lưu ý bảo mật: Không chia sẻ mã này. Nếu bạn không yêu cầu mã, hãy bỏ qua email.
+
+                    Trân trọng,
+                    Online Exam
+                    Đây là email tự động.
+                    """.formatted(purpose.title, purpose.action, otp), "UTF-8");
             var html = new MimeBodyPart();
             html.setText("""
-                    <!doctype html><html lang="vi"><body style="font-family:Arial,sans-serif;color:#242424">
-                    <h1 style="color:#5145a6">%s</h1>
-                    <p>Dùng mã dưới đây để %s.</p>
-                    <p style="font-size:28px;letter-spacing:6px"><strong>%s</strong></p>
-                    <p>Mã có hiệu lực 5 phút và chỉ dùng một lần. Không chia sẻ mã này.</p>
-                    <p>Nếu bạn không yêu cầu mã, hãy bỏ qua email.</p>
-                    </body></html>
-                    """.formatted(purpose.title, purpose.action, otp), "UTF-8", "html");
+                    <!doctype html>
+                    <html lang="vi">
+                    <head>
+                      <meta charset="utf-8">
+                      <meta name="viewport" content="width=device-width, initial-scale=1">
+                      <meta name="color-scheme" content="light dark">
+                      <meta name="supported-color-schemes" content="light dark">
+                      <title>%s | Online Exam</title>
+                      <style>
+                        @media (prefers-color-scheme: dark) {
+                          .page-bg { background-color:#161725 !important; }
+                          .card { background-color:#222438 !important; color:#f3f3fc !important; }
+                          .subtle { color:#cecee1 !important; }
+                          .code { background-color:#34315c !important; border-color:#625c98 !important; color:#f3efff !important; }
+                          .notice { background-color:#3a3020 !important; color:#ffe9ae !important; }
+                          .footer { border-color:#41435a !important; }
+                        }
+                        @media only screen and (max-width:420px) {
+                          .gutter { padding:12px !important; }
+                          .section { padding-left:20px !important; padding-right:20px !important; }
+                          .title { font-size:22px !important; line-height:28px !important; }
+                        }
+                      </style>
+                    </head>
+                    <body class="page-bg" style="margin:0;padding:0;background-color:#f3f4fa;font-family:'Segoe UI',Arial,sans-serif;">
+                    <table role="presentation" width="100%%" cellspacing="0" cellpadding="0" border="0" class="page-bg" bgcolor="#f3f4fa" style="background-color:#f3f4fa;">
+                      <tr><td align="center" class="gutter" style="padding:32px 16px;">
+                        <!--[if mso]><table role="presentation" width="580" align="center" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->
+                        <table role="presentation" width="100%%" cellspacing="0" cellpadding="0" border="0" class="card" bgcolor="#ffffff" style="width:100%%;max-width:580px;background-color:#ffffff;border-radius:16px;color:#242438;font-family:'Segoe UI',Arial,sans-serif;">
+                          <tr><td class="section" bgcolor="#5B5FC7" style="padding:22px 28px;background-color:#5B5FC7;border-radius:16px 16px 0 0;color:#ffffff;">
+                            <p style="margin:0;font-size:20px;line-height:26px;font-weight:700;">Online Exam</p>
+                            <p style="margin:4px 0 0;font-size:14px;line-height:20px;color:#ffffff;">Hệ thống thi trực tuyến</p>
+                          </td></tr>
+                          <tr><td class="section" style="padding:28px 28px 24px;">
+                            <h1 class="title" style="margin:0 0 12px;font-size:26px;line-height:32px;font-weight:700;">%s</h1>
+                            <p style="margin:0 0 20px;font-size:16px;line-height:24px;">Dùng mã dưới đây để %s.</p>
+                            <table role="presentation" width="100%%" cellspacing="0" cellpadding="0" border="0">
+                              <tr><td align="center" class="code" bgcolor="#eeedfd" style="padding:16px 8px;background-color:#eeedfd;border:1px solid #d7d5f5;border-radius:12px;color:#312d78;">
+                                <p style="margin:0;font-family:Consolas,'Courier New',monospace;font-size:36px;line-height:44px;letter-spacing:4px;"><strong>%s</strong></p>
+                              </td></tr>
+                            </table>
+                            <p class="subtle" style="margin:12px 0 22px;font-size:14px;line-height:22px;color:#525471;">Mã có hiệu lực <strong>5 phút</strong> và chỉ dùng <strong>một lần</strong>.</p>
+                            <table role="presentation" width="100%%" cellspacing="0" cellpadding="0" border="0">
+                              <tr><td class="notice" bgcolor="#fff3cd" style="padding:12px 16px;background-color:#fff3cd;border-radius:8px;color:#5c4109;font-size:14px;line-height:22px;">
+                                <strong>Lưu ý bảo mật</strong><br>
+                                Không chia sẻ mã này. Nếu bạn không yêu cầu mã, hãy bỏ qua email.
+                              </td></tr>
+                            </table>
+                          </td></tr>
+                          <tr><td class="section footer subtle" style="padding:18px 28px 24px;border-top:1px solid #e7e7f1;color:#525471;font-size:14px;line-height:22px;">
+                            <p style="margin:0 0 8px;">Trân trọng,<br><strong>Online Exam</strong></p>
+                            <p style="margin:0;">Đây là email tự động.</p>
+                          </td></tr>
+                        </table>
+                        <!--[if mso]></td></tr></table><![endif]-->
+                      </td></tr>
+                    </table>
+                    </body>
+                    </html>
+                    """.formatted(purpose.title, purpose.title, purpose.action, otp), "UTF-8", "html");
             var body = new MimeMultipart("alternative");
             body.addBodyPart(plain);
             body.addBodyPart(html);
@@ -133,7 +198,7 @@ public final class AccountOtpMail {
                 // A QUIT failure after DATA was accepted does not undo delivery.
                 try { transport.close(); } catch (MessagingException ignored) { }
             }
-        } catch (MessagingException failure) {
+        } catch (MessagingException | UnsupportedEncodingException failure) {
             throw new DeliveryFailed();
         }
     }
