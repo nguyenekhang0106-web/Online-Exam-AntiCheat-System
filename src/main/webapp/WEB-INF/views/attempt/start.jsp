@@ -2,10 +2,11 @@
 <% request.setAttribute("pageCrumb", "Kiểm tra quyền vào thi"); %>
 <%@ include file="../exam/header.jspf" %>
 <%@ page import="vn.edu.onlineexam.service.AttemptService.*" %>
-<% var p=(Admission)request.getAttribute("admission"); %>
+<% var p=(Admission)request.getAttribute("admission");
+   boolean focused=Boolean.TRUE.equals(request.getAttribute("focusedExam")); %>
 <% if(!p.enforcement().isEmpty()){ %><p class="alert alert-info"><%=escape(p.enforcement())%></p><% } %>
 
-<a class="back-link" href="schedule">← Quay lại lịch thi</a>
+<% if(!focused){ %><a class="back-link" href="schedule">← Quay lại lịch thi</a><% } %>
 
 <div class="card form-card">
   <div class="task-card-tags">
@@ -26,21 +27,32 @@
     <p class="alert alert-danger"><%=escape(p.message())%></p>
   <% } %>
 
+  <% if(!focused && (p.open()!=0 || p.message().isEmpty())){ %>
+    <a class="btn btn-primary" id="exam-launch" href="?action=workspace&amp;exam=${exam}" hidden>Mở cửa sổ thi</a>
+    <p id="exam-window-status" role="status" hidden></p>
+    <script src="../assets/js/exam-window.js" defer></script>
+  <% } %>
+  <div id="exam-preflight" data-fullscreen="<%=p.fullscreen()%>">
+  <% if(focused && p.fullscreen() && (p.open()!=0 || p.message().isEmpty())){ %>
+    <p>Thao tác bắt đầu hoặc tiếp tục sẽ yêu cầu trình duyệt mở toàn màn hình theo quy định của đề.</p>
+  <% } %>
   <% if(!"OFF".equals(p.webcam()) && p.message().isEmpty() && p.open()==0){ %><%@ include file="webcam.jspf" %><% } %>
   <div class="form-actions">
     <% if(p.open()!=0){ %>
-      <a class="btn btn-primary" href="?action=take&amp;id=<%=p.open()%>">Mở lượt hiện tại</a>
+      <a class="btn btn-primary" data-exam-resume href="?action=take&amp;id=<%=p.open()%><%=focused?"&amp;focus=1":""%>">Tiếp tục lượt đang thi</a>
     <% } else if(p.message().isEmpty()){ %>
       <form method="post" action="attempts" style="margin:0">
         <input type="hidden" name="csrf" value="${sessionScope.csrf}">
         <input type="hidden" name="exam" value="${exam}">
         <input type="hidden" name="previous" value="<%=p.previous()%>">
+        <% if(focused){ %><input type="hidden" name="focus" value="1"><% } %>
         <% if("REQUIRED".equals(p.webcam())){ %><input type="hidden" name="cameraReady"><% } %>
-        <button <%="REQUIRED".equals(p.webcam())?"disabled":""%> class="btn-primary" name="action" value="start">Bắt đầu lượt thi</button>
+        <button <%="REQUIRED".equals(p.webcam())?"disabled":""%> class="btn-primary" name="action" value="start">Bắt đầu làm bài</button>
       </form>
     <% } %>
-    <a class="btn" href="schedule">Lịch thi</a>
-    <a class="btn" href="attempts">Lịch sử lượt thi</a>
+    <% if(!focused){ %><a class="btn" href="schedule">Lịch thi</a>
+    <a class="btn" href="attempts">Lịch sử lượt thi</a><% } %>
+  </div>
   </div>
 </div>
 

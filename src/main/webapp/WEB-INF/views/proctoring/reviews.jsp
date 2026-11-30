@@ -58,7 +58,7 @@
    else { %><span class="done-badge">Đã xem xét</span><% } %>
 </div>
 <p>Trạng thái: <span class="<%=uiBadge(row.get("attempt_status"))%>"><%=escape(row.get("attempt_status"))%></span>
- · Bắt đầu: <%=escape(row.get("started_at"))%> UTC</p>
+ · Bắt đầu: <%=vn.edu.onlineexam.util.VietnamTime.display(row.get("started_at"))%></p>
 <div class="review-actions" style="margin-top:8px">
 <a class="btn btn-primary" href="reviews/detail?attempt=<%=row.get("attempt_id")%>">Xem chi tiết</a>
 </div></article>

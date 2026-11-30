@@ -70,13 +70,13 @@
   <% }else{ %>
     <div style="overflow-x:auto">
       <table class="data-table">
-        <thead><tr><th>Mã sinh viên</th><th>Họ tên</th><th>Email</th><th>Ngày ghi danh (UTC)</th></tr></thead>
+        <thead><tr><th>Mã sinh viên</th><th>Họ tên</th><th>Email</th><th>Ngày ghi danh (UTC+7)</th></tr></thead>
         <tbody>
-        <% var dateFormat=java.time.format.DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm");
+        <%
            for(var student:roster.rows()){ %>
           <tr><td><strong><%=Html.escape(student.code())%></strong></td>
             <td><%=Html.escape(student.name())%></td><td><%=Html.escape(student.email())%></td>
-            <td><%=student.enrolledAt().format(dateFormat)%></td></tr>
+            <td><%=vn.edu.onlineexam.util.VietnamTime.display(student.enrolledAt())%></td></tr>
         <% } %>
         </tbody>
       </table>

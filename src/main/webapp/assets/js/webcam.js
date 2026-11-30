@@ -34,6 +34,7 @@ export function attachWebcam(panel) {
         const token = ++generation;
         start.disabled = true;
         notice.textContent = "Đang chờ quyền và hình ảnh từ camera…";
+        panel.dispatchEvent(new Event("webcam:permission-start"));
         try {
             const media = await navigator.mediaDevices.getUserMedia({video:true, audio:false});
             if (token !== generation) { media.getTracks().forEach(track=>track.stop()); return; }
@@ -69,12 +70,14 @@ export function attachWebcam(panel) {
             const messages = {NotAllowedError:"Bạn chưa cấp quyền camera. Hãy kiểm tra quyền của trang rồi thử lại.",
                 NotFoundError:"Không tìm thấy camera.",NotReadableError:"Camera đang bận hoặc thiết bị không đọc được."};
             release(messages[error.name] || "Không thể kiểm tra hình ảnh từ webcam.");
+        } finally {
+            panel.dispatchEvent(new Event("webcam:permission-end"));
         }
     }
     start.addEventListener("click",activate);
     stop.addEventListener("click",()=>{release("Đã tắt webcam.");panel.dispatchEvent(new Event("webcam:off"));});
     const leave = ()=>release("Đã dừng webcam.");
-    for (const name of ["pagehide","attempt:leaving","attempt:contact-ended"]) window.addEventListener(name,leave);
+    for (const name of ["pagehide","attempt:leaving","attempt:contact-ended","attempt:terminal"]) window.addEventListener(name,leave);
     document.querySelector("#timeout")?.addEventListener("submit",leave);
     confirmation?.form.addEventListener("formdata",()=>{ if (confirmation.value==="ready") leave(); });
     async function resume() {

@@ -134,6 +134,7 @@
     for (const el of changed) {
       const fresh = next.elements.namedItem(el.name);
       if (el.type === "checkbox") fresh.checked = el.checked;
+      else if (el.type === "file") fresh.files = el.files;
       else fresh.value = el.value;
     }
   }
@@ -265,8 +266,10 @@
     event.preventDefault();
     if (busy || blocked || form.dataset.conflict) return;
     const button = event.submitter;
-    const body = new URLSearchParams(new FormData(form,button));
-    const action = body.get("action");
+    const fields = new FormData(form,button);
+    const body = form.enctype === "multipart/form-data" && [...fields.values()].some(v => v instanceof File && v.size)
+      ? fields : new URLSearchParams([...fields].filter(([,v]) => typeof v === "string"));
+    const action = fields.get("action");
     const submittedForm = warning?.contains(form)
       ? [...main.querySelectorAll("details form")].find(f => f.elements.scope.value === body.get("scope")) || form
       : form;

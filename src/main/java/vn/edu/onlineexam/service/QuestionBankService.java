@@ -81,6 +81,7 @@ public final class QuestionBankService {
             if(m==Module.questions && a.owner()!=null){
                 row.put("usedInExam",questions.used(c,id));
                 row.put("hasAttachments",questions.attachments(c,n(row,"version_id")));
+                row.put("media",questions.media(c,n(row,"version_id")));
             }
             row.put("stamp",QuestionCatalogDao.stamp(c,m,id));
             return new Detail(row,m==Module.questions && a.owner()!=null?questions.options(c,n(row,"version_id")):List.of());
@@ -136,6 +137,14 @@ public final class QuestionBankService {
         return question(a,id,expected,d,null);
     }
     public long question(Access a,long id,long expected,Draft d,String topicCode)throws SQLException{
+        return question(a,id,expected,d,topicCode,null,null);
+    }
+    public Map<String,Object> media(Access a,long question,long attachment)throws SQLException{
+        allow(a,Module.questions,false);
+        if(a.owner()==null)throw new SecurityException();
+        return read(a,c->questions.mediaFile(c,n(questions.detail(c,question,a.owner()),"version_id"),attachment));
+    }
+    public long question(Access a,long id,long expected,Draft d,String topicCode,QuestionMedia.Upload image,QuestionMedia.Upload audio)throws SQLException{
         allow(a,Module.questions,true);validate(d);
         return write(a,Module.questions,c->{
             var bank=banks.detail(c,d.bank(),a.owner());long subject=n(bank,"subject_id");subject(c,subject,null);
@@ -143,13 +152,32 @@ public final class QuestionBankService {
             long topic=topicCode==null?d.topic():topicCode.isBlank()?0:topics.byCode(c,subject,topicCode.strip());
             if(topic!=0 && n(topics.detail(c,topic,null),"subject_id")!=subject)throw new IllegalArgumentException("Chủ đề phải cùng môn với ngân hàng.");
             int number=1;
+            long previous=0;
             if(id!=0){
                 questions.lock(c,id);var row=questions.detail(c,id,a.owner());stamp(c,Module.questions,id,expected);
                 if(n(row,"bank_id")!=d.bank() || !"DRAFT".equals(row.get("status")) || questions.used(c,id) || questions.attachments(c,n(row,"version_id")))
                     throw new Conflict("Chỉ sửa câu nháp chưa dùng, trong cùng ngân hàng và chưa có tệp đính kèm.");
                 number=Math.toIntExact(n(row,"version_no")+1);
+                previous=n(row,"version_id");
             }
-            long saved=questions.save(c,id,a.actor().id(),new Draft(d.bank(),topic,d.type(),d.difficulty(),d.content(),d.explanation(),d.points(),d.options()),number);QuestionCatalogDao.audit(c,Module.questions,a.actor().id(),saved,id==0?"QUESTION_CREATE":"QUESTION_REVISE");return saved;
+            long saved=questions.save(c,id,a.actor().id(),new Draft(d.bank(),topic,d.type(),d.difficulty(),d.content(),d.explanation(),d.points(),d.options()),number);
+            QuestionCatalogDao.audit(c,Module.questions,a.actor().id(),saved,id==0?"QUESTION_CREATE":"QUESTION_REVISE");
+            long version=n(questions.detail(c,saved,a.owner()),"version_id");
+            if(previous!=0)questions.carryMedia(c,previous,version,image==null,audio==null);
+            var stored=new ArrayList<QuestionMedia.Stored>();
+            try{
+                for(var upload:new QuestionMedia.Upload[]{image,audio}){
+                    if(upload==null)continue;
+                    var file=QuestionMedia.store(upload);
+                    stored.add(file);
+                    questions.attach(c,version,file);
+                }
+            }catch(java.io.IOException|SQLException|RuntimeException failure){
+                for(var file:stored)QuestionMedia.delete(file.key());
+                if(failure instanceof SQLException sql)throw sql;
+                throw new SQLException("Question media unavailable",failure);
+            }
+            return saved;
         });
     }
     public void transition(Access a,long id,long expected,String next)throws SQLException{

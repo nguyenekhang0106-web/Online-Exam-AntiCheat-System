@@ -4,13 +4,28 @@
   const monitor = byId("monitor");
   const base = monitor.dataset.base;
   const wsPath = monitor.dataset.ws || (base.replace(/\/teacher\/proctoring\/$/, "") + "/ws/teacher/proctoring/dashboard");
-  const exam = byId("exam-choice"), filters = byId("filters");
+  const exam = byId("exam-choice"), filters = byId("filters"), cameraFilters = byId("camera-filters");
   const rtStatusEl = byId("rt-status"), rtStaleEl = byId("rt-stale"), updatedEl = byId("updated");
-  const panels = ["summary", "participants", "events"];
-  const pages = {participants: 1, events: 1};
+  const tabBtnOverview = byId("tab-btn-overview"), tabBtnCamera = byId("tab-btn-camera");
+  const tabOverview = byId("tab-overview"), tabCamera = byId("tab-camera");
+  const tabCameraBadge = byId("tab-camera-badge");
+  const cameraReadyEl = byId("camera-ready-count"), cameraActiveEl = byId("camera-active-count");
+  const cameraSlotCounter = byId("camera-slot-counter"), cameraPolicyNote = byId("camera-policy-note");
+  const cameraStopAllBtn = byId("camera-stop-all"), cameraResetBtn = byId("camera-reset");
+  const liveView = byId("live-view"), cameraPager = byId("camera-pager");
+  const spotlightDialog = byId("camera-spotlight"), spotlightVideo = byId("spotlight-video");
+  const spotlightTitle = byId("spotlight-title"), spotlightMeta = byId("spotlight-meta");
+  const spotlightState = byId("spotlight-state"), spotlightPlaceholder = byId("spotlight-placeholder");
+  const spotlightStopBtn = byId("spotlight-stop"), spotlightCloseBtn = byId("spotlight-close");
+
+  const corePanels = ["summary", "participants", "events"];
+  const allPanels = ["summary", "participants", "events", "camera"];
+  const pages = {participants: 1, events: 1, camera: 1};
 
   const states = {NOT_STARTED:"Chưa bắt đầu", IN_PROGRESS:"Đang làm bài", SUBMITTED:"Đã nộp", AUTO_SUBMITTED:"Nộp khi hết giờ", FORCED_SUBMITTED:"Buộc kết thúc", CANCELLED:"Đã hủy", INVALIDATED:"Vô hiệu"};
   const connections = {CONNECTED:"Đang kết nối", DISCONNECTED:"Heartbeat quá hạn / mất kết nối", UNKNOWN:"Chưa xác định", NOT_APPLICABLE:"Không áp dụng"};
+  const webcamLabels = {OFF:"Tắt theo đề", NOT_STARTED:"Chưa bật camera", UNKNOWN:"Chưa xác định", CAMERA_READY:"Camera sẵn sàng", CAMERA_INTERRUPTED:"Camera gián đoạn", AI_UNAVAILABLE:"AI không khả dụng"};
+  const aiEventLabels = {NO_FACE:"Không thấy khuôn mặt", MULTIPLE_FACES:"Nhiều khuôn mặt"};
   const metrics = {assignedStudentCount:"Sinh viên được phân công", notStartedStudentCount:"Chưa bắt đầu", inProgressStudentCount:"Đang làm bài", submittedStudentCount:"Đã nộp bài", forcedSubmittedStudentCount:"Buộc kết thúc", warnedStudentCount:"Đang có cảnh báo", disconnectedStudentCount:"Mất kết nối", concurrentSessionStudentCount:"Nhiều phiên", totalAttemptCount:"Tổng lượt thi", totalWarningCount:"Tổng cảnh báo"};
 
   const DEBOUNCE_NORMAL_MS = 250;
@@ -42,17 +57,24 @@
     EXAM_UPDATED: () => ["summary", "participants", "events"]
   };
 
-  const panelState = Object.fromEntries(panels.map(k => [k, {
+  const panelState = Object.fromEntries(allPanels.map(k => [k, {
     inFlight: false, controller: null, reqGen: 0, dirty: false, urgent: false,
     synced: false, stale: false, hasContent: false, error: null
   }]));
 
+  let activeTab = "overview";
   let activeExamId = 0;
   let selectionGen = 0;
   let initialRestStartedGen = 0;
+  let examLiveEnabled = false;
+  let readyCameraCount = 0;
+  let spotlightAttemptId = 0;
+
+  const cameraCards = new Map();
+  const cameraItemsByAttempt = new Map();
 
   let ws = null;
-  let wsState = "IDLE"; // IDLE, CONNECTING, CONNECTED, SUBSCRIBING, SUBSCRIBED, RECONNECTING, UNAVAILABLE, EXPIRED, FORBIDDEN
+  let wsState = "IDLE";
   let wsConnected = false;
   let everConnected = false;
   let subscribedExamId = 0;
@@ -60,7 +82,7 @@
   let reqSeq = 0;
   let reconnectAttempt = 0;
   let unavailFailures = 0;
-  let authStopped = null; // null | "EXPIRED" | "FORBIDDEN"
+  let authStopped = null;
   let pageClosing = false;
 
   let flushTimer = null;
@@ -75,13 +97,24 @@
   let lastSyncUtc = "";
   const seenEventIds = new Set();
 
-  const fillSelect = (name, labels) => {
-    const select = filters.elements[name];
+  const fillSelect = (formEl, name, labels) => {
+    const select = formEl?.elements[name];
+    if (!select) return;
     select.add(new Option("Tất cả", ""));
     Object.entries(labels).forEach(([value, label]) => select.add(new Option(label, value)));
   };
-  fillSelect("status", states);
-  fillSelect("connection", connections);
+  fillSelect(filters, "status", states);
+  fillSelect(filters, "connection", connections);
+  fillSelect(cameraFilters, "status", states);
+  fillSelect(cameraFilters, "connection", connections);
+
+  function activePanels() {
+    return activeTab === "camera" ? ["summary", "camera"] : corePanels;
+  }
+
+  function panelRoot(key) {
+    return key === "camera" ? liveView : byId(key);
+  }
 
   function node(tag, text, cls) {
     const el = document.createElement(tag);
@@ -104,11 +137,23 @@
     el.href = url.href;
     return el;
   }
-  function badge(value, labels) {
+  function badgeColor(value) {
     const colors = {IN_PROGRESS:"blue", CONNECTED:"green", SUBMITTED:"green", AUTO_SUBMITTED:"green", FORCED_SUBMITTED:"red", DISCONNECTED:"red", INVALIDATED:"purple"};
-    return node("span", labels[value] ?? value, "badge badge-" + (colors[value] ?? "neutral"));
+    return colors[value] ?? "neutral";
   }
-  const utc = v => v ? String(v).replace("T", " ").replace(/Z$/, "") + " UTC" : "—";
+  function badge(value, labels) {
+    return node("span", labels[value] ?? value, "badge badge-" + badgeColor(value));
+  }
+  const vietnamZone = "Asia/Ho_Chi_Minh";
+  const dateTime = new Intl.DateTimeFormat("vi-VN", {timeZone:vietnamZone, dateStyle:"short", timeStyle:"medium"});
+  const clockTime = new Intl.DateTimeFormat("vi-VN", {timeZone:vietnamZone, timeStyle:"medium"});
+  function vietnamTime(value, clockOnly = false) {
+    if (!value) return "—";
+    const iso = String(value).replace(" ", "T");
+    const date = new Date(/(?:Z|[+-]\d{2}:\d{2})$/.test(iso) ? iso : iso + "Z");
+    if (!Number.isFinite(date.getTime())) return "—";
+    return (clockOnly ? clockTime : dateTime).format(date) + " (UTC+7)";
+  }
 
   function buildWsUrl() {
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -130,6 +175,36 @@
     return true;
   }
 
+  function liveStreamCount() {
+    return window.liveCamera ? window.liveCamera.count() : 0;
+  }
+
+  function liveMaxStreams() {
+    return window.liveCamera ? window.liveCamera.maxStreams : 4;
+  }
+
+  function updateCameraCountersUi() {
+    const activeCount = liveStreamCount();
+    const maxCount = liveMaxStreams();
+    if (cameraReadyEl) cameraReadyEl.textContent = String(readyCameraCount);
+    if (cameraActiveEl) cameraActiveEl.textContent = activeCount + " / " + maxCount;
+    if (cameraSlotCounter) cameraSlotCounter.classList.toggle("is-full", activeCount >= maxCount);
+    if (cameraStopAllBtn) cameraStopAllBtn.hidden = activeCount === 0;
+    if (tabCameraBadge) {
+      tabCameraBadge.textContent = activeCount + "/" + maxCount;
+      tabCameraBadge.className = "badge " + (activeCount > 0 ? "badge-green" : "badge-neutral");
+    }
+    if (cameraPolicyNote) {
+      if (!examLiveEnabled) {
+        cameraPolicyNote.textContent = "Đề thi này chưa bật chính sách xem camera trực tiếp. Chỉ hiển thị trạng thái camera và bất thường AI.";
+        cameraPolicyNote.classList.add("is-disabled");
+      } else {
+        cameraPolicyNote.textContent = "Chỉ mở video theo yêu cầu giảng viên · Tối đa 4 luồng đồng thời · Không thu âm, không ghi hình";
+        cameraPolicyNote.classList.remove("is-disabled");
+      }
+    }
+  }
+
   function updateStatusUi() {
     if (!activeExamId && !authStopped) {
       rtStatusEl.hidden = true;
@@ -137,10 +212,11 @@
       return;
     }
     rtStatusEl.hidden = false;
-    const allSynced = panels.every(k => panelState[k].synced);
-    const anyError = panels.some(k => panelState[k].error !== null);
-    const anyStale = panels.some(k => panelState[k].stale);
-    const anyContent = panels.some(k => panelState[k].hasContent);
+    const watchedPanels = activePanels();
+    const allSynced = watchedPanels.every(k => panelState[k].synced);
+    const anyError = watchedPanels.some(k => panelState[k].error !== null);
+    const anyStale = watchedPanels.some(k => panelState[k].stale);
+    const anyContent = watchedPanels.some(k => panelState[k].hasContent);
     const subValid = wsConnected && wsState === "SUBSCRIBED" && subscribedExamId === activeExamId && activeExamId > 0;
 
     let text = "Đang kết nối…";
@@ -189,15 +265,33 @@
   }
 
   function markAllStale() {
-    for (const k of panels) {
+    for (const k of allPanels) {
       if (panelState[k].hasContent) panelState[k].stale = true;
     }
     updateStatusUi();
   }
 
+  function clearCameraGridDom(message) {
+    for (const rec of cameraCards.values()) {
+      if (rec.video.srcObject) rec.video.srcObject = null;
+    }
+    cameraCards.clear();
+    cameraItemsByAttempt.clear();
+    if (cameraPager) cameraPager.replaceChildren();
+    if (liveView) {
+      liveView.setAttribute("aria-busy", "false");
+      if (message) liveView.replaceChildren(node("p", message, "notice"));
+      else liveView.replaceChildren();
+    }
+  }
+
   function clearMonitoringPanels(message) {
     clearFlushTimer();
-    for (const k of panels) {
+    closeSpotlight();
+    window.liveCamera?.stopAll("auth-revoked");
+    readyCameraCount = 0;
+    updateCameraCountersUi();
+    for (const k of allPanels) {
       panelState[k].controller?.abort();
       panelState[k].controller = null;
       panelState[k].inFlight = false;
@@ -207,11 +301,15 @@
       panelState[k].stale = false;
       panelState[k].hasContent = false;
       panelState[k].error = message || null;
-      const root = byId(k);
-      if (root) {
-        root.setAttribute("aria-busy", "false");
-        if (message) root.replaceChildren(node("p", message, "notice"));
-        else root.replaceChildren();
+      if (k === "camera") {
+        clearCameraGridDom(message);
+      } else {
+        const root = byId(k);
+        if (root) {
+          root.setAttribute("aria-busy", "false");
+          if (message) root.replaceChildren(node("p", message, "notice"));
+          else root.replaceChildren();
+        }
       }
     }
     updatedEl.textContent = "";
@@ -277,7 +375,7 @@
 
   function sendPing() {
     if (!ws || ws.readyState !== WebSocket.OPEN || !wsConnected || pageClosing || authStopped) return;
-    if (pongTimer !== null) return; // already waiting for pong
+    if (pongTimer !== null) return;
     lastPingAt = performance.now();
     const ok = sendCommand({version: 1, type: "PING", requestId: nextRequestId()});
     if (!ok) {
@@ -344,7 +442,6 @@
 
     sock.addEventListener("open", () => {
       if (sock !== ws) return;
-      // Per 7F.3A contract: wait for CONNECTED message from server before subscribing.
     });
 
     sock.addEventListener("message", event => {
@@ -355,7 +452,6 @@
 
     sock.addEventListener("error", () => {
       if (sock !== ws) return;
-      // onclose will always follow and coordinate reconnect/fallback.
     });
 
     sock.addEventListener("close", event => {
@@ -411,35 +507,31 @@
         clearMonitoringPanels("Không tìm thấy đề trong phạm vi giảng dạy.");
         return;
       }
-      // 200, 5xx, or non-JSON 404 during webapp reload: session is still alive -> reconnect.
       scheduleReconnect();
     } catch (_) {
-      // Network error (Tomcat restarting / offline): stay in reconnect backoff.
       if (gen === selectionGen && !pageClosing && !authStopped) scheduleReconnect();
     }
   }
 
   function handleSocketLoss(code, wasConnectedBefore) {
     markAllStale();
-    // Ensure REST fallback loads if WS failed before initial sync.
     ensureInitialRestLoaded();
     if (!activeExamId || pageClosing || authStopped) return;
 
     if (code === 1008) {
-      // 1008 may be auth/role/ownership revocation OR Tomcat webapp reload / rate limit.
       wsState = "RECONNECTING";
       updateStatusUi();
       probeAuthOnPolicyClose(selectionGen);
       return;
     }
     if (code === 1013) {
-      // Server overflow / slow client: reconnect and resync cleanly.
       scheduleReconnect();
       return;
     }
     if (!wasConnectedBefore && !everConnected) {
       unavailFailures += 1;
-      const restHealthy = panels.every(k => panelState[k].synced && !panelState[k].error);
+      const watched = activePanels();
+      const restHealthy = watched.every(k => panelState[k].synced && !panelState[k].error);
       if (restHealthy && navigator.onLine && unavailFailures >= MAX_UNAVAIL_FAILURES) {
         wsState = "UNAVAILABLE";
         updateStatusUi();
@@ -454,7 +546,7 @@
     try {
       msg = JSON.parse(raw);
     } catch (_) {
-      return; // Ignore malformed JSON safely.
+      return;
     }
     if (typeof msg !== "object" || msg === null || Array.isArray(msg)) return;
     if (msg.version !== 1 || typeof msg.type !== "string") return;
@@ -485,7 +577,6 @@
         const matchedPending = pendingSubscribe && pendingSubscribe.requestId === msg.requestId;
         if (matchedPending) pendingSubscribe = null;
         if (msg.examId !== activeExamId) {
-          // User already switched to another exam while this ACK was in flight.
           subscribedExamId = msg.examId;
           if (activeExamId > 0) sendSubscribe(activeExamId);
           else sendUnsubscribe(msg.examId);
@@ -495,9 +586,9 @@
         wsState = "SUBSCRIBED";
         reconnectAttempt = 0;
         clearInitialFallback();
-        // Always perform a full REST resync after SUBSCRIBED (initial, switch, or reconnect).
-        const silent = panels.every(k => panelState[k].hasContent);
-        syncAllPanels({silent, fromSubscription: true});
+        const watched = activePanels();
+        const silent = watched.every(k => panelState[k].hasContent);
+        syncActivePanels({silent, fromSubscription: true});
         updateStatusUi();
         break;
       }
@@ -521,7 +612,6 @@
           const deniedExam = pendingSubscribe.examId;
           pendingSubscribe = null;
           if (code === "ACCESS_DENIED" && deniedExam === activeExamId) {
-            // 7F.3A keeps previous subscription on server if new subscribe fails -> unsubscribe old exam.
             if (subscribedExamId > 0 && subscribedExamId !== deniedExam) {
               sendUnsubscribe(subscribedExamId);
             }
@@ -538,25 +628,36 @@
   }
 
   function handleBusinessHint(msg) {
-    // Validate required business hint fields per 7F.3B contract.
     if (typeof msg.eventId !== "string" || msg.eventId.length === 0 || msg.eventId.length > 64) return;
     if (!Number.isSafeInteger(msg.examId) || msg.examId < 1) return;
     if (msg.attemptId !== null && (!Number.isSafeInteger(msg.attemptId) || msg.attemptId < 1)) return;
     if (typeof msg.serverTimeUtc !== "string" || msg.serverTimeUtc.length === 0) return;
 
-    // Enforce active subscription scope strictly.
     if (msg.examId !== activeExamId || msg.examId !== subscribedExamId) return;
-
-    // Deduplicate by eventId with bounded memory.
     if (!rememberEventId(msg.eventId)) return;
+
+    if (msg.attemptId && (msg.type === "PROCTORING_EVENT_CREATED" || msg.type === "CONNECTION_STATUS_CHANGED" || msg.type === "HEARTBEAT_UPDATED")) {
+      const prevOutcome = window.liveCamera?.getOutcome(msg.attemptId);
+      if (prevOutcome?.state === "unavailable") {
+        window.liveCamera.clearOutcome(msg.attemptId);
+      }
+    }
 
     const resolver = Object.prototype.hasOwnProperty.call(HINT_TARGETS, msg.type)
       ? HINT_TARGETS[msg.type]
       : null;
-    // If unknown hint type with valid schema & examId, fallback to syncing all panels safely.
-    const targets = resolver ? resolver() : panels;
+    const baseTargets = resolver ? resolver() : corePanels;
     const urgent = URGENT_HINTS.has(msg.type);
-    scheduleRefresh(targets, urgent);
+
+    if (activeTab === "camera") {
+      for (const k of baseTargets) {
+        if (k !== "summary" && panelState[k].hasContent) panelState[k].stale = true;
+      }
+      scheduleRefresh(["summary", "camera"], urgent);
+    } else {
+      if (panelState.camera.hasContent) panelState.camera.stale = true;
+      scheduleRefresh(baseTargets, urgent);
+    }
   }
 
   function scheduleRefresh(targets, urgent) {
@@ -568,7 +669,7 @@
     }
     const now = performance.now();
     if (firstDirtyAt === 0) firstDirtyAt = now;
-    const anyUrgent = panels.some(k => panelState[k].dirty && panelState[k].urgent);
+    const anyUrgent = allPanels.some(k => panelState[k].dirty && panelState[k].urgent);
     const desiredDelay = anyUrgent ? DEBOUNCE_URGENT_MS : DEBOUNCE_NORMAL_MS;
     const remainingCap = Math.max(0, MAX_WAIT_MS - (now - firstDirtyAt));
     const delay = Math.min(desiredDelay, remainingCap);
@@ -580,10 +681,10 @@
     flushTimer = null;
     firstDirtyAt = 0;
     if (!activeExamId || authStopped || pageClosing) return;
-    for (const key of panels) {
+    for (const key of activePanels()) {
       const st = panelState[key];
       if (!st.dirty) continue;
-      if (st.inFlight) continue; // Keep dirty=true; load()'s finally block will re-schedule after completion.
+      if (st.inFlight) continue;
       st.dirty = false;
       st.urgent = false;
       load(key, {silent: st.hasContent, abortExisting: false});
@@ -611,11 +712,50 @@
     if (opt && hasPublicFlag) {
       opt.dataset.public = String(isPublic);
     }
+    const hasLiveFlag = typeof data.liveCameraEnabled === "boolean" || data.liveCameraEnabled === 0 || data.liveCameraEnabled === 1;
+    if (hasLiveFlag) {
+      const prevLive = examLiveEnabled;
+      examLiveEnabled = Boolean(data.liveCameraEnabled);
+      if (opt) opt.dataset.live = String(examLiveEnabled);
+      if (prevLive && !examLiveEnabled) {
+        closeSpotlight();
+        window.liveCamera?.stopAll("unavailable");
+      }
+    }
+    if (Number.isFinite(data.readyCameraCount)) {
+      readyCameraCount = data.readyCameraCount;
+    }
+    updateCameraCountersUi();
+    refreshVisibleCameraCardStates();
+
     if (isPublic) {
       root.append(node("p", "Đề công khai: số sinh viên đủ điều kiện được xác định tại thời điểm truy vấn."));
     }
     lastSyncUtc = data.generatedAtUtc;
-    updatedEl.textContent = "Tổng quan cập nhật lúc " + utc(data.generatedAtUtc);
+    updatedEl.textContent = "Tổng quan cập nhật lúc " + vietnamTime(data.generatedAtUtc);
+  }
+
+  function openStudentInCameraTab(item) {
+    if (!item || !item.attemptId || !activeExamId) return;
+    if (cameraFilters) {
+      const hasNarrowFilter = cameraFilters.elements.q.value
+        || cameraFilters.elements.status.value
+        || cameraFilters.elements.connection.value
+        || cameraFilters.elements.camera.value;
+      if (hasNarrowFilter && !cameraItemsByAttempt.has(Number(item.attemptId))) {
+        cameraFilters.reset();
+        pages.camera = 1;
+        panelState.camera.stale = true;
+      }
+    }
+    if (activeTab !== "camera") {
+      setTab("camera");
+    }
+    window.liveCamera?.watch({
+      exam: activeExamId,
+      attempt: item.attemptId,
+      name: item.fullName
+    });
   }
 
   function studentRow(p, openDetails) {
@@ -631,20 +771,22 @@
     if (!p.autoEnforcementEnabled) warning.append(node("small", p.warningThreshold == null ? "Không có ngưỡng tổng · chế độ cũ hoặc chưa cấu hình" : "Tự động kết thúc đang tắt"));
     const conn = node("div");
     conn.append(badge(p.connectionStatus, connections));
-    const webcamStates={OFF:"Không áp dụng",NOT_STARTED:"Chưa bật",UNKNOWN:"Chưa xác định",
-      CAMERA_READY:"Đã báo camera sẵn sàng",CAMERA_INTERRUPTED:"Camera gián đoạn",AI_UNAVAILABLE:"AI không khả dụng"};
-    conn.append(node("small","Webcam · "+(webcamStates[p.webcamState] || webcamStates.UNKNOWN)));
-    if(p.webcamReportedAt)conn.append(node("small","Báo cáo lúc "+utc(p.webcamReportedAt)));
-    if(p.faceEventCount)conn.append(node("small",p.faceEventCount+" tín hiệu AI · "+utc(p.latestFaceAt)));
+    const webcamStates = {OFF:"Không áp dụng", NOT_STARTED:"Chưa bật", UNKNOWN:"Chưa xác định",
+      CAMERA_READY:"Đã báo camera sẵn sàng", CAMERA_INTERRUPTED:"Camera gián đoạn", AI_UNAVAILABLE:"AI không khả dụng"};
+    conn.append(node("small", "Webcam · " + (webcamStates[p.webcamState] || webcamStates.UNKNOWN)));
+    if (p.webcamReportedAt) conn.append(node("small", "Báo cáo lúc " + vietnamTime(p.webcamReportedAt)));
+    if (p.faceEventCount) conn.append(node("small", p.faceEventCount + " tín hiệu AI · " + vietnamTime(p.latestFaceAt)));
     if (p.lastHeartbeatAt && p.connectionStatus !== "NOT_APPLICABLE") {
-      conn.append(node("small", utc(p.lastHeartbeatAt)));
+      conn.append(node("small", vietnamTime(p.lastHeartbeatAt)));
     }
     const actions = node("div");
     actions.append(review(p.attemptId));
-    if (p.attemptStatus === "IN_PROGRESS" && exam.selectedOptions[0]?.dataset.live === "true") {
+    if (p.attemptStatus === "IN_PROGRESS" && examLiveEnabled) {
       const watch = document.createElement("button");
-      watch.type = "button"; watch.textContent = "Xem camera";
-      watch.onclick = () => window.dispatchEvent(new CustomEvent("live:watch", {detail:{attempt:p.attemptId, exam:exam.value, name:p.fullName}}));
+      watch.type = "button";
+      watch.className = "btn participant-watch-btn";
+      watch.textContent = "Xem camera";
+      watch.onclick = () => openStudentInCameraTab(p);
       actions.append(watch);
     }
     if (p.attemptStatus === "FORCED_SUBMITTED") {
@@ -653,7 +795,7 @@
       if (openDetails.has(String(p.attemptId))) more.open = true;
       more.append(node("summary", "Chi tiết điểm"),
         node("p", "Điểm gốc: " + (p.rawScore ?? "—") + " · Điểm trừ: " + (p.penaltyScore ?? "—") + " · Điểm cuối: " + (p.finalScore ?? "—")),
-        node("p", (p.forcedSubmissionReason ?? "—") + " · " + utc(p.forcedSubmittedAt)));
+        node("p", (p.forcedSubmissionReason ?? "—") + " · " + vietnamTime(p.forcedSubmittedAt)));
       actions.append(more);
     } else if ((p.attemptStatus === "SUBMITTED" || p.attemptStatus === "AUTO_SUBMITTED") && p.finalScore != null) {
       const more = node("details");
@@ -663,12 +805,12 @@
         node("p", "Điểm gốc: " + (p.rawScore ?? "—") + " · Điểm trừ: " + (p.penaltyScore ?? "—") + " · Điểm cuối: " + (p.finalScore ?? "—")));
       actions.append(more);
     }
-    return [student, "Lượt " + p.attemptNumber, badge(p.attemptStatus, states), utc(p.startedAt), progress, warning, conn, p.concurrentSessionDetected ? p.activeSessionCount + " · Nhiều phiên" : p.activeSessionCount, actions];
+    return [student, "Lượt " + p.attemptNumber, badge(p.attemptStatus, states), vietnamTime(p.startedAt), progress, warning, conn, p.concurrentSessionDetected ? p.activeSessionCount + " · Nhiều phiên" : p.activeSessionCount, actions];
   }
 
   function eventRow(e) {
     const warning = e.warningId ? "#" + e.warningId + (e.triggeredForcedSubmission ? " · Kích hoạt buộc nộp" : "") : "—";
-    return [utc(e.serverAcceptedAt), e.studentName, "#" + e.attemptId, e.eventType, e.source ?? "—", e.severity, warning, e.reviewStatus ?? "Chưa xem xét", review(e.attemptId, e.eventId)];
+    return [vietnamTime(e.serverAcceptedAt), e.studentName, "#" + e.attemptId, e.eventType, e.source ?? "—", e.severity, warning, e.reviewStatus ?? "Chưa xem xét", review(e.attemptId, e.eventId)];
   }
 
   function list(key, data, root, openDetails) {
@@ -703,6 +845,496 @@
     root.append(pager);
   }
 
+  /* ---------- Multi-Camera Card Creation & Non-Disruptive Reconciliation ---------- */
+
+  function computeViewerState(item) {
+    const attemptId = item.attemptId ? Number(item.attemptId) : 0;
+    const session = attemptId ? window.liveCamera?.getSession(attemptId) : null;
+    if (session) {
+      if (session.state === "watching" && session.stream) {
+        return {
+          state: "watching",
+          badge: "Đang xem",
+          overlay: "",
+          primaryLabel: "Dừng xem",
+          primaryMode: "stop",
+          primaryDisabled: false,
+          canEnlarge: true
+        };
+      }
+      return {
+        state: "connecting",
+        badge: "Đang kết nối",
+        overlay: "Đang thiết lập kết nối video trực tiếp…",
+        primaryLabel: "Dừng xem",
+        primaryMode: "stop",
+        primaryDisabled: false,
+        canEnlarge: false
+      };
+    }
+
+    if (!examLiveEnabled) {
+      return {
+        state: "unavailable",
+        badge: "Camera không khả dụng",
+        overlay: "Đề thi chưa bật chính sách xem camera trực tiếp.",
+        primaryLabel: "Xem camera",
+        primaryMode: "none",
+        primaryDisabled: true,
+        canEnlarge: false
+      };
+    }
+
+    if (!attemptId || item.attemptStatus !== "IN_PROGRESS") {
+      return {
+        state: "unavailable",
+        badge: "Camera không khả dụng",
+        overlay: item.attemptStatus === "NOT_STARTED"
+          ? "Sinh viên chưa bắt đầu làm bài."
+          : "Lượt thi đã kết thúc (" + (states[item.attemptStatus] ?? item.attemptStatus) + ").",
+        primaryLabel: "Xem camera",
+        primaryMode: "none",
+        primaryDisabled: true,
+        canEnlarge: false
+      };
+    }
+
+    if (item.connectionStatus === "DISCONNECTED") {
+      return {
+        state: "unavailable",
+        badge: "Camera không khả dụng",
+        overlay: "Sinh viên đang mất kết nối với phòng thi.",
+        primaryLabel: "Xem camera",
+        primaryMode: "none",
+        primaryDisabled: true,
+        canEnlarge: false
+      };
+    }
+
+    if (item.webcamState === "OFF" || item.webcamState === "NOT_STARTED" || item.webcamState === "CAMERA_INTERRUPTED") {
+      return {
+        state: "unavailable",
+        badge: "Camera không khả dụng",
+        overlay: item.webcamState === "CAMERA_INTERRUPTED"
+          ? "Camera phía sinh viên đang bị gián đoạn."
+          : "Sinh viên chưa bật camera.",
+        primaryLabel: "Xem camera",
+        primaryMode: "none",
+        primaryDisabled: true,
+        canEnlarge: false
+      };
+    }
+
+    const full = liveStreamCount() >= liveMaxStreams();
+    const outcome = window.liveCamera?.getOutcome(attemptId);
+    if (outcome) {
+      const badgeMap = {
+        disconnected: "Mất kết nối",
+        unavailable: "Camera không khả dụng",
+        error: "Lỗi"
+      };
+      return {
+        state: outcome.state,
+        badge: badgeMap[outcome.state] || "Lỗi",
+        overlay: full && outcome.state !== "error"
+          ? "Đã mở tối đa 4/4 camera. Hãy dừng một luồng để xem lại."
+          : outcome.message,
+        primaryLabel: "Xem lại",
+        primaryMode: "watch",
+        primaryDisabled: full,
+        canEnlarge: false
+      };
+    }
+
+    return {
+      state: "idle",
+      badge: "Chưa xem",
+      overlay: full
+        ? "Đã mở tối đa 4/4 camera. Hãy dừng một luồng trước khi mở thêm."
+        : "Nhấn Xem camera để mở luồng trực tiếp theo yêu cầu.",
+      primaryLabel: "Xem camera",
+      primaryMode: "watch",
+      primaryDisabled: full,
+      canEnlarge: false
+    };
+  }
+
+  function createCameraCard(cardKey) {
+    const el = node("article", null, "camera-card");
+    el.dataset.cardKey = cardKey;
+
+    const stage = node("div", null, "camera-stage");
+    const badgesWrap = node("div", null, "camera-stage-badges");
+    const viewerBadge = node("span", "Chưa xem", "camera-viewer-badge is-idle");
+    const aiPill = node("span", "", "camera-ai-pill");
+    aiPill.hidden = true;
+    badgesWrap.append(viewerBadge, aiPill);
+
+    const video = document.createElement("video");
+    video.autoplay = true;
+    video.muted = true;
+    video.playsInline = true;
+
+    const overlay = node("div", "", "camera-stage-overlay");
+    stage.append(badgesWrap, video, overlay);
+
+    const body = node("div", null, "camera-card-body");
+    const top = node("div", null, "camera-card-top");
+    const info = node("div", null, "camera-student-info");
+    const nameEl = node("h3", "", "camera-student-name");
+    const codeEl = node("p", "", "camera-student-code");
+    info.append(nameEl, codeEl);
+    const statusBadge = node("span", "", "badge badge-neutral");
+    top.append(info, statusBadge);
+
+    const meta = node("dl", null, "camera-meta-list");
+    const mkRow = label => {
+      const row = node("div", null, "camera-meta-row");
+      const dt = node("dt", label);
+      const dd = node("dd", "—");
+      row.append(dt, dd);
+      meta.append(row);
+      return dd;
+    };
+    const camVal = mkRow("Camera");
+    const connVal = mkRow("Kết nối");
+    const aiVal = mkRow("Bất thường AI");
+
+    const actions = node("div", null, "camera-card-actions");
+    const btnPrimary = node("button", "Xem camera", "btn btn-primary");
+    btnPrimary.type = "button";
+    const btnEnlarge = node("button", "Phóng lớn", "btn");
+    btnEnlarge.type = "button";
+    btnEnlarge.hidden = true;
+    const reviewWrap = node("span", null, "camera-review-link");
+    actions.append(btnPrimary, btnEnlarge, reviewWrap);
+
+    body.append(top, meta, actions);
+    el.append(stage, body);
+
+    const rec = {
+      el, stage, video, overlay, viewerBadge, aiPill,
+      nameEl, codeEl, statusBadge, camVal, connVal, aiVal,
+      btnPrimary, btnEnlarge, reviewWrap, reviewAttemptId: 0, item: null, mode: "none"
+    };
+
+    btnPrimary.addEventListener("click", () => {
+      const p = rec.item;
+      if (!p || !p.attemptId) return;
+      if (rec.mode === "stop") {
+        if (spotlightAttemptId === Number(p.attemptId)) closeSpotlight();
+        window.liveCamera?.stop(p.attemptId, "user-stop");
+      } else if (rec.mode === "watch") {
+        window.liveCamera?.watch({exam: activeExamId, attempt: p.attemptId, name: p.fullName});
+      }
+    });
+
+    btnEnlarge.addEventListener("click", () => {
+      if (rec.item?.attemptId) openSpotlight(rec.item.attemptId);
+    });
+
+    return rec;
+  }
+
+  function applyViewerStateToCard(rec) {
+    const item = rec.item;
+    if (!item) return;
+    const view = computeViewerState(item);
+    const session = item.attemptId ? window.liveCamera?.getSession(item.attemptId) : null;
+
+    rec.mode = view.primaryMode;
+    rec.el.classList.toggle("is-watching", view.state === "watching");
+    rec.stage.classList.toggle("is-live", view.state === "watching");
+
+    const badgeCls = "camera-viewer-badge is-" + view.state;
+    if (rec.viewerBadge.className !== badgeCls) rec.viewerBadge.className = badgeCls;
+    if (rec.viewerBadge.textContent !== view.badge) rec.viewerBadge.textContent = view.badge;
+    if (rec.overlay.textContent !== view.overlay) rec.overlay.textContent = view.overlay;
+
+    const btnCls = view.primaryMode === "stop" ? "btn" : "btn btn-primary";
+    if (rec.btnPrimary.className !== btnCls) rec.btnPrimary.className = btnCls;
+    if (rec.btnPrimary.textContent !== view.primaryLabel) rec.btnPrimary.textContent = view.primaryLabel;
+    if (rec.btnPrimary.disabled !== view.primaryDisabled) rec.btnPrimary.disabled = view.primaryDisabled;
+
+    const hideEnlarge = !view.canEnlarge;
+    if (rec.btnEnlarge.hidden !== hideEnlarge) rec.btnEnlarge.hidden = hideEnlarge;
+    if (rec.btnEnlarge.disabled !== hideEnlarge) rec.btnEnlarge.disabled = hideEnlarge;
+
+    if (view.state === "watching" && session?.stream) {
+      if (rec.video.srcObject !== session.stream) {
+        rec.video.srcObject = session.stream;
+        rec.video.play().catch(() => {});
+      }
+    } else if (rec.video.srcObject !== null) {
+      rec.video.srcObject = null;
+    }
+  }
+
+  function updateCameraCard(rec, item) {
+    rec.item = item;
+    rec.el.dataset.attemptId = item.attemptId ? String(item.attemptId) : "";
+    const faceCount = Number(item.faceEventCount) || 0;
+    rec.el.classList.toggle("has-ai-alert", faceCount > 0);
+
+    if (faceCount > 0) {
+      const pillText = faceCount + " bất thường AI";
+      if (rec.aiPill.textContent !== pillText) rec.aiPill.textContent = pillText;
+      rec.aiPill.hidden = false;
+    } else {
+      rec.aiPill.hidden = true;
+    }
+
+    if (rec.nameEl.textContent !== item.fullName) rec.nameEl.textContent = item.fullName;
+    const codeText = "MSSV: " + (item.studentCode || "—") + (item.attemptNumber ? " · Lượt " + item.attemptNumber : "");
+    if (rec.codeEl.textContent !== codeText) rec.codeEl.textContent = codeText;
+
+    const stText = states[item.attemptStatus] ?? item.attemptStatus;
+    const stCls = "badge badge-" + badgeColor(item.attemptStatus);
+    if (rec.statusBadge.textContent !== stText) rec.statusBadge.textContent = stText;
+    if (rec.statusBadge.className !== stCls) rec.statusBadge.className = stCls;
+
+    const camText = webcamLabels[item.webcamState] || webcamLabels.UNKNOWN;
+    const camCls = item.webcamState === "CAMERA_READY"
+      ? "is-ok"
+      : (item.webcamState === "CAMERA_INTERRUPTED" || item.webcamState === "AI_UNAVAILABLE" ? "is-warn" : "");
+    if (rec.camVal.textContent !== camText) rec.camVal.textContent = camText;
+    if (rec.camVal.className !== camCls) rec.camVal.className = camCls;
+
+    const connBase = connections[item.connectionStatus] ?? item.connectionStatus;
+    const connText = item.concurrentSessionDetected
+      ? connBase + " (" + item.activeSessionCount + " phiên)"
+      : connBase;
+    const connCls = item.connectionStatus === "CONNECTED" && !item.concurrentSessionDetected
+      ? "is-ok"
+      : (item.connectionStatus === "DISCONNECTED" || item.concurrentSessionDetected ? "is-alert" : "");
+    if (rec.connVal.textContent !== connText) rec.connVal.textContent = connText;
+    if (rec.connVal.className !== connCls) rec.connVal.className = connCls;
+
+    let aiText = "0 sự kiện AI";
+    if (faceCount > 0) {
+      const latestAiLabel = aiEventLabels[item.latestEventType] ? " (" + aiEventLabels[item.latestEventType] + ")" : "";
+      aiText = faceCount + " sự kiện AI" + latestAiLabel + (item.latestFaceAt ? " · " + vietnamTime(item.latestFaceAt, true) : "");
+    } else if (item.warningCount > 0) {
+      aiText = "0 AI · " + item.warningCount + " cảnh báo";
+    }
+    const aiCls = faceCount > 0 ? "is-alert" : "";
+    if (rec.aiVal.textContent !== aiText) rec.aiVal.textContent = aiText;
+    if (rec.aiVal.className !== aiCls) rec.aiVal.className = aiCls;
+
+    const nextAttempt = item.attemptId ? Number(item.attemptId) : 0;
+    if (rec.reviewAttemptId !== nextAttempt) {
+      rec.reviewAttemptId = nextAttempt;
+      rec.reviewWrap.replaceChildren();
+      if (nextAttempt > 0) rec.reviewWrap.append(review(nextAttempt));
+    }
+
+    applyViewerStateToCard(rec);
+  }
+
+  function refreshVisibleCameraCardStates() {
+    for (const rec of cameraCards.values()) {
+      applyViewerStateToCard(rec);
+    }
+    syncSpotlightUi();
+  }
+
+  function renderCameraPanel(data) {
+    if (!Array.isArray(data.items) || data.page !== pages.camera || typeof data.hasMore !== "boolean") {
+      throw Error("Dữ liệu lưới camera không hợp lệ.");
+    }
+
+    cameraItemsByAttempt.clear();
+    for (const item of data.items) {
+      if (item.attemptId) cameraItemsByAttempt.set(Number(item.attemptId), item);
+    }
+
+    // Release any stream whose student left the current page or whose attempt is no longer IN_PROGRESS.
+    if (window.liveCamera) {
+      for (const activeAttemptId of window.liveCamera.activeIds()) {
+        const currentItem = cameraItemsByAttempt.get(activeAttemptId);
+        if (!currentItem) {
+          if (spotlightAttemptId === activeAttemptId) closeSpotlight();
+          window.liveCamera.stop(activeAttemptId, "off-page");
+        } else if (!examLiveEnabled || currentItem.attemptStatus !== "IN_PROGRESS" || currentItem.connectionStatus === "DISCONNECTED") {
+          if (spotlightAttemptId === activeAttemptId) closeSpotlight();
+          window.liveCamera.stop(activeAttemptId, "unavailable");
+        }
+      }
+    }
+
+    if (data.items.length === 0) {
+      for (const rec of cameraCards.values()) {
+        if (rec.video.srcObject) rec.video.srcObject = null;
+      }
+      cameraCards.clear();
+      liveView.replaceChildren(node("p", "Không có sinh viên phù hợp bộ lọc hiện tại.", "notice"));
+    } else {
+      // Remove any non-card placeholder nodes inside #live-view without touching existing cards.
+      for (const child of [...liveView.children]) {
+        if (!child.classList.contains("camera-card")) child.remove();
+      }
+      const nextKeys = new Set();
+      for (const item of data.items) {
+        const key = item.attemptId ? "a-" + item.attemptId : "s-" + item.studentId;
+        nextKeys.add(key);
+      }
+      for (const [key, rec] of cameraCards.entries()) {
+        if (!nextKeys.has(key)) {
+          if (rec.video.srcObject) rec.video.srcObject = null;
+          rec.el.remove();
+          cameraCards.delete(key);
+        }
+      }
+      data.items.forEach((item, index) => {
+        const key = item.attemptId ? "a-" + item.attemptId : "s-" + item.studentId;
+        let rec = cameraCards.get(key);
+        if (!rec) {
+          rec = createCameraCard(key);
+          cameraCards.set(key, rec);
+        }
+        updateCameraCard(rec, item);
+        const currentAtPos = liveView.children[index];
+        if (currentAtPos !== rec.el) {
+          liveView.insertBefore(rec.el, currentAtPos || null);
+          if (rec.video.srcObject && rec.video.paused) {
+            rec.video.play().catch(() => {});
+          }
+        }
+      });
+    }
+
+    if (cameraPager) {
+      const turn = delta => {
+        closeSpotlight();
+        window.liveCamera?.stopAll("page-change");
+        pages.camera += delta;
+        load("camera", {silent: false, abortExisting: true});
+      };
+      cameraPager.replaceChildren(
+        button("Trang trước", () => turn(-1), data.page <= 1),
+        node("span", "Trang " + data.page + " · " + data.items.length + " sinh viên"),
+        button("Trang sau", () => turn(1), !data.hasMore)
+      );
+    }
+
+    syncSpotlightUi();
+  }
+
+  /* ---------- Enlarge / Spotlight Modal (Shares Existing MediaStream, 0 New Peers) ---------- */
+
+  function syncSpotlightUi() {
+    if (!spotlightAttemptId || !spotlightDialog?.open) return;
+    const item = cameraItemsByAttempt.get(spotlightAttemptId);
+    const session = window.liveCamera?.getSession(spotlightAttemptId);
+    if (!item) {
+      closeSpotlight();
+      return;
+    }
+    const view = computeViewerState(item);
+    spotlightTitle.textContent = item.fullName + (item.studentCode ? " · " + item.studentCode : "");
+    const faceCount = Number(item.faceEventCount) || 0;
+    spotlightMeta.textContent = (states[item.attemptStatus] ?? item.attemptStatus)
+      + " · " + (webcamLabels[item.webcamState] || webcamLabels.UNKNOWN)
+      + " · " + faceCount + " bất thường AI";
+    spotlightState.textContent = view.badge;
+    spotlightState.className = "camera-viewer-badge is-" + view.state;
+
+    if (session?.state === "watching" && session.stream) {
+      if (spotlightVideo.srcObject !== session.stream) {
+        spotlightVideo.srcObject = session.stream;
+        spotlightVideo.play().catch(() => {});
+      }
+      spotlightPlaceholder.hidden = true;
+    } else {
+      spotlightVideo.srcObject = null;
+      spotlightPlaceholder.textContent = view.overlay || "Luồng camera đã kết thúc.";
+      spotlightPlaceholder.hidden = false;
+    }
+  }
+
+  function openSpotlight(attemptId) {
+    const id = Number(attemptId);
+    const session = window.liveCamera?.getSession(id);
+    if (!session || session.state !== "watching" || !session.stream || !spotlightDialog) return;
+    spotlightAttemptId = id;
+    spotlightVideo.srcObject = session.stream;
+    spotlightVideo.play().catch(() => {});
+    spotlightPlaceholder.hidden = true;
+    if (!spotlightDialog.open) spotlightDialog.showModal();
+    syncSpotlightUi();
+  }
+
+  function closeSpotlight() {
+    spotlightAttemptId = 0;
+    if (spotlightVideo) spotlightVideo.srcObject = null;
+    if (spotlightDialog?.open) spotlightDialog.close();
+  }
+
+  if (spotlightDialog) {
+    spotlightCloseBtn?.addEventListener("click", closeSpotlight);
+    spotlightStopBtn?.addEventListener("click", () => {
+      const id = spotlightAttemptId;
+      closeSpotlight();
+      if (id) window.liveCamera?.stop(id, "user-stop");
+    });
+    spotlightDialog.addEventListener("close", () => {
+      spotlightAttemptId = 0;
+      if (spotlightVideo) spotlightVideo.srcObject = null;
+    });
+    spotlightDialog.addEventListener("click", event => {
+      if (event.target === spotlightDialog) closeSpotlight();
+    });
+  }
+
+  window.liveCamera?.onChange(() => {
+    updateCameraCountersUi();
+    refreshVisibleCameraCardStates();
+  });
+
+  /* ---------- Tab Navigation ---------- */
+
+  function setTab(nextTab) {
+    if (nextTab !== "overview" && nextTab !== "camera") return;
+    if (activeTab === nextTab) return;
+    const prevTab = activeTab;
+    activeTab = nextTab;
+
+    const isCamera = activeTab === "camera";
+    tabBtnOverview.classList.toggle("is-active", !isCamera);
+    tabBtnOverview.setAttribute("aria-selected", String(!isCamera));
+    tabOverview.hidden = isCamera;
+
+    tabBtnCamera.classList.toggle("is-active", isCamera);
+    tabBtnCamera.setAttribute("aria-selected", String(isCamera));
+    tabCamera.hidden = !isCamera;
+
+    if (prevTab === "camera" && !isCamera) {
+      closeSpotlight();
+      window.liveCamera?.stopAll("leave-tab");
+    }
+
+    updateCameraCountersUi();
+    if (!activeExamId || authStopped || pageClosing) {
+      updateStatusUi();
+      return;
+    }
+
+    for (const k of activePanels()) {
+      const st = panelState[k];
+      if ((!st.synced || st.stale || st.dirty) && !st.inFlight) {
+        st.dirty = false;
+        st.urgent = false;
+        load(k, {silent: st.hasContent, abortExisting: false});
+      }
+    }
+    updateStatusUi();
+  }
+
+  tabBtnOverview?.addEventListener("click", () => setTab("overview"));
+  tabBtnCamera?.addEventListener("click", () => setTab("camera"));
+
+  /* ---------- REST Snapshot Loader ---------- */
+
   async function load(key, options = {}) {
     const {silent = false, abortExisting = true} = options;
     if (!activeExamId || authStopped || pageClosing) return;
@@ -718,23 +1350,32 @@
     const mySelectionGen = selectionGen;
     const myExamId = activeExamId;
     const myReqGen = ++st.reqGen;
-    const root = byId(key);
+    const root = panelRoot(key);
 
     if (!silent) {
       if (key === "summary") updatedEl.textContent = "";
-      root.replaceChildren(node("p", "Đang tải…"));
-      root.setAttribute("aria-busy", "true");
+      if (key === "camera") {
+        if (!st.hasContent) liveView.replaceChildren(node("p", "Đang tải danh sách camera…", "notice"));
+        liveView.setAttribute("aria-busy", "true");
+      } else {
+        root.replaceChildren(node("p", "Đang tải…"));
+        root.setAttribute("aria-busy", "true");
+      }
     }
 
+    const endpointKey = key === "camera" ? "participants" : key;
     const params = new URLSearchParams({examId: String(myExamId)});
-    if (key !== "summary") {
+    if (key === "camera") {
+      for (const [k, v] of new FormData(cameraFilters)) if (v) params.set(k, v);
+      params.set("page", String(pages.camera));
+    } else if (key !== "summary") {
       for (const [k, v] of new FormData(filters)) if (v) params.set(k, v);
       params.set("page", String(pages[key]));
     }
 
     let stepBackPage = false;
     try {
-      const response = await fetch(base + "dashboard/" + key + "?" + params, {signal: controller.signal, cache: "no-store"});
+      const response = await fetch(base + "dashboard/" + endpointKey + "?" + params, {signal: controller.signal, cache: "no-store"});
       if (controller.signal.aborted || mySelectionGen !== selectionGen || myReqGen !== st.reqGen) return;
       if (response.redirected && new URL(response.url).pathname.endsWith("/login")) {
         stopRealtime("EXPIRED", "Phiên đăng nhập đã hết hạn.", response.url);
@@ -760,29 +1401,32 @@
       const data = await response.json();
       if (controller.signal.aborted || mySelectionGen !== selectionGen || myReqGen !== st.reqGen) return;
 
-      // If current page became empty due to live changes, step back to nearest valid page.
       if (key !== "summary" && Array.isArray(data.items) && data.items.length === 0 && data.page > 1 && pages[key] === data.page) {
         pages[key] = data.page - 1;
         stepBackPage = true;
         return;
       }
 
-      const openDetails = new Set();
-      let prevScrollLeft = 0;
-      if (key === "participants") {
-        root.querySelectorAll("details[open][data-attempt-id]").forEach(d => openDetails.add(d.dataset.attemptId));
-      }
-      const prevScrollEl = root.querySelector(".scroll");
-      if (prevScrollEl) prevScrollLeft = prevScrollEl.scrollLeft;
+      if (key === "camera") {
+        renderCameraPanel(data);
+      } else {
+        const openDetails = new Set();
+        let prevScrollLeft = 0;
+        if (key === "participants") {
+          root.querySelectorAll("details[open][data-attempt-id]").forEach(d => openDetails.add(d.dataset.attemptId));
+        }
+        const prevScrollEl = root.querySelector(".scroll");
+        if (prevScrollEl) prevScrollLeft = prevScrollEl.scrollLeft;
 
-      const fragment = document.createDocumentFragment();
-      if (key === "summary") summary(data, fragment);
-      else list(key, data, fragment, openDetails);
-      root.replaceChildren(fragment);
+        const fragment = document.createDocumentFragment();
+        if (key === "summary") summary(data, fragment);
+        else list(key, data, fragment, openDetails);
+        root.replaceChildren(fragment);
 
-      if (prevScrollLeft > 0) {
-        const nextScrollEl = root.querySelector(".scroll");
-        if (nextScrollEl) nextScrollEl.scrollLeft = prevScrollLeft;
+        if (prevScrollLeft > 0) {
+          const nextScrollEl = root.querySelector(".scroll");
+          if (nextScrollEl) nextScrollEl.scrollLeft = prevScrollLeft;
+        }
       }
 
       st.synced = true;
@@ -799,6 +1443,9 @@
       st.error = message;
       if (silent && st.hasContent) {
         st.stale = true;
+      } else if (key === "camera") {
+        clearCameraGridDom();
+        liveView.replaceChildren(node("p", message, "notice"), button("Thử lại", () => load("camera", {silent: false, abortExisting: true})));
       } else {
         root.replaceChildren(node("p", message, "notice"), button("Thử lại", () => load(key, {silent: false, abortExisting: true})));
       }
@@ -816,12 +1463,18 @@
     }
   }
 
-  function syncAllPanels(options = {}) {
+  function syncActivePanels(options = {}) {
     const {silent = false, abortExisting = true} = options;
     if (!activeExamId || authStopped || pageClosing) return;
     initialRestStartedGen = selectionGen;
     clearFlushTimer();
-    for (const k of panels) {
+    const current = activePanels();
+    for (const k of allPanels) {
+      if (!current.includes(k) && panelState[k].hasContent) {
+        panelState[k].stale = true;
+      }
+    }
+    for (const k of current) {
       panelState[k].dirty = false;
       panelState[k].urgent = false;
       load(k, {silent, abortExisting});
@@ -831,7 +1484,7 @@
   function ensureInitialRestLoaded() {
     if (!activeExamId || authStopped || pageClosing) return;
     if (initialRestStartedGen !== selectionGen) {
-      syncAllPanels({silent: false, abortExisting: true});
+      syncActivePanels({silent: false, abortExisting: true});
     }
   }
 
@@ -840,7 +1493,11 @@
     clearFlushTimer();
     clearInitialFallback();
     clearReconnectTimer();
-    for (const k of panels) {
+    closeSpotlight();
+    window.liveCamera?.stopAll("change-exam");
+    clearCameraGridDom();
+
+    for (const k of allPanels) {
       panelState[k].controller?.abort();
       panelState[k].controller = null;
       panelState[k].inFlight = false;
@@ -851,8 +1508,12 @@
       panelState[k].hasContent = false;
       panelState[k].error = null;
     }
-    pages.events = pages.participants = 1;
+    pages.events = pages.participants = pages.camera = 1;
     activeExamId = exam.value ? Number(exam.value) : 0;
+    examLiveEnabled = exam.selectedOptions[0]?.dataset.live === "true";
+    readyCameraCount = 0;
+    updateCameraCountersUi();
+
     const active = activeExamId > 0;
     byId("choose-help").hidden = active;
     byId("reports").hidden = !active;
@@ -878,14 +1539,12 @@
       return;
     }
 
-    // Show initial loading state cleanly while waiting for WS SUBSCRIBED -> REST sync.
-    for (const k of panels) {
-      const root = byId(k);
-      root.replaceChildren(node("p", "Đang tải…"));
+    for (const k of activePanels()) {
+      const root = panelRoot(k);
+      root.replaceChildren(node("p", "Đang tải…", k === "camera" ? "notice" : undefined));
       root.setAttribute("aria-busy", "true");
     }
 
-    // Fallback so REST still loads if WebSocket is unavailable or slow to handshake.
     const fallbackGen = selectionGen;
     initialFallbackTimer = setTimeout(() => {
       initialFallbackTimer = null;
@@ -908,15 +1567,45 @@
     load("events", {silent: false, abortExisting: true});
   }
 
+  function filterCameras(resetPage = true) {
+    if (resetPage) pages.camera = 1;
+    load("camera", {silent: panelState.camera.hasContent, abortExisting: true});
+  }
+
   let typing;
   filters.addEventListener("submit", e => { e.preventDefault(); clearTimeout(typing); filterLists(); });
   filters.addEventListener("change", () => { clearTimeout(typing); filterLists(); });
   filters.elements.q.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(filterLists, 300); });
-  exam.addEventListener("change", () => { clearTimeout(typing); selectExam(); });
+
+  let camTyping;
+  cameraFilters?.addEventListener("submit", e => { e.preventDefault(); clearTimeout(camTyping); filterCameras(true); });
+  cameraFilters?.addEventListener("change", event => {
+    clearTimeout(camTyping);
+    if (event.target?.name === "pageSize") {
+      closeSpotlight();
+      window.liveCamera?.stopAll("page-change");
+    }
+    filterCameras(true);
+  });
+  cameraFilters?.elements.q.addEventListener("input", () => {
+    clearTimeout(camTyping);
+    camTyping = setTimeout(() => filterCameras(true), 300);
+  });
+  cameraResetBtn?.addEventListener("click", () => {
+    clearTimeout(camTyping);
+    cameraFilters.reset();
+    filterCameras(true);
+  });
+  cameraStopAllBtn?.addEventListener("click", () => {
+    closeSpotlight();
+    window.liveCamera?.stopAll("user-stop-all");
+  });
+
+  exam.addEventListener("change", () => { clearTimeout(typing); clearTimeout(camTyping); selectExam(); });
 
   byId("refresh").addEventListener("click", () => {
     if (!activeExamId || authStopped) return;
-    syncAllPanels({silent: false, abortExisting: true});
+    syncActivePanels({silent: false, abortExisting: true});
     if (!wsConnected && (wsState === "UNAVAILABLE" || wsState === "RECONNECTING" || wsState === "IDLE")) {
       reconnectAttempt = 0;
       unavailFailures = 0;
@@ -924,7 +1613,6 @@
     }
   });
 
-  // Register browser lifecycle listeners ONCE.
   window.addEventListener("offline", () => {
     if (!activeExamId || authStopped || pageClosing) return;
     clearReconnectTimer();
@@ -938,11 +1626,12 @@
     reconnectAttempt = 0;
     unavailFailures = 0;
     clearReconnectTimer();
+    const watched = activePanels();
     if (!ws || ws.readyState !== WebSocket.OPEN || !wsConnected) {
       connectSocket();
     } else {
       sendPing();
-      syncAllPanels({silent: panels.every(k => panelState[k].hasContent), abortExisting: true});
+      syncActivePanels({silent: watched.every(k => panelState[k].hasContent), abortExisting: true});
     }
   });
 
@@ -954,6 +1643,7 @@
     if (!activeExamId || authStopped || pageClosing) return;
     const hiddenMs = hiddenSince > 0 ? Date.now() - hiddenSince : 0;
     hiddenSince = 0;
+    const watched = activePanels();
     if (!ws || ws.readyState !== WebSocket.OPEN || !wsConnected || subscribedExamId !== activeExamId) {
       reconnectAttempt = 0;
       unavailFailures = 0;
@@ -963,7 +1653,7 @@
         sendPing();
       }
       if (hiddenMs >= SLEEP_RESYNC_MS) {
-        syncAllPanels({silent: panels.every(k => panelState[k].hasContent), abortExisting: false});
+        syncActivePanels({silent: watched.every(k => panelState[k].hasContent), abortExisting: false});
       }
     }
   });
@@ -973,7 +1663,9 @@
     clearFlushTimer();
     clearInitialFallback();
     clearReconnectTimer();
-    for (const k of panels) panelState[k].controller?.abort();
+    closeSpotlight();
+    window.liveCamera?.stopAll("pagehide");
+    for (const k of allPanels) panelState[k].controller?.abort();
     teardownSocket(1000, "Page closed");
   });
 

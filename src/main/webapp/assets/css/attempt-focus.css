@@ -1,0 +1,38 @@
+.exam-workspace { margin: 0; display: flex; flex-direction: column; height: 100dvh; }
+#exam-frame { display: block; width: 100%; flex: 1; min-height: 0; border: 0; background: #fff; }
+#exam-frame-recovery { padding: 1rem; }
+#exam-frame-recovery[hidden] { display: none; }
+.exam-focus .sidebar, .exam-focus .topbar, .exam-focus .sidebar-backdrop { display: none; }
+.exam-focus .app-shell { display: block; }
+.exam-focus .workspace { margin: 0; min-width: 0; }
+.exam-focus .page-content { max-width: 1120px; margin-inline: auto; padding: clamp(.85rem, 3vw, 2rem); }
+#attempt-warning {
+    box-sizing: border-box;
+    width: min(31rem, calc(100% - 2rem));
+    max-height: calc(100% - 2rem);
+    padding: clamp(1rem, 4vw, 1.6rem);
+    border: 1px solid #f1b5b5;
+    border-top: 4px solid #b4232b;
+    border-radius: 12px;
+    color: var(--text-primary, #242424);
+    background: var(--surface, #fff);
+    box-shadow: 0 16px 48px #19152155;
+}
+#attempt-warning[open] { animation: exam-warning-entry .38s ease-out both; }
+#attempt-warning::backdrop { background: #21162c91; backdrop-filter: blur(3px); }
+.exam-warning-heading { display: flex; align-items: center; gap: .65rem; color: #a4262c; }
+.exam-warning-heading svg { flex: none; }
+.exam-warning-heading h2 { margin: 0; font-size: 1.2rem; }
+#warning-messages:empty, #warning-policy:empty { display: none; }
+#warning-messages { padding-inline-start: 1.25rem; }
+.exam-warning-actions { display: flex; justify-content: flex-end; gap: .5rem; flex-wrap: wrap; }
+#contact-status { font-size: .875rem; margin-block: .45rem; padding: .35rem .6rem; }
+#retry-contact[hidden], #enter-fullscreen[hidden], .exam-warning-actions [hidden] { display: none; }
+@keyframes exam-warning-entry {
+    0% { opacity: 0; transform: translateY(8px) scale(.98); }
+    45% { opacity: 1; transform: translateX(-4px); }
+    66% { transform: translateX(3px); }
+    83% { transform: translateX(-1px); }
+    100% { transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) { #attempt-warning[open] { animation: none; } }

@@ -2,7 +2,7 @@ import https from "node:https";
 import {randomUUID} from "node:crypto";
 import {spawnSync,spawn} from "node:child_process";
 import {once} from "node:events";
-import {mkdtemp,readFile,writeFile} from "node:fs/promises";
+import {mkdir,mkdtemp,readFile,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {setTimeout as pause} from "node:timers/promises";
 
@@ -31,7 +31,7 @@ try{ await (async()=>{
     await once(ws,"open");
     const calls=new Map();let sequence=0;
     ws.addEventListener("message",event=>{const msg=JSON.parse(event.data);if(calls.has(msg.id)){calls.get(msg.id)(msg);calls.delete(msg.id);}});
-    async function call(method,params={}){
+    async function call(method,params={},sessionId){
         const id=++sequence;
         const result=new Promise((resolve,reject)=>{
             const timer=process.argv.includes("--catalog-ui") && setTimeout(()=>{
@@ -39,7 +39,7 @@ try{ await (async()=>{
             },20000);
             calls.set(id,message=>{clearTimeout(timer);resolve(message);});
         });
-        ws.send(JSON.stringify({id,method,params}));const message=await result;
+        ws.send(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})}));const message=await result;
         if(message.error)throw Error("Browser command failed: "+method);
         return message.result;
     }
@@ -63,6 +63,102 @@ try{ await (async()=>{
     await until(()=>evaluate("!!document.querySelector('input[type=password]')"),"login form");
     await evaluate("document.querySelector('input[name=email]').value='student@subject.invalid';document.querySelector('input[type=password]').value="+JSON.stringify(password)+";document.querySelector('form').requestSubmit()");
     await until(()=>evaluate("location.pathname.endsWith('/account')"),"student login");
+    }
+    if(process.argv.includes("--question-media")){
+        await navigate("student/attempts?action=take&id="+id);
+        await until(()=>evaluate("document.querySelector('.answer img')?.naturalWidth===2 && !!document.querySelector('.answer audio')"),"question image decoded");
+        await evaluate("document.querySelector('.answer audio').load();true");
+        await until(()=>evaluate("document.querySelector('.answer audio').duration>0"),"question WAV decoded");
+        console.log("PASS Edge decoded question image and audio");
+        return;
+    }
+    if(process.argv.includes("--focus-before") || process.argv.includes("--focus-window")){
+        const dir="target/screenshots-exam-focus";
+        await mkdir(dir,{recursive:true});
+        const shot=async(name,session)=>{
+            const {data}=await call("Page.captureScreenshot",{format:"png"},session);
+            await writeFile(join(dir,name+".png"),Buffer.from(data,"base64"));
+        };
+        const size=(width,session)=>call("Emulation.setDeviceMetricsOverride",{width,height:800,deviceScaleFactor:1,mobile:false},session);
+        if(process.argv.includes("--focus-before")){
+            await navigate("student/attempts?action=take&id="+id);
+            await until(()=>evaluate("document.querySelector('#attempt-warning')?.hidden===false"),"original warning");
+            for(const width of [390,1280]){await size(width);await shot("before-"+width);}
+            console.log("PASS baseline screenshots");
+            return;
+        }
+        const mainPath="student/attempts?action=start&exam="+id;
+        const run=async(expression,session,userGesture=false)=>{
+            const response=await call("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true,userGesture},session);
+            if(response.exceptionDetails)throw Error(response.exceptionDetails.exception?.description || "Focus evaluation");
+            return response.result.value;
+        };
+        await navigate(mainPath);
+        await until(()=>evaluate("document.querySelector('#exam-launch')?.hidden===false"),"main launch");
+        await run("document.querySelector('#exam-launch').click();document.querySelector('#exam-launch').click();true",undefined,true);
+        const popup=await until(async()=> (await call("Target.getTargets")).targetInfos.find(t=>t.type==="page" && t.url.includes("action=workspace")),"named popup");
+        const {sessionId}=await call("Target.attachToTarget",{targetId:popup.targetId,flatten:true});
+        const child=(expr,session=sessionId,gesture=false)=>run("(()=>{const frame=document.querySelector('#exam-frame');const doc=frame.contentDocument;const win=frame.contentWindow;return "+expr+"})()",session,gesture);
+        await until(()=>child("doc.readyState==='complete' && !!doc.querySelector('button[value=start]')"),"popup preparation");
+        await child("(doc.querySelector('button[value=start]').click(),true)",sessionId,true);
+        await until(()=>child("!!doc.querySelector('#remaining') && document.fullscreenElement===frame"),"fullscreen survived start navigation",220);
+        await until(()=>child("doc.querySelector('#contact-status').textContent.includes('vừa xác nhận')"),"focused heartbeat");
+        await until(()=>evaluate("document.querySelector('#exam-window-status').textContent.includes('đang mở')"),"main active status");
+        const takeUrl=await child("win.location.href");
+        await child("([...doc.querySelectorAll('.option-card')].find(e=>e.textContent.trim()==='A').querySelector('input').click(),true)");
+        await until(()=>child("doc.querySelector('.answer output').textContent==='Đã lưu'"),"focused autosave");
+        await run("document.exitFullscreen().then(()=>true)",sessionId);
+        await until(()=>child("doc.querySelector('#attempt-warning').open && doc.querySelector('#warning-policy').textContent.includes('1/3')"),"fullscreen recovery and first official warning",220);
+        if(await child("win.performance.getEntriesByType('resource').some(e=>e.name.endsWith('/warnings/ack'))"))throw Error("Warning acknowledged before confirmation");
+        for(const width of [390,1280]){
+            await size(width,sessionId);
+            const checks=await child("(()=>{const d=doc.querySelector('#attempt-warning');return {fits:d.getBoundingClientRect().right<=win.innerWidth && d.getBoundingClientRect().left>=0,focus:d.contains(doc.activeElement),animation:win.getComputedStyle(d).animationName}})()");
+            if(!checks.fits || !checks.focus || checks.animation!=="exam-warning-entry")throw Error("Responsive modal "+JSON.stringify(checks));
+            await shot("after-"+width,sessionId);
+        }
+        await call("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]},sessionId);
+        if(!await child("win.getComputedStyle(doc.querySelector('#attempt-warning')).animationName==='none'"))throw Error("Reduced motion warning");
+        await call("Emulation.setEmulatedMedia",{features:[]},sessionId);
+        await child("(doc.querySelector('#restore-fullscreen').click(),true)",sessionId,true);
+        await until(()=>child("document.fullscreenElement===frame"),"restore fullscreen");
+        if(!await child("doc.querySelector('#attempt-warning').open"))throw Error("Warning closed on fullscreen restore before confirmation");
+        await child("(doc.querySelector('#dismiss-warning').click(),true)");
+        await until(()=>child("!doc.querySelector('#attempt-warning').open && win.performance.getEntriesByType('resource').some(e=>e.name.endsWith('/warnings/ack'))"),"warning closed after confirmation");
+        const oldDocument=await child("win.performance.timeOrigin");
+        await child("(win.location.reload(),true)");
+        await until(()=>child("win.performance.timeOrigin!=="+oldDocument+" && doc.readyState==='complete' && doc.querySelector('.option-card input:checked') && document.fullscreenElement===frame"),"paper reload retained fullscreen and saved answer");
+        await child(`(()=>{
+            const realFetch=win.fetch.bind(win);
+            win.fetch=(url,options)=>String(url)==="attempts" ? Promise.reject(new win.TypeError("fixture offline")) : realFetch(url,options);
+            [...doc.querySelectorAll('.option-card')].find(e=>e.textContent.trim()==='B').querySelector('input').click();
+            return true;
+        })()`);
+        await until(()=>child("doc.querySelector('.answer output').textContent.includes('tạm giữ')"),"offline choice kept locally");
+        await call("Target.closeTarget",{targetId:popup.targetId});
+        await until(()=>evaluate("document.querySelector('#exam-window-status').textContent.includes('đã đóng')"),"main detects closed popup");
+        await run("window.open=()=>null;document.querySelector('#exam-launch').click();true",undefined,true);
+        await until(()=>child("!!doc.querySelector('[data-exam-resume]')",null),"blocked popup opens same-tab resume");
+        await call("Page.bringToFront");
+        await child("(doc.querySelector('[data-exam-resume]').click(),true)",null,true);
+        await until(()=>child("!!doc.querySelector('#remaining')",null),"resumed paper",220);
+        await until(()=>child("doc.readyState==='complete' && !!doc.querySelector('.answer input:checked')",null),"resumed answer controls");
+        const restored=await child("({url:win.location.href,fullscreen:document.fullscreenElement===frame,checked:!!doc.querySelector('.answer input:checked')})",null);
+        const sameAttempt=new URL(takeUrl).searchParams.get("id")===new URL(restored.url).searchParams.get("id");
+        if(!sameAttempt || !restored.checked)throw Error("Resume state "+JSON.stringify({expected:takeUrl,...restored}));
+        if(!restored.fullscreen){
+            await child("(doc.querySelector('#enter-fullscreen').click(),true)",null,true);
+            await until(()=>child("document.fullscreenElement===frame",null),"fullscreen fallback after resume");
+            console.log("Edge required a fallback activation when resuming");
+        }
+        await until(()=>child("doc.querySelector('.answer output').textContent.includes('khôi phục') && doc.querySelector('.answer input:checked').closest('label').textContent.trim()==='B'",null),"offline choice restored after popup close");
+        await child("([...doc.querySelectorAll('.option-card')].find(e=>e.textContent.trim()==='A').querySelector('input').click(),true)",null);
+        await until(()=>child("doc.querySelector('.answer output').textContent==='Đã lưu'",null),"recovered draft can be saved");
+        await run("document.exitFullscreen().then(()=>true)");
+        await until(()=>child("doc.querySelector('#warning-policy').textContent.includes('2/3')",null),"second official warning",220);
+        await child("(Object.defineProperty(doc,'hidden',{configurable:true,value:true}),doc.dispatchEvent(new win.Event('visibilitychange')),Object.defineProperty(doc,'hidden',{configurable:true,value:false}),doc.dispatchEvent(new win.Event('visibilitychange')),true)",null);
+        await until(()=>child("doc.body.textContent.includes('Lượt thi đã kết thúc theo ngưỡng') && !document.fullscreenElement",null),"forced finish and fullscreen exits",220);
+        console.log("PASS popup, double activation, fullscreen through POST, modal/focus 390/1280, reload, blocker fallback, autosave and forced outcome");
+        return;
     }
     if(liveTest){
         ws.addEventListener("message",event=>{
@@ -237,7 +333,7 @@ try{ await (async()=>{
             const dormant=await evaluate("({panel:!!document.querySelector('[data-webcam]'),active:workerStats.active,source:!!document.querySelector('video')?.srcObject,loaded:performance.getEntriesByType('resource').some(e=>/face-monitor|face-worker|mediapipe/.test(e.name))})");
             if(dormant.panel!==optional || dormant.active || dormant.source || dormant.loaded)throw Error("dormant policy loaded camera or AI");
         }
-        await navigate("student/attempts?action=start&exam="+id);
+        await navigate("student/attempts?action=start&focus=1&exam="+id);
         const ready="document.querySelector('video')?.videoWidth>0 && !document.querySelector('[data-camera-stop]').hidden";
         await until(()=>evaluate("document.readyState==='complete' && document.querySelector('button[value=start]')?.disabled"),"preflight");
         const permission=setting=>call("Browser.setPermission",{permission:{name:"camera"},setting,origin:origin.origin});
@@ -954,7 +1050,7 @@ try{ await (async()=>{
         console.log("PASS Edge policy create, thresholds 2/1, enforcement 3/2, published snapshot and assignment");return;
     }
     if(process.argv.includes("--policy-student")){
-        await navigate("student/attempts?action=start&exam="+id);
+        await navigate("student/attempts?action=start&focus=1&exam="+id);
         await until(()=>evaluate("document.body.textContent.includes('ẩn trang quá 2 lần')"),"student rules");
         await evaluate("document.querySelector('button[value=start]').click()");
         await until(()=>evaluate("document.querySelector('#warning-count')?.textContent.includes('0 / 3')"),"initial server count");

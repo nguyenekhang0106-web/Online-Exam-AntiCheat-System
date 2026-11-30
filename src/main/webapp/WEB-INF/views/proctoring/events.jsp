@@ -19,6 +19,7 @@
    var result=(Page)request.getAttribute("result"); %>
 <div class="page-header"><h1>Lịch sử giám sát</h1><% if("TEACHER".equals(request.getAttribute("roleLabel")) || "ADMIN".equals(request.getAttribute("roleLabel"))){ %><a href="reviews">Xem xét lượt thi</a><% } %> <% if("TEACHER".equals(request.getAttribute("roleLabel"))){ %><a href="dashboard">Giám sát cuộc thi</a><a href="warnings">Lịch sử nhắc nhở</a><% } %></div>
 <form class="card event-filter" method="get" id="event-filter">
+<input type="hidden" name="timeZone" value="VN">
 <label class="event-search">Tìm theo đề thi hoặc sinh viên
 <input type="search" name="q" list="event-search-options" autocomplete="off" placeholder="Nhập tên đề, mã hoặc họ tên sinh viên" value="<%=escape(f.query()==null?"":f.query())%>"></label>
 <datalist id="event-search-options">
@@ -36,8 +37,8 @@
 for(var t:types){ %><option value="<%=t[0]%>" <%=t[0].equals(f.code())?"selected":""%>><%=t[1]%></option><% } %></select></label>
 <label>Nguồn<select name="source"><option value="">Tất cả nguồn</option>
 <% for(var source:new String[]{"BROWSER","SERVER","DERIVED"}){ %><option <%=source.equals(f.source())?"selected":""%>><%=source%></option><% } %></select></label>
-<label>Từ (UTC)<input type="datetime-local" step="any" name="from" value="<%=f.from()==null?"":f.from()%>"></label>
-<label>Đến trước (UTC)<input type="datetime-local" step="any" name="until" value="<%=f.until()==null?"":f.until()%>"></label>
+<label>Từ (UTC+7)<input type="datetime-local" step="any" name="from" value="<%=vn.edu.onlineexam.util.VietnamTime.input(f.from())%>"></label>
+<label>Đến trước (UTC+7)<input type="datetime-local" step="any" name="until" value="<%=vn.edu.onlineexam.util.VietnamTime.input(f.until())%>"></label>
 <label>ID lượt thi<input type="number" min="1" name="attempt" value="<%=f.attempt()==null?"":f.attempt()%>"></label>
 <label>Mã sinh viên<input type="search" name="studentCode" list="event-student-codes" autocomplete="off" placeholder="Nhập hoặc chọn mã sinh viên" value="<%=escape(f.studentCode()==null?"":f.studentCode())%>"></label>
 <datalist id="event-student-codes">
@@ -53,7 +54,7 @@ for(var t:types){ %><option value="<%=t[0]%>" <%=t[0].equals(f.code())?"selected
 <% if(result.rows().isEmpty()){ %><div class="empty-state">Chưa có sự kiện trong phạm vi đang xem.</div><% } %>
 <% for(var event:result.rows()){ %><article class="card">
 <div class="event-meta"><span class="badge badge-purple"><%=escape(event.get("event_code"))%></span>
-<span class="badge"><%=escape(event.get("severity"))%></span><span><%=escape(event.get("server_received_at"))%> UTC</span></div>
+<span class="badge"><%=escape(event.get("severity"))%></span><span><%=vn.edu.onlineexam.util.VietnamTime.display(event.get("server_received_at"))%></span></div>
 <h3><%=escape(event.get("title"))%></h3><p><strong><%=escape(event.get("full_name"))%></strong> · <%=escape(event.get("user_code"))%> · Lượt #<%=event.get("attempt_id")%></p><p><%=java.util.Map.ofEntries(
 java.util.Map.entry("TAB_HIDDEN", "Trang thi chuyển sang trạng thái ẩn."),
 java.util.Map.entry("WINDOW_BLUR", "Cửa sổ thi mất focus trong khi trang còn hiển thị."),
@@ -72,8 +73,8 @@ java.util.Map.entry("CONNECTION_RESTORED", "SERVER".equals(event.get("source")) 
 <% if("FORCED_SUBMITTED".equals(event.get("attempt_state"))){ %><p>Kết thúc theo ngưỡng · <%=event.get("warning_count")%> cảnh báo · Điểm gốc <%=event.get("raw_score")%> · Trừ <%=event.get("penalty_score")%> · Cuối <%=event.get("total_score")%> · <a href="reviews/detail?attempt=<%=event.get("attempt_id")%>">Xem cảnh báo kích hoạt #<%=event.get("trigger_warning_id")%></a></p><% } %>
 <details><summary>Chi tiết sự kiện</summary>
 <p>Sự kiện #<%=escape(event.get("id"))%> · <%=escape(event.get("observations"))%> bản ghi cùng mã và nguồn trong lượt.</p>
-<p>Mẫu khi công bố đề: <%=event.get("policy_name")==null?"Không áp dụng mẫu":escape(event.get("policy_name"))%></p>
-<p>Nguồn ghi nhận: <%=escape(event.get("source"))%> · Thời điểm phía sinh viên (UTC): <%=escape(event.get("client_occurred_at"))%></p>
+<p>Mẫu khi công bố đề: <%=escape(vn.edu.onlineexam.util.PolicyLabels.display(event.get("policy_name")))%></p>
+<p>Nguồn ghi nhận: <%=escape(event.get("source"))%> · Thời điểm phía sinh viên (UTC+7): <%=vn.edu.onlineexam.util.VietnamTime.display(event.get("client_occurred_at"))%></p>
 <p><%=java.util.Set.of("true","1").contains(String.valueOf(event.get("reviewed")))?"Đã xem xét":"Chưa xem xét"%></p></details></article><% } %></div>
 <nav class="event-actions" aria-label="Trang kết quả">
 <% if(f.page()>1){ %><button form="event-filter" name="page" value="<%=f.page()-1%>">Trang trước</button><% } %>

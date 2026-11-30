@@ -17,6 +17,7 @@ public final class DashboardDao {
     private static final String BASE = load("base");
     private static final String SUMMARY = load("summary");
     private static final String PARTICIPANTS = load("participants");
+    private static final String PARTICIPANTS_CAMERA = load("participants-camera");
     private static final String EVENTS = load("events");
 
     public record ExamChoice(long id,String title,String status,boolean publicExam,boolean live) {}
@@ -76,13 +77,25 @@ public final class DashboardDao {
             if (!f.status().isEmpty()) { filters.add("p.attemptStatus=?"); params.add(f.status()); }
             if (!f.connection().isEmpty()) { filters.add("p.connectionStatus=?"); params.add(f.connection()); }
             if (f.warned()!=null) { filters.add("(p.warningCount>0)=?"); params.add(f.warned()); }
-            String where = String.join(" AND ",filters);
             boolean events = view.equals("events");
+            boolean cameraQuery = !events && (f.sort().equals("ai") || !f.camera().isEmpty());
+            if (!events && !f.camera().isEmpty()) {
+                filters.add(switch (f.camera()) {
+                    case "READY" -> "p.attemptStatus='IN_PROGRESS' AND p.webcamState='CAMERA_READY'";
+                    case "AI_ALERT" -> "p.faceEventCount>0";
+                    case "ISSUE" -> "(p.webcamState IN ('CAMERA_INTERRUPTED','AI_UNAVAILABLE') OR (p.attemptStatus='IN_PROGRESS' AND p.webcamState IN ('NOT_STARTED','UNKNOWN')))";
+                    default -> throw new IllegalArgumentException();
+                });
+            }
+            String where = String.join(" AND ",filters);
             String direction = f.sort().equals("oldest") ? " ASC" : " DESC";
-            String order = (f.sort().equals("warnings") ? "p.warningCount DESC," : "")
-                    + (events ? "v.server_received_at"+direction+",v.id"+direction
-                              : "p.startedAt"+direction+",p.studentId,p.attemptId"+direction);
-            query = events ? EVENTS.formatted(where,order) : PARTICIPANTS.formatted(where,order,order);
+            String order = f.sort().equals("ai")
+                    ? "p.faceEventCount DESC,p.latestFaceAt DESC,(p.attemptStatus='IN_PROGRESS') DESC,(p.webcamState='CAMERA_READY') DESC,p.warningCount DESC,p.startedAt DESC,p.studentId,p.attemptId DESC"
+                    : (f.sort().equals("warnings") ? "p.warningCount DESC," : "")
+                      + (events ? "v.server_received_at"+direction+",v.id"+direction
+                                : "p.startedAt"+direction+",p.studentId,p.attemptId"+direction);
+            query = events ? EVENTS.formatted(where,order)
+                           : (cameraQuery ? PARTICIPANTS_CAMERA : PARTICIPANTS).formatted(where,order,order);
             params.add(f.pageSize()+1);
             params.add((long)(f.page()-1)*f.pageSize());
         }

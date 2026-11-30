@@ -21,15 +21,21 @@ public final class DashboardServlet extends HttpServlet {
         String path=req.getServletPath();
         String view=path.substring(path.lastIndexOf('/')+1);
         try {
-            var allowed=view.equals("summary") ? Set.of("examId") : Set.of("examId","page","pageSize","q","status","connection","warned","sort");
+            var allowed=switch(view) {
+                case "summary" -> Set.of("examId");
+                case "participants" -> Set.of("examId","page","pageSize","q","status","connection","warned","sort","camera");
+                default -> Set.of("examId","page","pageSize","q","status","connection","warned","sort");
+            };
             for(var entry:req.getParameterMap().entrySet())
                 if(!allowed.contains(entry.getKey()) || entry.getValue().length!=1) throw new IllegalArgumentException();
             Boolean warned=switch(param(req,"warned","")) {
                 case "" -> null; case "true" -> true; case "false" -> false; default -> throw new IllegalArgumentException();
             };
+            String sort=param(req,"sort","newest");
+            if(view.equals("events") && sort.equals("ai")) throw new IllegalArgumentException();
             var query=new DashboardQuery(Long.parseLong(req.getParameter("examId")),Integer.parseInt(param(req,"page","1")),
                     Integer.parseInt(param(req,"pageSize","20")),param(req,"q","").strip(),param(req,"status",""),
-                    param(req,"connection",""),warned,param(req,"sort","newest"));
+                    param(req,"connection",""),warned,sort,param(req,"camera",""));
             res.getWriter().write(service.read((AuthUser)req.getAttribute("authenticatedUser"),view,query).json());
         } catch (IllegalArgumentException e) { error(res,400,"invalid_parameters"); }
           catch (NoSuchElementException e) { error(res,404,"exam_not_found"); }

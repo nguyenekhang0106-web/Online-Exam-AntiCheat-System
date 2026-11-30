@@ -17,7 +17,7 @@ public final class ExamService {
     private final ExamQuestionDao questions=new ExamQuestionDao();
     private final ExamAssignmentDao assignments=new ExamAssignmentDao();
     public ExamService(JdbcUnitOfWork jdbc){this.jdbc=jdbc;}
-    public record Detail(Map<String,Object> exam,List<Map<String,Object>> items,List<Map<String,Object>> choices,
+    public record Detail(Map<String,Object> exam,List<Map<String,Object>> items,List<Map<String,Object>> choices,List<Map<String,Object>> filterSuggestions,
                          List<Map<String,Object>> schedule,List<Map<String,Object>> courses,List<Map<String,Object>> students,List<Map<String,Object>> classes,String blockReason){}
     public record Config(String title,int duration,int attempts,BigDecimal pass,String instructions,boolean shuffleQuestions,
                          boolean shuffleOptions,String scorePolicy,String resultRelease,String answerRelease,Long policy,String mode,Integer count){
@@ -103,6 +103,7 @@ public final class ExamService {
             var e=owned(c,a,id);long subject=number(e,"subject_id"),actor=a.actor().id();
             boolean teacher="TEACHER".equals(a.role()),draft=teacher && "DRAFT".equals(e.get("status")),published=teacher && "PUBLISHED".equals(e.get("status"));
             return new Detail(e,teacher?questions.items(c,id):List.of(),draft?questions.choices(c,subject,actor,difficulty,bank,topic):List.of(),
+                draft?questions.filterSuggestions(c,subject,actor):List.of(),
                 assignments.schedule(c,id,null),published?assignments.targets(c,subject,actor,Scope.COURSE):List.of(),published?assignments.targets(c,subject,actor,Scope.STUDENT):List.of(),published?assignments.targets(c,subject,actor,Scope.CLASS):List.of(),
                 draft && exams.used(c,id)?"Đề nháp đã có phân công hoặc lượt thi nên đã khóa chỉnh sửa. Hãy tạo đề nháp mới để áp dụng quy định khác.":teacher && (published || "CLOSED".equals(e.get("status")))?exams.transitionBlockReason(c,id):null);
         });

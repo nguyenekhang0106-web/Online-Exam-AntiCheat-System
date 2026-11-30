@@ -86,12 +86,19 @@ public final class ProctoringService {
             current(c,access,Set.of("STUDENT"));
             var row=dao.lock(c,attempt,access.actor().id());
             if("FORCED_SUBMITTED".equals(row.get("status")))return Map.of("terminal",true);
-            if((!"1".equals(row.get("enforcement_version")) && !eligible((LocalDateTime)row.get("started_at"))) || !"IN_PROGRESS".equals(row.get("status"))
+            if(!"IN_PROGRESS".equals(row.get("status"))
                 || !new AttemptDao().now(c).isBefore((LocalDateTime)row.get("deadline_at")))return Map.of();
             if(ack==null){
+                long count=warnings.total(c,attempt);
+                // The activation date controls creation, while existing warnings keep their claim lease.
+                if(count==0 && !"1".equals(row.get("enforcement_version")) && !eligible((LocalDateTime)row.get("started_at")))
+                    return Map.of("warningInactive",true);
                 var receipt=new HashMap<>(warnings.claim(c,attempt));
-                receipt.put("count",warnings.total(c,attempt));
-                if("1".equals(row.get("enforcement_enabled")))receipt.put("limit",row.get("warning_limit"));
+                receipt.put("count",count);
+                if("1".equals(row.get("enforcement_enabled"))){
+                    receipt.put("limit",row.get("warning_limit"));
+                    receipt.put("penalty",row.get("penalty_points"));
+                }
                 return receipt;
             }
             warnings.acknowledge(c,attempt,ack);

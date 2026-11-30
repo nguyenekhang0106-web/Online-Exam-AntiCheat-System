@@ -82,7 +82,8 @@ public final class AttemptDao extends QuestionCatalogDao {
     public void snapshot(Connection c,long attempt,long exam,boolean shuffleQuestions,boolean shuffleOptions)throws SQLException{
         var items=rows(c,"""
             SELECT x.id,x.fixed_order,x.points,x.question_version_id,v.question_id,e.selection_mode,e.question_count,q.question_type,b.subject_id=e.subject_id same_subject,
-            EXISTS(SELECT 1 FROM question_attachments f WHERE f.question_version_id=v.id) attachment
+            EXISTS(SELECT 1 FROM question_attachments f WHERE f.question_version_id=v.id
+                AND (f.option_id IS NOT NULL OR f.storage_key NOT LIKE 'question-media/%')) attachment
             FROM exam_questions x JOIN exams e ON e.id=x.exam_id JOIN question_versions v ON v.id=x.question_version_id
             JOIN questions q ON q.id=v.question_id JOIN question_banks b ON b.id=q.bank_id WHERE x.exam_id=? ORDER BY x.fixed_order
             """,exam);
@@ -157,8 +158,19 @@ public final class AttemptDao extends QuestionCatalogDao {
         """;
     public List<Map<String,Object>> questions(Connection c,long attempt)throws SQLException{
         return rows(c,"SELECT aq.id,aq.display_order,aq.points_snapshot,v.content,q.question_type,"+
+            "(SELECT MAX(id) FROM question_attachments WHERE question_version_id=v.id AND option_id IS NULL AND storage_key LIKE 'question-media/%' AND media_type LIKE 'image/%') image_id,"+
+            "(SELECT MAX(id) FROM question_attachments WHERE question_version_id=v.id AND option_id IS NULL AND storage_key LIKE 'question-media/%' AND media_type LIKE 'audio/%') audio_id,"+
             "(SELECT COALESCE(MAX(l.id),0) FROM audit_logs l WHERE l.target_type='attempt_questions' AND l.target_id=aq.id) revision "+
             ITEMS+" WHERE aq.attempt_id=? ORDER BY aq.display_order",attempt);
+    }
+    public Map<String,Object> questionMedia(Connection c,long attempt,long attachment)throws SQLException{
+        return one(c,"""
+            SELECT m.storage_key,m.media_type,m.size_bytes
+            FROM attempt_questions aq JOIN exam_attempts a ON a.id=aq.attempt_id
+            JOIN exam_questions x ON x.id=aq.exam_question_id AND x.exam_id=a.exam_id
+            JOIN question_attachments m ON m.question_version_id=x.question_version_id
+            WHERE aq.attempt_id=? AND m.id=? AND m.option_id IS NULL AND m.storage_key LIKE 'question-media/%'
+            """,attempt,attachment);
     }
     public Map<String,Object> question(Connection c,long attempt,long questionId)throws SQLException{
         return one(c,"SELECT aq.id,aq.display_order,aq.points_snapshot,q.question_type,"+

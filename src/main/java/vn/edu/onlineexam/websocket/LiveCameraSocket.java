@@ -96,17 +96,25 @@ public final class LiveCameraSocket {
             send("CONFIG "+(ice==null || ice.isBlank()?"[]":ice));
             synchronized(students){
                 if(teacher()){
+                    if(viewers.stream().filter(v->v.user==user).count()>=4)
+                        throw new IllegalStateException("QUOTA_EXCEEDED");
                     var available=students.get(attempt);
-                    if(available==null || available.peer!=null || viewers.stream().filter(v->v.user==user).count()>=4)
-                        throw new IllegalStateException();
+                    if(available==null)throw new IllegalStateException("CAMERA_UNAVAILABLE");
+                    if(available.peer!=null)throw new IllegalStateException("STREAM_BUSY");
                     viewers.add(this);peer=available;available.peer=this;
-                }else if(students.putIfAbsent(attempt,this)!=null)throw new IllegalStateException();
+                }else if(students.putIfAbsent(attempt,this)!=null)throw new IllegalStateException("STREAM_BUSY");
             }
             if(teacher()){
-                if(peer.authorized()!=peer.user)throw new SecurityException();
+                if(peer.authorized()!=peer.user)throw new SecurityException("CAMERA_UNAVAILABLE");
                 send("START");
             }
-        }catch(Exception denied){diagnose("open",denied);end();}
+        }catch(Exception denied){
+            diagnose("open",denied);
+            String reason=denied instanceof IllegalStateException && denied.getMessage()!=null
+                    ? denied.getMessage()
+                    : (denied instanceof SecurityException && denied.getMessage()!=null ? denied.getMessage() : "UNAUTHORIZED");
+            end(reason);
+        }
     }
     private synchronized void send(String data)throws IOException{ws.getBasicRemote().sendText(data);}
     @OnMessage(maxMessageSize=16384) public void message(String data){
@@ -152,17 +160,18 @@ public final class LiveCameraSocket {
         synchronized(students){snapshot=List.copyOf(students.values());}
         snapshot.forEach(LiveCameraSocket::end);
     }
-    private void end(){
+    private void end(){end("Live camera ended");}
+    private void end(String reason){
         LiveCameraSocket other;
         synchronized(students){
             other=peer;peer=null;
             students.remove(attempt,this);viewers.remove(this);
             if(other!=null){other.peer=null;students.remove(other.attempt,other);viewers.remove(other);}
         }
-        close();if(other!=null)other.close();
+        close(reason);if(other!=null)other.close("Live camera ended");
     }
-    private void close(){
-        try{if(ws!=null && ws.isOpen())ws.close(new CloseReason(CloseReason.CloseCodes.NORMAL_CLOSURE,"Live camera ended"));}
+    private void close(String reason){
+        try{if(ws!=null && ws.isOpen())ws.close(new CloseReason(CloseReason.CloseCodes.NORMAL_CLOSURE,reason));}
         catch(IOException|RuntimeException ignored){}
     }
 }

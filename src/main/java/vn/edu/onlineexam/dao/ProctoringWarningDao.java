@@ -22,7 +22,7 @@ public final class ProctoringWarningDao extends QuestionCatalogDao {
     }
     public Map<String,Object> claim(Connection c,long attempt) throws SQLException {
         var available=rows(c,"""
-            SELECT w.id,n.body FROM proctoring_warnings w JOIN notifications n ON n.id=w.notification_id
+            SELECT w.id,w.rule_code,n.body FROM proctoring_warnings w JOIN notifications n ON n.id=w.notification_id
             WHERE w.attempt_id=? AND w.displayed_at IS NULL AND (w.claim_until IS NULL OR w.claim_until<=UTC_TIMESTAMP(3))
             ORDER BY w.id LIMIT 1 FOR UPDATE
             """,attempt);

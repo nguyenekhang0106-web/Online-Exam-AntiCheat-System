@@ -963,3 +963,73 @@ WAR E957 trước vòng ổn định đã PASS Maven, webcam, catalog và full r
 **PASS trên loopback HTTPS/WSS** với hai profile Edge, media thật từ camera giả 320×240 ở 8 FPS, hai lần bắt đầu xem sau 4213/2407 ms. Đã xác nhận start/stop/reconnect, một lần mở camera, giới hạn slot, role/ownership/session, timeout, AI và JPEG, autosave, heartbeat và submit. Camera vật lý và tồn đọng độ trễ 7D.4 chờ 7G; 7D.4 vẫn PARTIAL. TURN/WAN và bốn video thật cùng lúc chưa chạy. [Contract, file thay đổi, số đo và giới hạn nghiệm thu](webrtc-live-contract.md)
 
 Hồi quy Dashboard và lượt thi trên WAR cuối cũng PASS, gồm cập nhật qua WS, logout/reload, điểm sau restart và 10/10 bố cục Edge. Bằng chứng tại `target/7d5a-dashboard-regression.log`.
+
+## 7D.5B · Multi-Camera Dashboard (30/11/2026)
+
+Tiếp quản nền tảng 7D.5A đã PASS trên nhánh `feature/exam-proctoring` (HEAD đầu kỳ `3da766f`), hoàn thiện giao diện giảng viên giám sát nhiều camera sinh viên trực tiếp mà không viết lại giao thức signaling hay thay đổi chính sách bảo mật/quyền riêng tư. Trạng thái **7D.4 giữ nguyên `PARTIAL`**.
+
+### 1. Thay đổi triển khai
+
+- **Backend REST & CloseReason (`DashboardQuery.java`, `DashboardServlet.java`, `DashboardDao.java`, `dashboard/summary.sql`, `dashboard/participants-camera.sql`, `LiveCameraSocket.java`):**
+  - Bổ sung `liveCameraEnabled`, `webcamMode` và `readyCameraCount` vào JSON `summary.sql` (ngắn mạch khi đề tắt webcam, không tăng số truy vấn JDBC).
+  - Bổ sung tham số lọc `camera` (`READY`, `AI_ALERT`, `ISSUE`) và `sort=ai` (`faceEventCount DESC, latestFaceAt DESC`) cho `participants` thông qua `participants-camera.sql` (giữ nguyên `participants.sql` cho các truy vấn mặc định và giữ chặn `400` với tham số không hợp lệ).
+  - Bổ sung mã lý do đóng phiên (`CAMERA_UNAVAILABLE`, `QUOTA_EXCEEDED`, `STREAM_BUSY`, `UNAUTHORIZED`) trên `CloseReason` của `LiveCameraSocket` mà không thay đổi bất kỳ thông điệp signaling hay quy tắc phân quyền nào.
+- **Giao diện & Quản lý đa luồng WebRTC (`proctoring/dashboard.jsp`, `assets/css/proctoring-dashboard.css`, `assets/js/live-camera.js`, `assets/js/proctoring-dashboard.js`):**
+  - Bổ sung thanh tab `Tổng quan & Lượt thi` / `Camera trực tiếp` đồng bộ hệ màu Fluent 2 / Indigo (`#5B5FC7`), bộ đếm **Camera sẵn sàng** và **Đang xem trực tiếp (`X / 4`)**, nút `Dừng tất cả`, thanh tìm kiếm/lọc/ưu tiên bất thường AI và phân trang `8 / 12 / 24` ô/trang.
+  - Mở rộng chiều viewer phía giảng viên trong `live-camera.js` (`window.liveCamera`, giữ nguyên 100% logic chia sẻ/chỉ báo phía sinh viên) hỗ trợ tối đa **4 luồng WebRTC đồng thời**, hiển thị đầy đủ 6 trạng thái (`Chưa xem`, `Đang kết nối`, `Đang xem`, `Mất kết nối`, `Camera không khả dụng`, `Lỗi`), thao tác `Xem camera` / `Dừng xem` / `Xem lại` và khung **Phóng lớn (`#camera-spotlight`)** gắn chung `MediaStream` hiện có (`0` peer mới).
+  - Triển khai đối chiếu DOM theo khóa tại chỗ (`cameraCards`) khi nhận invalidation từ Dashboard WebSocket: cập nhật tức thì số bất thường AI, trạng thái thi/kết nối/camera mà không ngắt video đang xem hợp lệ, không reset bộ lọc, focus hay vị trí cuộn; tự giải phóng luồng khi dừng xem, đổi trang, rời tab Camera, đổi đề, lượt thi kết thúc hoặc mất phiên/quyền.
+
+### 2. Nghiệm thu 7D.5B (`target/online-exam.war`, SHA-256 `CB87DF94F389B9655CE43C14385D39ADD2C13412837C0B45809A9EF91CA39104`)
+
+| Hạng mục kiểm thử | Log / Bằng chứng | Kết quả |
+| --- | --- | --- |
+| Build offline & kiểm tra cú pháp JS | `.\mvnw.cmd -o package`, `node --check` | **PASS** (Java release 21, `BUILD SUCCESS`, 0 lỗi cú pháp). |
+| 4 luồng WebRTC thật đồng thời & từ chối luồng thứ 5 | `scripts/verify-multicamera-7d5b.mjs`, `target/verify-7d5b-live.log` | **PASS** (5 sinh viên mở camera giả qua HTTPS/WSS `18445`; 4 luồng giải mã video thật đồng thời với `0` audio track và hiện thông báo quan sát đúng 4 sinh viên; luồng thứ 5 bị khóa/từ chối `Lỗi`, dừng 1 luồng giải phóng slot cho sinh viên thứ 5 xem thành công). |
+| Tìm kiếm, lọc, phân trang, ưu tiên AI & phóng lớn không tạo peer mới | `scripts/verify-multicamera-7d5b.mjs`, `VerifyAttempts.java` | **PASS** (`sort=ai` xếp `MC003` 2 AI → `MC005` 1 AI lên đầu; lọc `q`, `AI_ALERT`, phân trang `8` ô/trang; phóng lớn chia sẻ đúng `MediaStream` với `0` `RTCPeerConnection`/socket mới). |
+| Partial DOM Update khi đang xem, thu hồi luồng & tương thích AI/Evidence/thi | `scripts/verify-multicamera-7d5b.mjs`, `target/verify-7d5b-live.log` | **PASS** (sinh viên đang phát live thực hiện autosave, heartbeat, sự kiện `NO_FACE` và upload JPEG Evidence `204` → thẻ cập nhật `1 sự kiện AI` tại chỗ, giữ nguyên 4 phần tử `<video>` đang chạy và focus ô tìm kiếm; ngắt kết nối báo `Mất kết nối` + `Xem lại`; đổi trang, rời tab, đổi đề giải phóng về `0 / 4`). |
+| Responsive Edge 390 / 1280 px & ảnh chụp giao diện | `target/screenshots-7d5b/*.png` | **PASS** (`0` tràn ngang ở cả `390×844` và `1280×900`). |
+| Hồi quy 7D.1–7D.5A, 7A–7E.5, UX.1 và Real-time Dashboard 7F.1–7F.3C | `target/verify-7d5b-webcam-reg.log`, `target/verify-7d5b-full-reg.log` | **PASS** (exit 0 toàn bộ: MediaPipe AI, Evidence qua restart Tomcat, RBAC/quota/timeout signaling, Dashboard WS reload/logout, chấm điểm qua restart và 10/10 bố cục 390/1280 px). |
+| Môi trường ngoài phạm vi local loopback | — | **NOT RUN** camera vật lý thật, mạng WAN/NAT và TURN relay thực tế, triển khai nhiều node Tomcat / SFU (dừng đúng phạm vi 7D.5B; 7D.4 giữ nguyên `PARTIAL`). |
+
+## 7D.5C · Live Proctoring Validation
+
+Build và hồi quy Dashboard/lượt thi PASS. WebRTC loopback HTTPS/WSS phát 1, 2 và 4 video trong 60 giây mỗi mức. Bốn luồng đạt 7,62 FPS và 82–83 Kbps/luồng, mất 0/3408 gói RTP. Năm yêu cầu đồng thời qua hai tab cùng giảng viên cho đúng bốn luồng. Đã kiểm tra media cleanup, quyền, vòng đời và tương thích AI/Evidence/autosave/heartbeat. Camera vật lý, mất đường media độc lập và WAN/NAT/TURN thực tế NOT RUN. 7D.4 giữ PARTIAL. [Số đo, bằng chứng và checklist](webrtc-live-contract.md)
+
+## Exam UI · Focus Mode và Warning Popup (trước 7G.1)
+
+Thêm cửa sổ thi cùng nguồn có tên theo đề, fallback cùng tab khi popup bị chặn, resume theo lượt server và yêu cầu fullscreen từ nút bắt đầu hoặc tiếp tục. Trang trong cửa sổ dùng bố cục tập trung. Warning chính thức dùng một dialog với thông tin claim của server, nút xác nhận và lối quay lại toàn màn hình. Lựa chọn chưa gửi có thể phục hồi trên trình duyệt và cần sinh viên bấm Lưu. [Contract giao diện và cảnh báo](anti-cheat-configuration.md)
+
+Các file chính gồm AttemptServlet và AttemptService cho workspace và route thi. Các JSP attempt/start, workspace, take, confirm, history và exam/header hỗ trợ bố cục. exam-window.js, attempt-focus.css, attempt-warnings.js, browser-proctoring.js, attempt.js, attempt-contact.js và webcam.js nối hành vi của trang với vòng đời hiện có. ProctoringWarningDao, ProctoringWarningServlet và ProctoringService trả dữ liệu popup từ claim. VerifyAttempts.java và verify-attempt-browser.mjs chạy fixture Edge/MySQL cô lập.
+
+| Nghiệm thu | Kết quả |
+|---|---|
+| Maven offline và Edge trên WAR cuối 54695B1DD7725B84137BDD35CAF4AEF53DA8DD41430F6E371238B11867D66A75 | PASS, exit 0. Popup có tên, kích hoạt hai lần vẫn cùng cửa sổ, Fullscreen API thực trong Edge giữ qua POST/303 và reload trong khung. Modal vừa 390/1280 px, giữ focus, có hiệu ứng và tắt hiệu ứng với reduced motion. |
+| Đóng cửa sổ và fallback | PASS. Mô phỏng trình duyệt chặn popup bằng kết quả window.open rỗng. Tab hiện tại mở lại đúng lượt. Đáp án đã lưu còn trên server; lựa chọn mới chưa gửi được khôi phục và có thể lưu lại. |
+| Cảnh báo và chấm điểm | PASS. MySQL ghi một lượt, đúng hai sự kiện thoát fullscreen và ba cảnh báo, gồm một lần ẩn trang mô phỏng. Buộc nộp trừ 1 điểm theo snapshot, kết quả 1 điểm; submit thường và timeout đều chấm và chuyển sang lịch sử trong bố cục thi. |
+| Hồi quy nền, AI/Evidence và Live Camera | PASS cả ba suite trên WAR trước các chỉnh sửa cuối về phục hồi và chống tín hiệu lúc đóng trang. Bao gồm nhiều phiên, claim/ACK, restart, 10/10 bố cục, Evidence JPEG và bốn luồng WebRTC. Các ca thay đổi cuối chạy lại trên WAR chốt. |
+| Trình duyệt/môi trường ngoài fixture | NOT RUN thanh công cụ và popup blocker thật trên desktop có giao diện, phím Esc vật lý, camera thật, trình duyệt ngoài Edge. Việc mở popup, giữ fullscreen và lưu bản nháp tùy khả năng/chính sách trình duyệt. |
+
+Bằng chứng cục bộ gồm target/exam-focus-final.log, target/exam-focus-final-build.log, target/exam-focus-regression-status.txt và bộ ảnh before/after ở target/screenshots-exam-focus. Dừng trước 7G.1.
+
+### Theo dõi cửa sổ cảnh báo và chuẩn hóa múi giờ
+
+Trang thi kiểm tra cảnh báo khi quay lại tab hoặc vừa gửi sự kiện chuyển tab/thoát toàn màn hình được server chấp nhận. Cảnh báo đã tồn tại vẫn giao được qua claim khi lượt còn hoạt động dù mốc legacy thay đổi. Review phân biệt sự kiện nguồn và cảnh báo liên kết. Các mốc giao diện JSP và Dashboard dùng UTC+7, bao gồm cả giờ client và giờ server. Phân công và lọc sự kiện theo giờ nhập trên giao diện chuyển thành UTC tại servlet. Database, deadline và hợp đồng API cũ tiếp tục dùng UTC.
+
+Popup giữ cảnh báo đến thao tác xác nhận. Client gửi ACK sau khi sinh viên bấm nút và giữ modal nếu mạng lỗi. Bộ lọc Ngân hàng và Chủ đề ở Nội dung đề có gợi ý theo nguồn câu hỏi hợp lệ. Tên mẫu seed hiển thị là Chính sách giảng viên; đề chưa chọn mẫu hiển thị Không áp dụng mẫu.
+
+## My Profile & Account UI
+
+Tiếp quản `ProfileServlet`, `AccountProfileService`, `AccountProfileDao`, `AccountProfile`, `AvatarUrls` và phần mở rộng `AuthUser`/`AuthDao`/`AuthenticationService`. Giao diện gồm `profile.jsp`, `account.jsp`, `app-shell-start.jspf`, `app.css`, `ui.js` và `async-form.js`. Các route hồ sơ cùng luồng xác thực hiện có và dùng các cột `users` hiện hành. [Hợp đồng và cách chạy](account-profile-contract.md)
+
+Log bàn giao `target/verify-profile.log` dừng ở lỗi JDBC `Public Key Retrieval is not allowed`. Runner đã tắt TLS và dùng mật khẩu root rỗng, trong khi bộ nạp cấu hình JDBC bỏ qua giá trị rỗng. Sửa `scripts/verify-profile.ps1` để xác minh cổng và datadir, dùng TLS MySQL, cấp tài khoản JDBC riêng cho schema scratch và giữ log Tomcat theo lần chạy. Bổ sung ca kiểm thử trong `scripts/VerifyProfile.java` và `scripts/verify-profile-browser.mjs`. Các lần chạy sử dụng cùng WAR SHA-256 `81A42C0FCCA49A621324B0A5C5B18629F720801D018ADD26CB44FFFC35D33242`.
+
+| Nghiệm thu | Kết quả |
+|---|---|
+| Build và hồi quy auth | PASS. Maven offline package, `VerifyAuth` cho luồng lỗi, xoay/thu hồi/hết hạn phiên, vai trò và giới hạn đăng nhập. Kiểm tra cú pháp JS của runner, `ui.js` và `async-form.js`. |
+| Hồ sơ ba vai trò | PASS. ADMIN, TEACHER, STUDENT vào từ sidebar và topbar, sửa qua AJAX, tải ảnh HTTPS, đồng bộ tên/ảnh với trang tài khoản mà không đăng nhập lại. STUDENT kiểm tra ảnh lỗi và gỡ ảnh về chữ viết tắt. Edge headless 390/1280 CSS px không tràn ngang, kiểm tra menu mobile mở và đóng bằng Escape. |
+| Quyền và bảo mật | PASS. Khách chuyển về đăng nhập; POST sai CSRF và truy cập sai vai trò nhận 403. ID ngoài phiên không đổi hồ sơ được xem, POST thêm trường bị từ chối. Tên chứa HTML được escape, Edge chặn inline script theo CSP. URL avatar không hợp lệ bị từ chối, máy chủ ảnh scratch quan sát request từ trình duyệt không kèm Referer. Kiểm tra source xác nhận luồng avatar phía server chỉ kiểm tra cú pháp và lưu URL. |
+| Cập nhật đồng thời | PASS. Hai phiên ghi cùng `updated_at` nhận một HTTP 204 và một HTTP 409 trên MySQL. |
+| Đăng nhập, đổi mật khẩu và persistence | PASS. Email vẫn là định danh đăng nhập, mã người dùng bị từ chối. Đổi mật khẩu giữ phiên hiện tại và thu hồi phiên còn lại. Khởi động lại Tomcat giữ thông tin đã cập nhật, URL avatar và mật khẩu mới của fixture; mật khẩu cũ của STUDENT bị từ chối. |
+| Môi trường ngoài fixture | NOT RUN. DEV, production, thiết bị di động thật, Edge có giao diện và trình duyệt khác. |
+
+`verify-profile.ps1` cuối exit 0. Bằng chứng gồm `target/verify-profile-expanded.log`, `target/profile-final-build.log`, `target/profile-final-auth.log`, `target/profile-final-js.log`, `target/profile-mysql-ed9f45f0/tomcat/logs/stderr.log` và sáu ảnh trong `target/screenshots-profile`. Hai cổng scratch đã đóng sau khi chạy. Dừng sau My Profile & Account UI, trước 7G.1.

@@ -86,3 +86,12 @@ Sau commit dùng PROCTORING_EVENT_CREATED và luồng invalidation hiện có đ
 ## 7D.5A · Signaling camera
 
 Dashboard tiếp tục nhận hint và tải các panel qua REST như 7F. Luồng xem camera mở endpoint riêng cho đúng cặp đề/lượt. Đóng viewer hoặc từ chối signaling không đóng subscription Dashboard. [Contract signaling và quyền truy cập](webrtc-live-contract.md)
+
+## 7D.5B · Tích hợp tab Camera trực tiếp đa luồng
+
+- **Mở rộng tương thích ngược trên REST Dashboard:**
+  - `GET /teacher/proctoring/dashboard/summary` bổ sung `liveCameraEnabled` (boolean), `webcamMode` (`OFF`/`OPTIONAL`/`REQUIRED`) và `readyCameraCount` (số sinh viên `IN_PROGRESS`, `CONNECTED`, một phiên hoạt động có trạng thái camera gần nhất `CAMERA_READY`).
+  - `GET /teacher/proctoring/dashboard/participants` bổ sung tham số lọc tùy chọn `camera` (`""` | `READY` | `AI_ALERT` | `ISSUE`) và giá trị `sort=ai` (ưu tiên `faceEventCount DESC, latestFaceAt DESC`). Endpoint `events` tiếp tục từ chối `camera` và `sort=ai` với HTTP `400`.
+- **Điều phối Real-time theo tab đang mở:** Khi ở tab mặc định `Tổng quan & Lượt thi`, client giữ nguyên đúng 3 truy vấn REST (`summary`, `participants`, `events`) mà không phát sinh truy vấn nền cho tab camera. Khi giảng viên mở tab `Camera trực tiếp`, các hint WebSocket làm mới `summary` và lưới camera qua đối chiếu DOM theo khóa tại chỗ (`cameraCards`), bảo toàn các phần tử `<video>` WebRTC đang phát hợp lệ, bộ lọc, focus và vị trí cuộn; đồng thời giải phóng ngay các luồng không còn thuộc trang hiện tại, đã kết thúc lượt, mất kết nối hoặc khi rời tab / đổi đề / hết quyền.
+
+7D.5C xác nhận Dashboard tiếp tục nhận cập nhật trong khi bốn video giải mã. Bộ kiểm tra giữ nguyên các phần tử video và focus bộ lọc khi có autosave, heartbeat, sự kiện AI và Evidence. Hai tab cùng tài khoản tranh năm lượt xem và nhận tối đa bốn video ở tầng server. [Biên bản 7D.5C](webrtc-live-contract.md)

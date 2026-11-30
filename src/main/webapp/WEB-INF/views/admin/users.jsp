@@ -79,7 +79,7 @@
         <th>Email</th>
         <th>Vai trò</th>
         <th>Trạng thái</th>
-        <th>Ngày tạo (UTC)</th>
+        <th>Ngày tạo (UTC+7)</th>
         <th>Thao tác</th>
       </tr>
     </thead>
@@ -95,7 +95,7 @@
           <% } } %>
         </td>
         <td><span class="<%=uiBadge(row.status())%>"><%=Html.escape(row.status())%></span></td>
-        <td class="cell-sub"><%=Html.escape(row.created())%></td>
+        <td class="cell-sub"><%=vn.edu.onlineexam.util.VietnamTime.display(row.created())%></td>
         <td>
           <div class="cell-actions">
             <a class="btn btn-sm" href="users/edit?id=<%=row.id()%>">Sửa</a>

@@ -14,7 +14,7 @@ public final class AttemptService {
     private final AuthDao auth=new AuthDao();
     private final AttemptDao dao=new AttemptDao();
     public AttemptService(JdbcUnitOfWork jdbc){this.jdbc=jdbc;}
-    public record Admission(String title,long previous,int used,Integer limit,long open,String message,String enforcement,String webcam,boolean photo,boolean live){}
+    public record Admission(String title,long previous,int used,Integer limit,long open,String message,String enforcement,String webcam,boolean photo,boolean live,boolean fullscreen){}
     public record Item(Map<String,Object> question,List<Map<String,Object>> options){}
     public record Paper(long id,String title,String state,long seconds,List<Item> items,boolean focus,boolean fullscreen,boolean paste,String webcam,int noFaceSeconds,int manyFaceSeconds,boolean photo,boolean live){}
     private static boolean policy(Map<String,Object> row,String key){return Set.of("true","1").contains(String.valueOf(row.get(key)));}
@@ -47,7 +47,7 @@ public final class AttemptService {
         }
         int next=attempts.isEmpty()?1:Math.toIntExact(num(attempts.getFirst(),"attempt_no")+1);
         if(next>Short.MAX_VALUE && open==0)message="Đã hết số thứ tự lượt thi.";
-        return new Context(new Admission((String)e.get("title"),previous,attempts.size(),limit,open,message,enforcementNotice(e),webcam(e),policy(e,"photo"),policy(e,"live")),next,now,end,e,active.size()==1?active.getFirst():Map.of());
+        return new Context(new Admission((String)e.get("title"),previous,attempts.size(),limit,open,message,enforcementNotice(e),webcam(e),policy(e,"photo"),policy(e,"live"),policy(e,"fullscreen_policy")),next,now,end,e,active.size()==1?active.getFirst():Map.of());
     }
     private static int threshold(Map<String,Object> row,String flag,String seconds){
         if(!policy(row,flag))return 0;
@@ -124,6 +124,18 @@ public final class AttemptService {
                 }
             }
             return new Paper(id,(String)attempt.get("title"),state,seconds,items,policy(attempt,"monitor_focus"),policy(attempt,"monitor_fullscreen"),policy(attempt,"monitor_paste"),webcam(attempt),threshold(attempt,"no_face","no_seconds"),threshold(attempt,"many_faces","many_seconds"),policy(attempt,"photo"),policy(attempt,"live"));
+        });
+    }
+    public Map<String,Object> questionMedia(Access a,long attempt,long attachment)throws SQLException{
+        if(a==null || a.actor()==null || !"STUDENT".equals(a.role()))throw new SecurityException();
+        return jdbc.read(c->{
+            var active=auth.activeReadOnly(c,a.sessionRef());
+            if(active==null || active.userId()!=a.actor().id() || !auth.roles(c,a.actor().id()).contains("STUDENT"))throw new SecurityException();
+            var row=dao.readDetail(c,attempt,a.actor().id());
+            var now=dao.now(c);
+            if(!"IN_PROGRESS".equals(row.get("status")) || expired(row,now))throw new SecurityException();
+            entitled(c,row,a.actor().id(),now,false);
+            return dao.questionMedia(c,attempt,attachment);
         });
     }
     public static final class ForcedSubmission extends IllegalStateException {

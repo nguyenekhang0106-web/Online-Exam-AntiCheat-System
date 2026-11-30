@@ -9,7 +9,7 @@
         <option value="">Không áp dụng mẫu</option>
         <% Object currentPolicy=e.get("policy_id"); var policies=(List<Map<String,Object>>)request.getAttribute("policies");
         if(currentPolicy!=null && policies.stream().noneMatch(row->currentPolicy.equals(row.get("id")))){ %><option selected value="<%=currentPolicy%>">Giữ mẫu hiện tại #<%=currentPolicy%></option><% }
-        for(var policy:policies){ %><option value="<%=policy.get("id")%>" <%=Objects.equals(currentPolicy,policy.get("id"))?"selected":""%>><%=escape(policy.get("policy_name"))%></option><% } %>
+        for(var policy:policies){ %><option value="<%=policy.get("id")%>" <%=Objects.equals(currentPolicy,policy.get("id"))?"selected":""%>><%=escape(vn.edu.onlineexam.util.PolicyLabels.display(policy.get("policy_name")))%></option><% } %>
       </select>
     </label>
   </div>

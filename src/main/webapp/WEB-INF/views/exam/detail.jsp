@@ -76,7 +76,7 @@
 <div data-exam-region="policy" style="display:contents">
 <section class="card" id="anti-cheat">
   <h2>Cấu hình chống gian lận</h2>
-  <p>Mẫu quy định thi: <strong><%=rules.get("policy_name")==null?"Không áp dụng mẫu":escape(rules.get("policy_name"))%></strong></p>
+  <p>Mẫu quy định thi: <strong><%=escape(vn.edu.onlineexam.util.PolicyLabels.display(rules.get("policy_name")))%></strong></p>
   <ul>
     <li>Chuyển tab và rời cửa sổ: <%=focus?"đang theo dõi":"tắt"%>. <% if(focus){ %>Cho phép chuyển tab <%=escape(rules.get("max_tab_switches"))%> lần. Rời cửa sổ chỉ ghi nhận sự kiện.<% } %></li>
     <li>Thoát toàn màn hình: <%=fullscreen?"đang theo dõi, giới hạn "+escape(rules.get("max_fullscreen_exits"))+" lần":"tắt"%>.</li>
@@ -191,8 +191,16 @@
     <h3 style="margin-bottom:.75rem">Chọn câu đã công bố</h3>
     <form class="filters" style="margin-bottom:1rem">
       <input type="hidden" name="id" value="<%=e.get("id")%>">
-      <label>Ngân hàng <input name="bank" value="<%=escape(Objects.toString(request.getParameter("bank"),""))%>"></label>
-      <label>Chủ đề <input name="topic" value="<%=escape(Objects.toString(request.getParameter("topic"),""))%>"></label>
+       <label>Ngân hàng <input name="bank" list="exam-bank-suggestions" autocomplete="off" value="<%=escape(Objects.toString(request.getParameter("bank"),""))%>"></label>
+       <label>Chủ đề <input name="topic" list="exam-topic-suggestions" autocomplete="off" value="<%=escape(Objects.toString(request.getParameter("topic"),""))%>"></label>
+       <% var bankSuggestions=new TreeSet<String>();
+          var topicSuggestions=new TreeSet<String>();
+          for(var hint:detail.filterSuggestions()){
+              bankSuggestions.add((String)hint.get("bank_name"));
+              if(hint.get("topic_name")!=null)topicSuggestions.add((String)hint.get("topic_name"));
+          } %>
+       <datalist id="exam-bank-suggestions"><% for(String hint:bankSuggestions){ %><option value="<%=escape(hint)%>"></option><% } %></datalist>
+       <datalist id="exam-topic-suggestions"><% for(String hint:topicSuggestions){ %><option value="<%=escape(hint)%>"></option><% } %></datalist>
       <label>Độ khó
         <select name="difficulty">
           <option value="">Tất cả</option>
@@ -258,8 +266,9 @@
             </select>
           </label>
           <% } %>
-          <label>Mở (UTC) <input name="opens" type="datetime-local" required></label>
-          <label>Đóng (UTC) <input name="closes" type="datetime-local" required></label>
+          <input type="hidden" name="timeZone" value="VN">
+          <label>Mở (UTC+7) <input name="opens" type="datetime-local" required></label>
+          <label>Đóng (UTC+7) <input name="closes" type="datetime-local" required></label>
           <label>Số lượt tối đa <input type="number" min="1" max="32767" name="limit" placeholder="Bỏ trống nếu theo đề"></label>
           <div class="form-actions">
             <button class="btn-primary btn-sm" name="action" value="assign">Tạo lịch</button>

@@ -1,0 +1,20 @@
+<%@ page pageEncoding="UTF-8" contentType="text/html; charset=UTF-8" %>
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Cửa sổ thi | Online Exam</title>
+  <link rel="stylesheet" href="../assets/css/app.css">
+  <link rel="stylesheet" href="../assets/css/attempt-focus.css">
+  <script src="../assets/js/exam-window.js" defer></script>
+</head>
+<body class="exam-workspace">
+  <section id="exam-frame-recovery" hidden>
+    <p role="status">Chưa mở được trang thi. Kiểm tra kết nối hoặc đăng nhập lại rồi thử mở lượt đang có.</p>
+    <button type="button" class="btn" id="exam-frame-retry">Tải lại trang chuẩn bị</button>
+  </section>
+  <iframe id="exam-frame" title="Cửa sổ làm bài thi" allow="fullscreen; camera"
+      src="attempts?action=start&amp;exam=${exam}&amp;focus=1"></iframe>
+</body>
+</html>

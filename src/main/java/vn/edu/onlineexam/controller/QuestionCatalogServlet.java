@@ -15,6 +15,7 @@ import vn.edu.onlineexam.service.QuestionBankService.Access;
 import vn.edu.onlineexam.util.ConnectionFactory;
 
 @WebServlet({"/admin/topics/*","/teacher/topics/*","/admin/banks/*","/teacher/banks/*","/admin/questions/*","/teacher/questions/*"})
+@jakarta.servlet.annotation.MultipartConfig(maxFileSize=QuestionMedia.MAX_FILE,maxRequestSize=11L*1024*1024)
 public final class QuestionCatalogServlet extends HttpServlet {
     private final QuestionBankService catalog=new QuestionBankService(new JdbcUnitOfWork(()->ConnectionFactory.fromEnvironment().open()));
     private static String p(HttpServletRequest r,String key,String def){return Objects.requireNonNullElse(r.getParameter(key),def);}
@@ -47,6 +48,10 @@ public final class QuestionCatalogServlet extends HttpServlet {
         boolean manage=m==Module.topics || "TEACHER".equals(a.role());
         r.setAttribute("base",base);r.setAttribute("module",m.name());r.setAttribute("manage",manage);
         try{
+            if(!post && m==Module.questions && op.equals("/media")){
+                QuestionMediaResponse.send(r,s,catalog.media(a,id(r),num(r,"attachment",0)));
+                return;
+            }
             if(!Set.of("/","/detail","/new","/edit","/publish","/archive").contains(op)){s.sendError(404);return;}
             if((op.equals("/publish") || op.equals("/archive")) && m!=Module.questions){s.sendError(404);return;}
             if(!post){
@@ -97,7 +102,12 @@ public final class QuestionCatalogServlet extends HttpServlet {
             else id=switch(m){
                 case topics -> {long parent=num(r,"parent",0);yield catalog.topic(a,id,stamp,num(r,"subject",0),parent==0?null:parent,p(r,"code",""),p(r,"name",""),Math.toIntExact(num(r,"order",0)));}
                 case banks -> catalog.bank(a,id,stamp,num(r,"subject",0),p(r,"name",""),p(r,"description",""),p(r,"visibility","PRIVATE"));
-                case questions -> catalog.question(a,id,stamp,draft(r),r.getParameter("topicCode"));
+                case questions -> {
+                    boolean multipart=r.getContentType()!=null && r.getContentType().startsWith("multipart/form-data");
+                    yield catalog.question(a,id,stamp,draft(r),r.getParameter("topicCode"),
+                        multipart?QuestionMedia.upload(r.getPart("questionImage"),true):null,
+                        multipart?QuestionMedia.upload(r.getPart("questionAudio"),false):null);
+                }
             };
             if(partial){
                 s.setStatus(204);

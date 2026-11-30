@@ -9,7 +9,8 @@ public final class ExamQuestionDao extends QuestionCatalogDao {
         FROM question_versions v JOIN questions q ON q.id=v.question_id JOIN question_banks b ON b.id=q.bank_id
         WHERE b.subject_id=? AND b.owner_id=? AND q.author_id=? AND q.status='PUBLISHED'
         AND v.version_no=(SELECT MAX(v2.version_no) FROM question_versions v2 WHERE v2.question_id=q.id)
-        AND NOT EXISTS(SELECT 1 FROM question_attachments a WHERE a.question_version_id=v.id)
+        AND NOT EXISTS(SELECT 1 FROM question_attachments a WHERE a.question_version_id=v.id
+          AND (a.option_id IS NOT NULL OR a.storage_key NOT LIKE 'question-media/%'))
         AND TRIM(v.content)<>''
         AND (SELECT COUNT(DISTINCT NULLIF(TRIM(o.option_content),'')) FROM question_version_options o WHERE o.question_version_id=v.id)>=2
         AND (SELECT COUNT(*)=COUNT(DISTINCT TRIM(o.option_content)) FROM question_version_options o WHERE o.question_version_id=v.id)
@@ -21,6 +22,10 @@ public final class ExamQuestionDao extends QuestionCatalogDao {
         return rows(c,"SELECT v.id,v.content,b.bank_name,q.difficulty,v.version_no "+SOURCE+
                 " AND (?='' OR q.difficulty=?) AND LOCATE(?,b.bank_name)>0 AND (?='' OR EXISTS(SELECT 1 FROM topics t WHERE t.id=q.topic_id AND LOCATE(?,t.topic_name)>0)) ORDER BY b.bank_name,v.id",
                 subject,owner,owner,difficulty,difficulty,bank,topic,topic);
+    }
+    public List<Map<String,Object>> filterSuggestions(Connection c,long subject,long owner) throws SQLException {
+        return rows(c,"SELECT DISTINCT b.bank_name,(SELECT t.topic_name FROM topics t WHERE t.id=q.topic_id) topic_name "
+                +SOURCE+" ORDER BY b.bank_name,topic_name",subject,owner,owner);
     }
     public void validate(Connection c,long subject,long owner,long version) throws SQLException {
         one(c,"SELECT v.id "+SOURCE+" AND v.id=? FOR UPDATE",subject,owner,owner,version);

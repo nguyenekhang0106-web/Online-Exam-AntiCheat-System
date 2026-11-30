@@ -3,7 +3,7 @@
 <%@ include file="../exam/header.jspf" %>
 <%@ page import="vn.edu.onlineexam.service.AttemptService.*" %>
 
-<div class="page-header">
+<div class="page-header" data-exam-ended>
   <div class="page-header-info">
     <h1>Lịch sử lượt thi</h1>
     <% if("STUDENT".equals(request.getAttribute("roleLabel"))){ %><a href="<%=request.getContextPath()%>/student/proctoring/warnings">Nhắc nhở trong lượt thi</a><% } %>
@@ -11,7 +11,9 @@
   </div>
   <% if("STUDENT".equals(request.getAttribute("roleLabel"))){ %>
   <div class="page-actions">
-    <a class="btn btn-primary" href="schedule">Xem lịch thi</a>
+    <% if(Boolean.TRUE.equals(request.getAttribute("focusedExam"))){ %>
+    <a class="btn btn-primary" data-return-main href="schedule" target="_top">Quay về cửa sổ chính</a>
+    <% } else { %><a class="btn btn-primary" href="schedule">Xem lịch thi</a><% } %>
   </div>
   <% } %>
 </div>
@@ -37,12 +39,12 @@
     <dialog class="history-dialog" id="exam-<%=examId%>" aria-labelledby="exam-title-<%=examId%>">
       <header><h2 id="exam-title-<%=examId%>"><%=escape(title)%></h2><form method="dialog"><button class="btn" autofocus>Đóng</button></form></header>
       <div class="history-scroll" tabindex="0" aria-label="Danh sách lượt thi">
-        <table><thead><tr><th>Sinh viên</th><th>Lớp hành chính hiện tại</th><th>Lượt thi</th><th>Thời gian (UTC)</th><th>Điểm và kết quả</th></tr></thead>
+        <table><thead><tr><th>Sinh viên</th><th>Lớp hành chính hiện tại</th><th>Lượt thi</th><th>Thời gian (UTC+7)</th><th>Điểm và kết quả</th></tr></thead>
         <tbody><% for(var a:attempts){ %><tr>
           <td><strong><%=escape(a.get("full_name"))%></strong><small><%=escape(a.get("user_code"))%></small><small><%=escape(a.get("email"))%></small></td>
           <td><%=escape(Objects.requireNonNullElse(a.get("current_classes"),"Chưa có lớp"))%></td>
           <td>Lượt <%=a.get("attempt_no")%><small><%=escape(a.get("status"))%></small></td>
-          <td>Bắt đầu: <%=escape(a.get("started_at"))%><small>Nộp: <%=escape(Objects.requireNonNullElse(a.get("submitted_at"),"Chưa nộp"))%></small></td>
+          <td>Bắt đầu: <%=vn.edu.onlineexam.util.VietnamTime.display(a.get("started_at"))%><small>Nộp: <%=vn.edu.onlineexam.util.VietnamTime.display(a.get("submitted_at"),"Chưa nộp")%></small></td>
           <td><% if(a.get("score")!=null){ %><strong><%=a.get("score")%> / <%=a.get("maximum")%></strong>
             <small><%=a.get("percentage")%>% · <%=Set.of("true","1").contains(a.get("passed").toString())?"Đạt":"Chưa đạt"%></small>
             <% if("1".equals(a.get("chosen").toString())){ %><small>Kết quả được chọn</small><% } %>
@@ -85,8 +87,8 @@
         <div><dt>Mã sinh viên</dt><dd><%=escape(a.get("user_code"))%></dd></div>
         <div><dt>Email</dt><dd><%=escape(a.get("email"))%></dd></div>
         <div><dt>Lớp hành chính hiện tại</dt><dd><%=escape(Objects.requireNonNullElse(a.get("current_classes"),"Chưa có lớp"))%></dd></div>
-        <div><dt>Bắt đầu (UTC)</dt><dd><%=escape(a.get("started_at"))%></dd></div>
-        <div><dt>Nộp bài (UTC)</dt><dd><%=escape(Objects.requireNonNullElse(a.get("submitted_at"),"Chưa nộp"))%></dd></div>
+        <div><dt>Bắt đầu (UTC+7)</dt><dd><%=vn.edu.onlineexam.util.VietnamTime.display(a.get("started_at"))%></dd></div>
+        <div><dt>Nộp bài (UTC+7)</dt><dd><%=vn.edu.onlineexam.util.VietnamTime.display(a.get("submitted_at"),"Chưa nộp")%></dd></div>
         <div><dt>Điểm đạt được</dt><dd>
           <% if(a.get("score")!=null){ %>
             <%=escape(a.get("score"))%> / <%=escape(a.get("maximum"))%> (<%=escape(a.get("percentage"))%>%)

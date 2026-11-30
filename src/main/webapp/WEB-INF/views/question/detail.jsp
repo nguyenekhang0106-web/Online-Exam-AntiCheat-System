@@ -77,8 +77,8 @@
     <% if(questions){ %>
       <div class="detail-item"><dt>Chủ đề</dt><dd><%=row.get("topic_id")==null?"Chưa gán":h(row.get("topic_code"))+" · "+h(row.get("topic_name"))%></dd></div>
       <div class="detail-item"><dt>Tác giả</dt><dd><%=h(row.get("author_name"))%></dd></div>
-      <div class="detail-item"><dt>Ngày tạo (UTC)</dt><dd><%=h(row.get("created_at"))%></dd></div>
-      <div class="detail-item"><dt>Cập nhật (UTC)</dt><dd><%=h(row.get("updated_at"))%></dd></div>
+      <div class="detail-item"><dt>Ngày tạo (UTC+7)</dt><dd><%=vn.edu.onlineexam.util.VietnamTime.display(row.get("created_at"))%></dd></div>
+      <div class="detail-item"><dt>Cập nhật (UTC+7)</dt><dd><%=vn.edu.onlineexam.util.VietnamTime.display(row.get("updated_at"))%></dd></div>
       <div class="detail-item"><dt>Ngân hàng câu hỏi</dt><dd><a href="<%=base.substring(0,base.lastIndexOf('/'))%>/banks/detail?id=<%=h(row.get("bank_id"))%>"><%=h(row.get("bank_name"))%></a></dd></div>
       <% if(manage){ %>
         <div class="detail-item"><dt>Phiên bản</dt><dd>v<%=h(row.get("version_no"))%></dd></div>
@@ -91,6 +91,18 @@
 </div>
 <% if(!partial){ %>
 <% if(questions && manage){ %>
+<% var media=(List<Map<String,Object>>)row.getOrDefault("media",List.of());
+   for(var file:media){
+       String url=base+"/media?id="+row.get("id")+"&amp;attachment="+file.get("id"); %>
+  <div class="card">
+    <p><%=h(file.get("original_filename"))%></p>
+    <% if(String.valueOf(file.get("media_type")).startsWith("image/")){ %>
+      <img style="max-width:100%;height:auto" alt="Ảnh minh họa câu hỏi" src="<%=url%>">
+    <% }else{ %>
+      <audio controls preload="none" aria-label="Âm thanh câu hỏi" src="<%=url%>"></audio>
+    <% } %>
+  </div>
+<% } %>
 <div class="card">
   <div class="card-header">
     <h2 class="card-title">Danh sách phương án</h2>

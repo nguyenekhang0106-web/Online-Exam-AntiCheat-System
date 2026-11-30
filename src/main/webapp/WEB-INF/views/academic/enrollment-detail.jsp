@@ -37,7 +37,7 @@
     <div class="detail-item"><dt>Lớp học phần</dt><dd>#<%=r.offering()%> · <%=Html.escape(r.subject())%> · <%=Html.escape(r.schoolClass())%></dd></div>
     <div class="detail-item"><dt>Năm học / học kỳ</dt><dd><%=Html.escape(r.year())%> / <%=Html.escape(r.semester())%></dd></div>
     <div class="detail-item"><dt>Trạng thái</dt><dd><span class="<%=uiBadge(r.status())%>"><%=Html.escape(r.status())%></span></dd></div>
-    <div class="detail-item"><dt>Ngày ghi danh (UTC)</dt><dd><%=Html.escape(r.enrolledAt())%></dd></div>
+    <div class="detail-item"><dt>Ngày ghi danh (UTC+7)</dt><dd><%=vn.edu.onlineexam.util.VietnamTime.display(r.enrolledAt())%></dd></div>
   </dl>
 
   <% if("ADMIN".equals(request.getAttribute("roleLabel")) && r.status().equals("ENROLLED")){ %>

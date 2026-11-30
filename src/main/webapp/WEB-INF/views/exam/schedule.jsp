@@ -5,7 +5,7 @@
 <div class="page-header">
   <div class="page-header-info">
     <h1>Lịch thi của tôi</h1>
-    <p class="page-subtitle">Danh sách các kỳ thi đang mở hoặc sắp diễn ra dành cho bạn (giờ UTC).</p>
+    <p class="page-subtitle">Danh sách các kỳ thi đang mở hoặc sắp diễn ra dành cho bạn (giờ Việt Nam, UTC+7).</p>
   </div>
   <div class="page-actions">
     <a class="btn" href="attempts">Lịch sử lượt thi</a>

@@ -40,3 +40,27 @@ Các bảng và Bean hiện hữu gồm ProctoringPolicy, Exam, ExamAttempt, Att
 | ProctoringService, ProctoringWarningServlet, attempt/take.jsp, attempt-warnings.js | Claim giữ quyền và khóa lượt, kèm tổng warning MySQL và ngưỡng khi bật enforcement. Trang hiển thị số chính thức sau claim, kể cả khi không có banner mới. |
 | VerifyAttempts.java, verify-attempt-browser.mjs | Kịch bản Edge thao tác form thật, tạo/chọn quy định, công bố, phân công, làm bài, reload và kiểm điểm trong MySQL. |
 
+
+## Focus Mode và cảnh báo trong trang thi
+
+Trang chuẩn bị mở cửa sổ có tên theo đề bằng thao tác người dùng. Cửa sổ chứa khung cùng nguồn để cập nhật trang chuẩn bị, bài thi, xác nhận và lịch sử. Nếu trình duyệt chặn popup, cùng luồng mở ngay trong tab hiện tại. Trang chính báo trạng thái và đưa focus về cửa sổ đang mở. Khi đóng hoặc tải lại cửa sổ, trang chuẩn bị đọc lượt còn mở từ server. POST bắt đầu dùng guard của trang và kiểm tra lượt hiện có trong transaction.
+
+Với đề theo dõi toàn màn hình, nút bắt đầu hoặc tiếp tục gọi Fullscreen API trên phần tử khung từ thao tác click. Khung giữ nguyên qua POST/303 và GET bài thi. Trình duyệt quyết định cho phép, giao diện đưa hướng dẫn ở đầu bài khi bị từ chối. Detector chỉ xét việc chuyển từ toàn màn hình đã quan sát được sang trạng thái thường trong trang bài thi còn hoạt động. Chuyển tiếp khi đóng/tải lại được loại khi pagehide xảy ra trước lượt gửi trì hoãn; trong lúc xin quyền camera, detector không suy diễn vi phạm từ chuyển focus hoặc fullscreen. Popup khôi phục toàn màn hình giải thích tín hiệu đang được kiểm tra.
+
+Warning chính thức vẫn theo claim/ACK và số đếm của server. Response claim bổ sung ID cảnh báo, mã quy tắc và điểm trừ nếu enforcement bật. ID dùng gộp retry vào cùng dialog; claim hợp lệ tiếp theo có thể thêm nội dung vào dialog đang mở. Dialog có focus, hỗ trợ giảm chuyển động và ACK sau khi render. Tín hiệu AI và trạng thái kết nối giữ kênh riêng. Forced submission kết thúc dialog và tải trang terminal theo chính sách công bố điểm.
+
+Lựa chọn chưa được server xác nhận ở cửa sổ thi có thể được lưu tạm bằng localStorage theo đường dẫn, ID lượt, ID câu và revision. Chỉ giữ ID phương án, có mốc hết hạn theo thời gian còn lại của bài. Khôi phục yêu cầu sinh viên kiểm tra và bấm Lưu, kể cả khi server đã có revision mới. Đáp án đã xác nhận vẫn do server giữ. Trình duyệt chặn hoặc xóa bộ nhớ cục bộ có thể làm mất phần chưa gửi; khi đó giao diện vẫn cho thử lưu trong trang hiện tại.
+
+### Hiển thị giờ Việt Nam và nhận cảnh báo khi trở lại bài thi
+
+Dashboard, lịch thi và phân công, lịch sử bài thi, cảnh báo, sự kiện và review hiển thị giờ Việt Nam (UTC+7). Giờ server nhận và giờ trình duyệt báo đều được chuyển từ UTC tại ranh giới trình bày. Ô thời điểm phân công và bộ lọc sự kiện có trường timeZone=VN để server chuyển ngược về UTC. Yêu cầu HTTP cũ thiếu trường này tiếp tục dùng quy ước UTC; dữ liệu, snapshot, deadline và timestamp trên WebSocket giữ UTC.
+
+Trang thi hỏi claim ngay khi quay lại focus, hiển thị trở lại, nối mạng hoặc khi server đã nhận tín hiệu chuyển tab/thoát fullscreen. Các lần kiểm tra đồng thời được gộp và vẫn dùng lease/ACK. Review ghi rõ sự kiện nào liên kết với warning chính thức. Bản ghi INFO, số lần quan sát và dòng đánh giá vượt giới hạn là các thông tin độc lập với việc claim đã phát warning. Lượt theo policy cũ ngoài mốc kích hoạt được giải thích tại dòng trạng thái của sinh viên.
+
+Mốc kích hoạt legacy chỉ kiểm soát việc tạo warning mới. Warning chính thức đã lưu và còn chờ hiển thị vẫn có thể được claim trong lượt còn hiệu lực, kể cả khi mốc cấu hình đã đổi. Warning đã ACK tiếp tục có trong lịch sử.
+
+### Xác nhận cảnh báo và gợi ý bộ lọc đề
+
+Trang thi giữ modal đến khi sinh viên bấm xác nhận. Fullscreen restore và phím Escape không xác nhận cảnh báo. Client gửi ACK từ nút xác nhận, giữ modal khi ACK gặp lỗi mạng, và hợp nhất các lần giao lại theo ID. Forced submission và hết lượt vẫn ưu tiên đóng trang thi. Các cảnh báo đã được phiên bản cũ ACK không phát lại.
+
+Danh sách đề gợi ý tên như trước. Bộ lọc Ngân hàng và Chủ đề trong nội dung đề nháp dùng datalist lấy từ nguồn câu hỏi được phép dùng của đề, kể cả khi bộ lọc hiện tại không khớp. Mẫu seed mang tên Chính sách thử nghiệm hiển thị thành Chính sách giảng viên, còn đề không chọn mẫu hiển thị Không áp dụng mẫu. ID, nội dung chính sách và snapshot không đổi.

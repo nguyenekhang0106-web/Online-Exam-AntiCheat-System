@@ -43,7 +43,25 @@ public final class QuestionDao extends QuestionCatalogDao {
         return exists(c,"SELECT 1 FROM question_versions v JOIN exam_questions e ON e.question_version_id=v.id WHERE v.question_id=? LIMIT 1",id);
     }
     public boolean attachments(Connection c,long version)throws SQLException{
-        return exists(c,"SELECT 1 FROM question_attachments WHERE question_version_id=? LIMIT 1",version);
+        return exists(c,"SELECT 1 FROM question_attachments WHERE question_version_id=? AND (option_id IS NOT NULL OR storage_key NOT LIKE 'question-media/%') LIMIT 1",version);
+    }
+    public void attach(Connection c,long version,vn.edu.onlineexam.service.QuestionMedia.Stored media)throws SQLException{
+        update(c,"INSERT INTO question_attachments(question_version_id,storage_key,original_filename,media_type,size_bytes,sha256) VALUES(?,?,?,?,?,?)",
+            version,media.key(),media.filename(),media.type(),media.size(),media.hash());
+    }
+    public void carryMedia(Connection c,long from,long to,boolean image,boolean audio)throws SQLException{
+        update(c,"""
+            INSERT INTO question_attachments(question_version_id,storage_key,original_filename,media_type,size_bytes,sha256)
+            SELECT ?,storage_key,original_filename,media_type,size_bytes,sha256 FROM question_attachments
+            WHERE question_version_id=? AND option_id IS NULL AND storage_key LIKE 'question-media/%'
+            AND ((? AND media_type LIKE 'image/%') OR (? AND media_type LIKE 'audio/%'))
+            """,to,from,image,audio);
+    }
+    public List<Map<String,Object>> media(Connection c,long version)throws SQLException{
+        return rows(c,"SELECT id,media_type,original_filename FROM question_attachments WHERE question_version_id=? AND option_id IS NULL AND storage_key LIKE 'question-media/%' ORDER BY id",version);
+    }
+    public Map<String,Object> mediaFile(Connection c,long version,long attachment)throws SQLException{
+        return one(c,"SELECT storage_key,media_type,size_bytes FROM question_attachments WHERE question_version_id=? AND id=? AND option_id IS NULL AND storage_key LIKE 'question-media/%'",version,attachment);
     }
     public long save(Connection c,long id,long actor,Draft d,int number)throws SQLException{
         Long topic=d.topic()==0?null:d.topic();

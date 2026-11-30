@@ -20,10 +20,14 @@ public final class ProctoringWarningServlet extends HttpServlet {
             String token=ack?UUID.fromString(Objects.requireNonNullElse(r.getParameter("token"),"")).toString():null;
             var row=service.delivery(ProctoringEventServlet.access(r),Long.parseLong(r.getParameter("attempt")),token);
             if(row.containsKey("terminal")){s.setHeader("X-Attempt-State","FORCED_SUBMITTED");s.setStatus(204);return;}
+            if(row.containsKey("warningInactive"))s.setHeader("X-Warning-Availability","LEGACY_INACTIVE");
             if(row.containsKey("count"))s.setHeader("X-Warning-Count",row.get("count").toString());
             if(row.get("limit")!=null)s.setHeader("X-Warning-Limit",row.get("limit").toString());
+            if(row.get("penalty")!=null)s.setHeader("X-Warning-Penalty",row.get("penalty").toString());
             if(!row.containsKey("token")){s.setStatus(204);return;}
             s.setHeader("X-Warning-Claim",row.get("token").toString());
+            s.setHeader("X-Warning-Id",row.get("id").toString());
+            s.setHeader("X-Warning-Rule",row.get("rule_code").toString());
             s.setContentType("text/plain;charset=UTF-8");
             s.getWriter().print(row.get("body"));
         }catch(IllegalArgumentException ex){s.sendError(400);}

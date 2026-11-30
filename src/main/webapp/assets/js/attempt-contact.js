@@ -59,6 +59,7 @@
     window.addEventListener("online", () => { if (!stopped) { output.textContent = "Đang xác minh lại kết nối với máy chủ."; schedule(0); } });
     window.addEventListener("pagehide", stop);
     window.addEventListener("attempt:leaving", stop);
+    window.addEventListener("attempt:terminal", stop);
     form.addEventListener("submit", stop);
     check();
 })();

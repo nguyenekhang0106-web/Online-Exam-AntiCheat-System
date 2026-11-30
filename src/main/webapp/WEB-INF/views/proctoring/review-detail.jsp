@@ -13,6 +13,11 @@
 
     // Build a set of event IDs that already have reviews
     var reviewedEventIds = new java.util.HashSet<Long>();
+    var warningEventIds = new java.util.HashSet<Long>();
+    for(var warning:warnings){
+        Object sourceId=warning.get("source_event_id");
+        if(sourceId instanceof Number)warningEventIds.add(((Number)sourceId).longValue());
+    }
     for (var rv : reviews) {
         Object eid = rv.get("related_event_id");
         if (eid != null) reviewedEventIds.add(((Number) eid).longValue());
@@ -79,7 +84,7 @@
 <% for (var w : warnings) { %>
 <div class="warning-card card">
 <p><strong><%=escape(w.get("rule_code"))%></strong> · <%=w.get("observed_count")%> lần · Giới hạn <%=w.get("applied_limit")%></p>
-<p>Thời điểm: <%=w.get("created_at")%> UTC · Sự kiện #<%=w.get("source_event_id")%></p>
+<p>Thời điểm: <%=vn.edu.onlineexam.util.VietnamTime.display(w.get("created_at"))%> · Sự kiện #<%=w.get("source_event_id")%></p>
 </div>
 <% } %>
 </div>
@@ -99,12 +104,14 @@
     String source = String.valueOf(event.get("source"));
     long count=(Long)event.get("observations");
     String assessment=(String)event.get("assessment");
+    boolean officialWarning=warningEventIds.contains(eid);
 %>
 <div id="event-<%=eid%>" data-row-key="event-<%=eid%>" tabindex="-1" class="event-card card <%=alreadyReviewed ? "reviewed" : "pending"%>">
 <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
 <span class="badge badge-purple"><%=escape(code)%></span>
 <span class="badge"><%=escape(event.get("severity"))%></span>
-<span><%=escape(event.get("server_received_at"))%> UTC</span>
+<% if(officialWarning){ %><span class="badge badge-purple">Đã tạo cảnh báo chính thức</span><% } %>
+<span><%=vn.edu.onlineexam.util.VietnamTime.display(event.get("server_received_at"))%></span>
 <% if (alreadyReviewed) { %><span class="badge badge-green">Đã xem xét</span>
 <% } else { %><span class="badge badge-red">Chưa xem xét</span><% } %>
 </div>
@@ -116,10 +123,9 @@
 <a href="../evidence?attempt=<%=aid%>&amp;event=<%=eid%>" target="_blank" rel="noopener noreferrer">Xem ảnh</a>
 <% break; case "EXPIRED": %>Đã hết hạn<% break; case "PENDING": %>Đang chờ ảnh<% break; case "INCOMPLETE": %>Chưa nhận được ảnh từ trình duyệt<% break; case "FAILED": %>Tải ảnh thất bại<% break; default: %>Không lưu ảnh<% } %></p><% } %>
 <p><strong>Đánh giá theo chính sách:</strong> <%=escape(assessment)%></p>
-<% if (event.get("policy_name") != null) { %>
-<p><strong>Mẫu giám sát:</strong> <%=escape(event.get("policy_name"))%></p>
-<% } %>
-<p><strong>Thời điểm phía sinh viên:</strong> <%=escape(event.get("client_occurred_at"))%></p>
+<% if(!officialWarning){ %><p class="cell-sub">Sự kiện này không có cảnh báo chính thức liên kết.</p><% } %>
+<p><strong>Mẫu giám sát:</strong> <%=escape(vn.edu.onlineexam.util.PolicyLabels.display(event.get("policy_name")))%></p>
+<p><strong>Thời điểm phía sinh viên:</strong> <%=vn.edu.onlineexam.util.VietnamTime.display(event.get("client_occurred_at"))%></p>
 
 <% if (!alreadyReviewed && isTeacher) { %>
 <details class="review-form"><summary>Ghi nhận quyết định cho sự kiện #<%=eid%></summary>
@@ -146,7 +152,7 @@
 <div class="review-history">
 <p><strong>Quyết định:</strong> <%=escape(rv.get("decision"))%></p>
 <% if (rv.get("reason") != null) { %><p><strong>Ghi chú:</strong> <%=escape(rv.get("reason"))%></p><% } %>
-<p><strong>Người review:</strong> <%=escape(rv.get("reviewer_name"))%> · <%=escape(rv.get("reviewed_at"))%> UTC</p>
+<p><strong>Người review:</strong> <%=escape(rv.get("reviewer_name"))%> · <%=vn.edu.onlineexam.util.VietnamTime.display(rv.get("reviewed_at"))%></p>
 </div>
 <% }} %>
 <% } %>
@@ -170,7 +176,7 @@
 <% if (rv.get("related_event_id") != null) { %><p>Sự kiện #<%=rv.get("related_event_id")%>
 <% if (rv.get("event_code") != null) { %> · <%=escape(rv.get("event_code"))%><% } %></p><% } %>
 <% if (rv.get("reason") != null) { %><p><strong>Ghi chú:</strong> <%=escape(rv.get("reason"))%></p><% } %>
-<p><strong>Người review:</strong> <%=escape(rv.get("reviewer_name"))%> · <%=escape(rv.get("reviewed_at"))%> UTC</p>
+<p><strong>Người review:</strong> <%=escape(rv.get("reviewer_name"))%> · <%=vn.edu.onlineexam.util.VietnamTime.display(rv.get("reviewed_at"))%></p>
 </div>
 <% } %>
 </div>

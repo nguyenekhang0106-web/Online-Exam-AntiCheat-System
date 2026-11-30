@@ -28,7 +28,7 @@ public final class AuthenticationService {
             var roles=dao.roles(c,account.getId());
             if (roles.isEmpty()) return null;
             dao.start(c,account.getId(),sessionHash);
-            return new AuthUser(account.getId(),roles);
+            return new AuthUser(account.getId(),roles,account.getFullName(),account.getAvatarUrl());
         });
     }
 
@@ -40,7 +40,7 @@ public final class AuthenticationService {
             if (active == null) return null;
             var roles = dao.roles(c, active.userId());
             if (roles.isEmpty()) return null;
-            return new AuthUser(active.userId(), roles);
+            return new AuthUser(active.userId(), roles, active.fullName(), active.avatarUrl());
         });
     }
 
@@ -50,17 +50,17 @@ public final class AuthenticationService {
             if (active == null) return null;
             var roles = dao.roles(c, active.userId());
             if (roles.isEmpty()) return null;
-            return new CheckedSession(new AuthUser(active.userId(), roles), active.staleTouch());
+            return new CheckedSession(new AuthUser(active.userId(), roles, active.fullName(), active.avatarUrl()), active.staleTouch());
         });
         if (snapshot == null) return null;
         if (!userActivity || !snapshot.staleTouch()) return snapshot.user();
         return jdbc.transaction(c -> {
-            Long id=dao.active(c,hash);
-            if (id==null) return null;
-            var roles=dao.roles(c,id);
+            var active=dao.activeForUpdate(c,hash);
+            if (active==null) return null;
+            var roles=dao.roles(c,active.userId());
             if (roles.isEmpty()) return null;
             dao.touch(c,hash);
-            return new AuthUser(id,roles);
+            return new AuthUser(active.userId(),roles,active.fullName(),active.avatarUrl());
         });
     }
     private record CheckedSession(AuthUser user, boolean staleTouch) {}

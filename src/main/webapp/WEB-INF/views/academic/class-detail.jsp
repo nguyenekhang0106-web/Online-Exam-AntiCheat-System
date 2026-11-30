@@ -96,8 +96,8 @@
       <tr>
         <th>Sinh viên</th>
         <th>Trạng thái</th>
-        <th>Gia nhập (UTC)</th>
-        <th>Rời lớp (UTC)</th>
+        <th>Gia nhập (UTC+7)</th>
+        <th>Rời lớp (UTC+7)</th>
         <% if(admin){ %><th>Thao tác</th><% } %>
       </tr>
     </thead>
@@ -106,8 +106,8 @@
       <tr data-row-key="<%=m.studentId()%>">
         <td><span class="cell-main"><%=Html.escape(m.name())%></span> <span class="cell-sub">· <%=Html.escape(m.code())%></span></td>
         <td><span class="<%=uiBadge(m.status())%>"><%=Html.escape(m.status())%></span></td>
-        <td class="cell-sub"><%=Html.escape(m.joined())%></td>
-        <td class="cell-sub"><%=Html.escape(m.left())%></td>
+        <td class="cell-sub"><%=vn.edu.onlineexam.util.VietnamTime.display(m.joined())%></td>
+        <td class="cell-sub"><%=vn.edu.onlineexam.util.VietnamTime.display(m.left())%></td>
         <% if(admin){ %>
         <td>
           <% if(leave || active){ %>

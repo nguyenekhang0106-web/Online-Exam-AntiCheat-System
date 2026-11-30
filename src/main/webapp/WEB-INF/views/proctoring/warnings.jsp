@@ -9,7 +9,7 @@ if(warnings.isEmpty()){ %><p>Chưa có nhắc nhở.</p><% }
 for(var w:warnings){ %><article class="card"><h2><%=escape(w.get("title"))%></h2>
 <p><%=escape(w.get("full_name"))%> · <%=escape(w.get("user_code"))%> · Lượt #<%=w.get("attempt_id")%></p>
 <p><%=escape(w.get("rule_code"))%> · <%=w.get("observed_count")%> lần · Giới hạn <%=w.get("applied_limit")%> lần</p>
-<p><%=w.get("created_at")%> UTC · Sự kiện #<%=w.get("source_event_id")%></p></article><% }
+<p><%=vn.edu.onlineexam.util.VietnamTime.display(w.get("created_at"))%> · Sự kiện #<%=w.get("source_event_id")%></p></article><% }
 int number=(Integer)request.getAttribute("pageNumber");
 if(number>1){ %><a href="?page=<%=number-1%>">Trang trước</a><% }
 if(Boolean.TRUE.equals(request.getAttribute("more"))){ %><a href="?page=<%=number+1%>">Trang sau</a><% } %>

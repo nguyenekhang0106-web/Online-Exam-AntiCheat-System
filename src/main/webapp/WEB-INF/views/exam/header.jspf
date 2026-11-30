@@ -7,6 +7,12 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Đề và lịch thi | Online Exam</title>
   <link rel="stylesheet" href="../assets/css/app.css">
+  <% if(Boolean.TRUE.equals(request.getAttribute("focusedExam")) || request.getAttribute("paper")!=null){ %>
+  <link rel="stylesheet" href="../assets/css/attempt-focus.css">
+  <% } %>
 </head>
-<body>
+<body class="<%=Boolean.TRUE.equals(request.getAttribute("focusedExam"))?"exam-focus":""%>">
+<% if(Boolean.TRUE.equals(request.getAttribute("focusedExam"))){ %>
+<script src="../assets/js/exam-window.js" defer></script>
+<% } %>
 <%@ include file="../layout/app-shell-start.jspf" %>

@@ -9,7 +9,7 @@
       <span class="badge badge-purple"><%=Map.of("COURSE","Lớp học phần","STUDENT","Cá nhân","PUBLIC","Thi công khai","CLASS","Lớp hành chính").get(slot.get("scope"))%><% if(!"PUBLIC".equals(slot.get("scope"))){ %> #<%=slot.get("target")%><% } %></span>
     </div>
     <h3 style="margin-bottom:.4rem"><%=escape(slot.get("title"))%></h3>
-    <p class="cell-sub" style="margin-bottom:.5rem"><%=escape(slot.get("opens_at"))%> – <%=escape(slot.get("closes_at"))%> UTC</p>
+    <p class="cell-sub" style="margin-bottom:.5rem"><%=vn.edu.onlineexam.util.VietnamTime.display(slot.get("opens_at"))%> – <%=vn.edu.onlineexam.util.VietnamTime.display(slot.get("closes_at"))%></p>
     <p style="font-size:.86rem;color:var(--text-secondary);margin-bottom:.75rem">
       Giới hạn của đề: <strong><%=slot.get("max_attempts")%></strong> lượt.
       Ghi đè của phân công: <strong><%=escape(slot.get("max_attempts_override"))%></strong>.

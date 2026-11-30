@@ -20,12 +20,22 @@ public final class AttemptServlet extends HttpServlet {
     private void handle(HttpServletRequest r,HttpServletResponse s,boolean post)throws ServletException,IOException{
         r.setCharacterEncoding("UTF-8");s.setHeader("Cache-Control","no-store");
         var a=new Access((AuthUser)r.getAttribute("authenticatedUser"),(String)r.getAttribute("roleLabel"),(String)r.getSession(false).getAttribute("sessionRef"));
+        boolean focused="STUDENT".equals(a.role()) && "1".equals(r.getParameter("focus"));
+        r.setAttribute("focusedExam",focused);
+        if(focused)s.setHeader("Content-Security-Policy","frame-ancestors 'self'");
         String action=Objects.requireNonNullElse(r.getParameter("action"),"history");
         try{
             if(!post){
                 switch(action){
+                    case "media" -> {QuestionMediaResponse.send(r,s,service.questionMedia(a,number(r,"id"),number(r,"attachment")));return;}
                     case "history" -> r.setAttribute("history",service.history(a));
                     case "start" -> {long exam=number(r,"exam");r.setAttribute("admission",service.preview(a,exam));r.setAttribute("exam",exam);}
+                    case "workspace" -> {
+                        long exam=number(r,"exam");
+                        r.setAttribute("admission",service.preview(a,exam));
+                        r.setAttribute("exam",exam);
+                        s.setHeader("Content-Security-Policy","frame-ancestors 'none'");
+                    }
                     case "take","confirm" -> r.setAttribute("paper",service.paper(a,number(r,"id")));
                     default -> {s.sendError(404);return;}
                 }
@@ -33,7 +43,7 @@ public final class AttemptServlet extends HttpServlet {
             }
             String location=r.getContextPath()+r.getServletPath();long id;
             switch(action){
-                case "start" -> {id=service.start(a,number(r,"exam"),number(r,"previous"),"ready".equals(r.getParameter("cameraReady")));location+="?action=take&id="+id;}
+                case "start" -> {id=service.start(a,number(r,"exam"),number(r,"previous"),"ready".equals(r.getParameter("cameraReady")));location+="?action=take&id="+id+(focused?"&focus=1":"");}
                 case "save" -> {
                     id=number(r,"id");long question=number(r,"question");var selected=new HashSet<Long>();
                     for(String value:Objects.requireNonNullElse(r.getParameterValues("option"),new String[0]))if(!selected.add(Long.valueOf(value)))throw new IllegalArgumentException();
@@ -41,9 +51,12 @@ public final class AttemptServlet extends HttpServlet {
                     if("application/json".equals(r.getHeader("Accept"))){
                         s.setContentType("application/json");s.getWriter().print("{\"revision\":\""+version+"\"}");return;
                     }
-                    location+="?action=take&id="+id+"#q"+question;
+                    location+="?action=take&id="+id+(focused?"&focus=1":"")+"#q"+question;
                 }
-                case "timeout","submit" -> service.submit(a,number(r,"id"),action.equals("timeout"));
+                case "timeout","submit" -> {
+                    service.submit(a,number(r,"id"),action.equals("timeout"));
+                    if(focused)location+="?focus=1";
+                }
                 default -> {s.sendError(405);return;}
             }
             s.setStatus(303);s.setHeader("Location",location);

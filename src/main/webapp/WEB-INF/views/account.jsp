@@ -20,7 +20,7 @@
 <div class="page-header">
   <div class="page-header-info">
     <h1>Bảng điều khiển</h1>
-    <p class="page-subtitle">Xin chào! Bạn đang đăng nhập với vai trò <span class="<%=uiBadge(role)%>"><%=uiRoleVi%></span>.</p>
+    <p class="page-subtitle">Xin chào, <strong><%=vn.edu.onlineexam.util.Html.escape(uiDisplayName)%></strong>! Bạn đang đăng nhập với vai trò <span class="<%=uiBadge(role)%>"><%=uiRoleVi%></span>.</p>
   </div>
 </div>
 

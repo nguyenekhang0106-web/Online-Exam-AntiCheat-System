@@ -14,11 +14,15 @@ import vn.edu.onlineexam.model.AuthUser;
 import vn.edu.onlineexam.service.*;
 import vn.edu.onlineexam.service.QuestionBankService.Access;
 import vn.edu.onlineexam.util.ConnectionFactory;
+import vn.edu.onlineexam.util.VietnamTime;
 
 @WebServlet({"/admin/exams","/teacher/exams","/student/schedule"})
 public final class ExamServlet extends HttpServlet {
     private final ExamService service=new ExamService(new JdbcUnitOfWork(()->ConnectionFactory.fromEnvironment().open()));
     private static String p(HttpServletRequest r,String key){return Objects.requireNonNullElse(r.getParameter(key),"");}
+    private static LocalDateTime assignmentTime(HttpServletRequest r,String key){
+        return "VN".equals(r.getParameter("timeZone"))?VietnamTime.utc(p(r,key)):LocalDateTime.parse(p(r,key));
+    }
     private static long number(HttpServletRequest r,String key){return Long.parseLong(p(r,key));}
     private static ExamService.Config config(HttpServletRequest r){
         return new ExamService.Config(p(r,"title"),Integer.parseInt(p(r,"duration")),Integer.parseInt(p(r,"attempts")),new BigDecimal(p(r,"pass")),
@@ -71,7 +75,7 @@ public final class ExamServlet extends HttpServlet {
                         case "add","revise","remove" -> nextStamp=service.item(access,id,stamp,action,number(r,"version"),
                             action.equals("remove")?0:Integer.parseInt(p(r,"position")),action.equals("remove")?BigDecimal.ZERO:new BigDecimal(p(r,"points")));
                         case "assign","reschedule","cancel" -> nextStamp=service.assign(access,id,stamp,action,Scope.valueOf(p(r,"scope")),number(r,"target"),
-                            action.equals("cancel")?null:LocalDateTime.parse(p(r,"opens")),action.equals("cancel")?null:LocalDateTime.parse(p(r,"closes")),
+                            action.equals("cancel")?null:assignmentTime(r,"opens"),action.equals("cancel")?null:assignmentTime(r,"closes"),
                             p(r,"limit").isBlank()?null:Integer.valueOf(p(r,"limit")),"yes".equals(p(r,"confirmOverlap")));
                         default -> {s.sendError(404);return;}
                     }
@@ -115,6 +119,8 @@ public final class ExamServlet extends HttpServlet {
         }catch(ExamService.ScheduleWarning warning){
             if(async){r.setAttribute("fragmentWarning",true);s.setHeader("X-Exam-Warning","overlap");}
             r.setAttribute("conflicts",warning.conflicts);
+            r.setAttribute("conflictOpens",assignmentTime(r,"opens"));
+            r.setAttribute("conflictCloses",assignmentTime(r,"closes"));
             r.getRequestDispatcher("/WEB-INF/views/exam/schedule-warning.jsp").forward(r,s);
         }catch(SecurityException e){s.sendError(403);}catch(NoSuchElementException e){s.sendError(404);}
         catch(ExamService.SelectionError e){

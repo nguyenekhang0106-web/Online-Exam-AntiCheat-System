@@ -36,9 +36,12 @@
     }
     const last = new Map();
     let active = true, busy = false, timer, controller, next = 0, failures = 0;
+    let visibilityTimer, fullscreenTimer;
     function stop() {
         active = false;
         clearTimeout(timer);
+        clearTimeout(visibilityTimer);
+        clearTimeout(fullscreenTimer);
         controller?.abort();
         queue.length = 0;photos.clear();
     }
@@ -58,9 +61,13 @@
             const body = new URLSearchParams({...queue[0], attempt: form.elements.id.value, csrf: form.elements.csrf.value});
             if(photos.has(queue[0].key))body.set("photoExpected","1");
             const r = await fetch("proctoring/events", {method:"POST", body, signal:controller.signal, redirect:"manual"});
-            if (r.headers.get("X-Attempt-State") === "FORCED_SUBMITTED") { stop(); location.reload(); return; }
+            if (r.headers.get("X-Attempt-State") === "FORCED_SUBMITTED") {
+                stop(); window.dispatchEvent(new Event("attempt:terminal")); location.reload(); return;
+            }
             if (r.status === 201 || r.status === 204) {
                 const item=queue.shift(); failures = 0;
+                if(item && ["TAB_HIDDEN","FULLSCREEN_EXIT"].includes(item.code))
+                    window.dispatchEvent(new Event("attempt:warning-check"));
                 if(item && photos.has(item.key)){const photo=photos.get(item.key);photos.delete(item.key);void upload(item.key,photo).catch(()=>{});}
             } else if (r.status === 429) {
                 next = performance.now() + Math.max(60, Number(r.headers.get("Retry-After")) || 60) * 1000;
@@ -95,6 +102,9 @@
         schedule();return key;
     }
     const webcam=document.querySelector("[data-webcam]");
+    let cameraRequests=0;
+    webcam?.addEventListener("webcam:permission-start",()=>{cameraRequests++;});
+    webcam?.addEventListener("webcam:permission-end",()=>{cameraRequests=Math.max(0,cameraRequests-1);});
     for(const [event,code] of [["webcam:ready","CAMERA_READY"],["webcam:off","CAMERA_OFF"],
         ["webcam:interrupted","CAMERA_INTERRUPTED"],["webcam:ai-unavailable","AI_UNAVAILABLE"]]){
         webcam?.addEventListener(event,()=>report(code,"Đã ghi nhận trạng thái webcam cục bộ.",0));
@@ -110,16 +120,20 @@
         document.addEventListener("visibilitychange", () => {
             if (document.hidden === hidden) return;
             hidden = document.hidden;
-            if (hidden) {
+            if (hidden && !cameraRequests) {
                 clearTimeout(blurTimer);
-                report("TAB_HIDDEN","Trang thi vừa bị ẩn. Hãy quay lại tab thi để tiếp tục.");
+                // Browser close/reload can signal hidden just before pagehide.
+                clearTimeout(visibilityTimer);
+                visibilityTimer = setTimeout(() => {
+                    if (!cameraRequests) report("TAB_HIDDEN","Trang thi vừa bị ẩn. Hãy quay lại tab thi để tiếp tục.");
+                },350);
             }
         });
         window.addEventListener("blur", () => {
             if (blurred) return;
             blurred = true;
             blurTimer = setTimeout(() => {
-                if (blurred && !document.hidden) report("WINDOW_BLUR","Cửa sổ thi vừa mất focus. Hãy quay lại để tiếp tục.");
+                if (blurred && !document.hidden && !cameraRequests) report("WINDOW_BLUR","Cửa sổ thi vừa mất focus. Hãy quay lại để tiếp tục.");
             },350);
         });
         window.addEventListener("focus", () => { blurred = false; clearTimeout(blurTimer); });
@@ -127,20 +141,37 @@
     const button = document.querySelector("#enter-fullscreen");
     if (button) {
         const state = document.querySelector("#fullscreen-state");
-        let full = !!document.fullscreenElement;
+        const surface = window.frameElement || document.documentElement;
+        const owner = surface.ownerDocument;
+        let full = !!owner.fullscreenElement;
         function render() {
-            button.hidden = full || !document.fullscreenEnabled;
-            state.textContent = !document.fullscreenEnabled ? "Trình duyệt không hỗ trợ toàn màn hình." :
-                full ? "Đang toàn màn hình." : "Chưa ở chế độ toàn màn hình.";
+            button.hidden = full || !owner.fullscreenEnabled;
+            state.textContent = !owner.fullscreenEnabled ? "Trình duyệt không hỗ trợ toàn màn hình. Bạn có thể tiếp tục làm bài trong cửa sổ này." :
+                full ? "Đang toàn màn hình." : "Chưa ở toàn màn hình. Chọn nút bên cạnh nếu trình duyệt không tự mở hoặc vừa tải lại trang.";
         }
         button.addEventListener("click",async () => {
-            try { await document.documentElement.requestFullscreen(); }
-            catch { state.textContent = "Không thể vào toàn màn hình. Bạn vẫn có thể làm bài."; }
+            try { await surface.requestFullscreen(); }
+            catch {
+                const text = "Trình duyệt từ chối toàn màn hình. Bạn có thể tiếp tục làm bài và thử lại.";
+                state.textContent = text;
+                const notice = document.querySelector("#fullscreen-notice");
+                if (notice && !notice.hidden) notice.textContent = text;
+            }
         });
-        document.addEventListener("fullscreenchange",() => {
-            const previous = full; full = !!document.fullscreenElement; render();
-            if (previous && !full) report("FULLSCREEN_EXIT","Bạn vừa thoát toàn màn hình. Có thể bật lại bằng nút ở trên.");
-        });
+        const changes = new AbortController();
+        owner.addEventListener("fullscreenchange",() => {
+            const previous = full; full = !!owner.fullscreenElement; render();
+            if (full) window.dispatchEvent(new Event("attempt:fullscreen-restored"));
+            if (active && previous && !full && !cameraRequests) {
+                clearTimeout(fullscreenTimer);
+                fullscreenTimer = setTimeout(() => {
+                    if (!active || cameraRequests) return;
+                    report("FULLSCREEN_EXIT","Bạn vừa thoát toàn màn hình.");
+                    if (!full) window.dispatchEvent(new Event("attempt:fullscreen-exit"));
+                },350);
+            }
+        },{signal:changes.signal});
+        window.addEventListener("pagehide",()=>changes.abort(),{once:true});
         render();
     }
     for (const event of ["copy","paste"]) document.addEventListener(event,e => {
@@ -157,6 +188,7 @@
     window.addEventListener("attempt:contact-ended",stop);
     window.addEventListener("pagehide",stop);
     window.addEventListener("attempt:leaving",stop);
+    window.addEventListener("attempt:terminal",stop);
     window.addEventListener("pageshow",e => { if(e.persisted) location.reload(); });
     form.addEventListener("submit",stop);
 })();

@@ -30,8 +30,9 @@ public final class ProctoringEventServlet extends HttpServlet {
         if(!value.endsWith("Z"))throw new IllegalArgumentException();
         return LocalDateTime.ofInstant(Instant.parse(value),ZoneOffset.UTC);
     }
-    private static LocalDateTime filterTime(String value){
-        return value==null || value.endsWith("Z") ? time(value) : LocalDateTime.parse(value);
+    private static LocalDateTime filterTime(String value,boolean vietnam){
+        if(value==null || value.endsWith("Z"))return time(value);
+        return vietnam?vn.edu.onlineexam.util.VietnamTime.utc(value):LocalDateTime.parse(value);
     }
     @Override protected void doPost(HttpServletRequest r,HttpServletResponse s)throws IOException{
         s.setHeader("Cache-Control","no-store");
@@ -54,7 +55,8 @@ public final class ProctoringEventServlet extends HttpServlet {
         try{
             String sort=Objects.requireNonNullElse(r.getParameter("sort"),"newest");
             if(!Set.of("oldest","newest").contains(sort))throw new IllegalArgumentException();
-            var f=new Filter(id(r,"id"),id(r,"attempt"),id(r,"student"),blank(r,"code"),blank(r,"source"),filterTime(blank(r,"from")),filterTime(blank(r,"until")),
+            boolean vietnam="VN".equals(r.getParameter("timeZone"));
+            var f=new Filter(id(r,"id"),id(r,"attempt"),id(r,"student"),blank(r,"code"),blank(r,"source"),filterTime(blank(r,"from"),vietnam),filterTime(blank(r,"until"),vietnam),
                     Integer.parseInt(Objects.requireNonNullElse(r.getParameter("page"),"1")),Integer.parseInt(Objects.requireNonNullElse(r.getParameter("size"),"20")),sort.equals("oldest"),blank(r,"q"),blank(r,"studentCode"));
             r.setAttribute("filter",f);
             r.setAttribute("result",service.history(access(r),f));

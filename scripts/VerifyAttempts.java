@@ -102,6 +102,169 @@ class VerifyAttempts {
     static VerifyDashboardSocket liveWire(AcceptAuth client,String role,long exam,long attempt){
         return new VerifyDashboardSocket(client,VerifyDashboardSocket.origin,"ws/live/"+role+"/"+exam+"/"+attempt);
     }
+    static void verifyMultiCamera7D5B(Connection c,AcceptAuth teacher)throws Exception{
+        sql(c,"INSERT INTO exams(subject_id,created_by,title,status,duration_minutes,pass_percentage,policy_snapshot_json) VALUES(1,2,'MultiCamera 7D.5B','PUBLISHED',25,50,JSON_OBJECT('webcam',JSON_OBJECT('version',2,'mode','OPTIONAL','live',1,'photo',1,'no_face',1,'no_seconds',1,'many_faces',1,'many_seconds',1)))");
+        long mcExam=scalar(c,"SELECT MAX(id) FROM exams WHERE created_by=?",2);
+        sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(?,1,2,1),(?,2,3,2)",mcExam,mcExam);
+
+        sql(c,"INSERT INTO exams(subject_id,created_by,title,status,duration_minutes,pass_percentage,policy_snapshot_json) VALUES(1,2,'NoLive 7D.5B','PUBLISHED',25,50,JSON_OBJECT('webcam',JSON_OBJECT('version',2,'mode','OPTIONAL','live',0)))");
+        long noLiveExam=scalar(c,"SELECT MAX(id) FROM exams WHERE created_by=?",2);
+        sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(?,1,2,1)",noLiveExam);
+
+        String hash=vn.edu.onlineexam.util.PasswordHasher.hash(VerifyRoles.password.toCharArray());
+        record LiveSim(int index,String code,String name,long attemptId,String cookie,java.net.http.HttpClient http,String csrf) {}
+        var liveStudents=new ArrayList<LiveSim>();
+
+        for(int i=1;i<=9;i++){
+            String code=String.format("MC%03d",i);
+            String name=String.format("Sinh viên Camera %02d",i);
+            String email="mc"+i+"@live.invalid";
+            sql(c,"INSERT INTO users(user_code,full_name,email,password_hash) VALUES(?,?,?,?)",code,name,email,hash);
+            long uid=scalar(c,"SELECT MAX(id) FROM users WHERE id>?",0);
+            sql(c,"INSERT INTO user_roles(user_id,role_id,assigned_at) VALUES(?,3,UTC_TIMESTAMP())",uid);
+            sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(?,?,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)",mcExam,uid);
+            sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(?,?,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)",noLiveExam,uid);
+
+            if(i==9)continue; // MC009 stays NOT_STARTED
+
+            var jar=new java.net.CookieManager(null,java.net.CookiePolicy.ACCEPT_ALL);
+            var http=java.net.http.HttpClient.newBuilder()
+                    .version(java.net.http.HttpClient.Version.HTTP_1_1)
+                    .cookieHandler(jar)
+                    .localAddress(java.net.InetAddress.getByName("127.0.0."+(40+i)))
+                    .build();
+            var loginPage=http.send(java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("login")).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());
+            String loginCsrf=AcceptAuth.csrf(loginPage.body());
+            var loginRes=http.send(java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("login"))
+                    .header("Content-Type","application/x-www-form-urlencoded")
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString("csrf="+java.net.URLEncoder.encode(loginCsrf,java.nio.charset.StandardCharsets.UTF_8)
+                            +"&email="+java.net.URLEncoder.encode(email,java.nio.charset.StandardCharsets.UTF_8)
+                            +"&password="+java.net.URLEncoder.encode(VerifyRoles.password,java.nio.charset.StandardCharsets.UTF_8))).build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            check(loginRes.statusCode()==302,"MC login "+code);
+            String stCsrf=AcceptAuth.csrf(http.send(java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("student/account")).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString()).body());
+            var startRes=http.send(java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("student/attempts"))
+                    .header("Content-Type","application/x-www-form-urlencoded")
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString("csrf="+stCsrf+"&action=start&exam="+mcExam+"&previous=0")).build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            check(startRes.statusCode()==303,"MC start "+code);
+            long aid=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE student_id=?",uid);
+
+            if(i==8){
+                var subRes=http.send(java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("student/attempts"))
+                        .header("Content-Type","application/x-www-form-urlencoded")
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString("csrf="+stCsrf+"&action=submit&id="+aid)).build(),
+                        java.net.http.HttpResponse.BodyHandlers.ofString());
+                check(subRes.statusCode()==303,"MC008 submit");
+                continue;
+            }
+
+            var hbRes=http.send(java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("student/proctoring/heartbeat"))
+                    .header("Content-Type","application/x-www-form-urlencoded")
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString("csrf="+stCsrf+"&attempt="+aid)).build(),
+                    java.net.http.HttpResponse.BodyHandlers.discarding());
+            check(hbRes.statusCode()==204,"MC heartbeat "+code);
+
+            if(i==3){
+                for(String evCode:List.of("NO_FACE","MULTIPLE_FACES")){
+                    var ev=http.send(java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("student/proctoring/events"))
+                            .header("Content-Type","application/x-www-form-urlencoded")
+                            .POST(java.net.http.HttpRequest.BodyPublishers.ofString("csrf="+stCsrf+"&attempt="+aid+"&code="+evCode+"&key="+UUID.randomUUID())).build(),
+                            java.net.http.HttpResponse.BodyHandlers.discarding());
+                    check(ev.statusCode()==201,"MC003 AI seed");
+                }
+            }else if(i==5){
+                var ev=http.send(java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("student/proctoring/events"))
+                        .header("Content-Type","application/x-www-form-urlencoded")
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString("csrf="+stCsrf+"&attempt="+aid+"&code=NO_FACE&key="+UUID.randomUUID())).build(),
+                        java.net.http.HttpResponse.BodyHandlers.discarding());
+                check(ev.statusCode()==201,"MC005 AI seed");
+            }else if(i==6){
+                var ev=http.send(java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("student/proctoring/events"))
+                        .header("Content-Type","application/x-www-form-urlencoded")
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString("csrf="+stCsrf+"&attempt="+aid+"&code=CAMERA_INTERRUPTED&key="+UUID.randomUUID())).build(),
+                        java.net.http.HttpResponse.BodyHandlers.discarding());
+                check(ev.statusCode()==201,"MC006 interrupted seed");
+            }else if(i==7){
+                sql(c,"UPDATE attempt_sessions SET opened_at=UTC_TIMESTAMP(3)-INTERVAL 2 MINUTE,last_seen_at=UTC_TIMESTAMP(3)-INTERVAL 100 SECOND WHERE attempt_id=?",aid);
+            }
+
+            if(i<=5){
+                String cookie=jar.getCookieStore().getCookies().stream().filter(ck->ck.getName().equals("JSESSIONID")).findFirst().orElseThrow().getValue();
+                liveStudents.add(new LiveSim(i,code,name,aid,cookie,http,stCsrf));
+            }
+        }
+
+        // Verify strict parameter validation and AI sort / camera filter on Dashboard REST
+        check(teacher.send("teacher/proctoring/dashboard/participants?examId="+mcExam+"&camera=bad",null).statusCode()==400,"invalid camera filter rejected");
+        check(teacher.send("teacher/proctoring/dashboard/events?examId="+mcExam+"&sort=ai",null).statusCode()==400,"events rejects sort=ai");
+        check(teacher.send("teacher/proctoring/dashboard/events?examId="+mcExam+"&camera=READY",null).statusCode()==400,"events rejects camera param");
+        String aiSorted=dashboard(teacher,mcExam,"participants","&sort=ai&pageSize=8");
+        check(aiSorted.indexOf("MC003")>0 && aiSorted.indexOf("MC003")<aiSorted.indexOf("MC005") && aiSorted.contains("\"hasMore\":true"),"REST sort=ai orders MC003 before MC005 and paginates");
+        String aiAlertOnly=dashboard(teacher,mcExam,"participants","&camera=AI_ALERT&sort=ai");
+        check(aiAlertOnly.contains("MC003") && aiAlertOnly.contains("MC005") && !aiAlertOnly.contains("MC001"),"REST camera=AI_ALERT");
+
+        if("1".equals(System.getenv("ATTEMPT_BROWSER"))){
+            var sb=new StringBuilder();
+            sb.append("{\"base\":\"").append(AcceptAuth.base).append("\",\"examId\":").append(mcExam)
+              .append(",\"noLiveExamId\":").append(noLiveExam)
+              .append(",\"teacherCookie\":\"").append(teacher.id()).append("\"")
+              .append(",\"screenshotDir\":\"target/screenshots-7d5b\",\"students\":[");
+            for(int k=0;k<liveStudents.size();k++){
+                var s=liveStudents.get(k);
+                if(k>0)sb.append(',');
+                sb.append("{\"code\":\"").append(s.code()).append("\",\"name\":\"").append(s.name())
+                  .append("\",\"attemptId\":").append(s.attemptId()).append(",\"cookie\":\"").append(s.cookie()).append("\"}");
+            }
+            sb.append("]}");
+            var proc=new ProcessBuilder("node","scripts/verify-multicamera-7d5b.mjs")
+                    .redirectOutput(ProcessBuilder.Redirect.INHERIT)
+                    .redirectError(ProcessBuilder.Redirect.INHERIT)
+                    .start();
+            try(var out=proc.outputWriter()){out.write(sb.toString());}
+            boolean validation="1".equals(System.getenv("LIVE_CAMERA_VALIDATION"));
+            boolean finished;
+            if(validation){
+                var marker=java.nio.file.Path.of(System.getenv("WS_FIXTURE_MARKER")+"-mc-policy");
+                long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(480);
+                while(!(finished=proc.waitFor(200,TimeUnit.MILLISECONDS)) && System.nanoTime()<until){
+                    if(java.nio.file.Files.exists(marker)){
+                        String request=java.nio.file.Files.readString(marker);
+                        if(request.equals("deny"))sql(c,"UPDATE exams SET created_by=1 WHERE id=?",mcExam);
+                        else if(request.equals("restore"))sql(c,"UPDATE exams SET created_by=2 WHERE id=?",mcExam);
+                        else if(request.equals("deadline"))sql(c,"UPDATE exam_attempts SET deadline_at=UTC_TIMESTAMP(3) WHERE id=?",liveStudents.getFirst().attemptId());
+                        else if(request.equals("enforce"))sql(c,"UPDATE exams SET policy_snapshot_json=JSON_SET(policy_snapshot_json,'$.require_fullscreen',1,'$.max_fullscreen_exits',0,'$.enforcement',JSON_OBJECT('version',1,'enabled',1,'warning_limit',1,'penalty_points',1)) WHERE id=?",mcExam);
+                        else throw new AssertionError("Unknown scratch policy transition");
+                        java.nio.file.Files.delete(marker);
+                    }
+                }
+            }else finished=proc.waitFor(180,TimeUnit.SECONDS);
+            if(!finished){
+                var desc=proc.descendants().toList();
+                proc.destroyForcibly();
+                desc.forEach(ProcessHandle::destroyForcibly);
+                throw new AssertionError("7D.5B browser timeout");
+            }
+            check(proc.exitValue()==0,"7D.5B multi-camera browser verification");
+
+            long mc1Attempt=liveStudents.getFirst().attemptId();
+            long mc1Ev=scalar(c,"SELECT MAX(v.id) FROM proctoring_evidence x JOIN proctoring_events v ON v.id=x.event_id WHERE v.attempt_id=?",mc1Attempt);
+            check(mc1Ev>0 && teacher.send("teacher/proctoring/evidence?attempt="+mc1Attempt+"&event="+mc1Ev,null).statusCode()==200,"MC001 live JPEG evidence readable");
+        }
+
+        for(var s:liveStudents){
+            var sub=s.http().send(java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("student/attempts"))
+                    .header("Content-Type","application/x-www-form-urlencoded")
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString("csrf="+s.csrf()+"&action=submit&id="+s.attemptId())).build(),
+                    java.net.http.HttpResponse.BodyHandlers.discarding());
+            check(sub.statusCode()==303,"MC live student submit "+s.code());
+        }
+        check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE exam_id=? AND status IN ('SUBMITTED','AUTO_SUBMITTED','FORCED_SUBMITTED') AND graded_at IS NOT NULL",mcExam)==6,"all 6 terminal MC attempts graded");
+        if("1".equals(System.getenv("LIVE_CAMERA_VALIDATION"))){
+            check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE exam_id=? AND status IN ('AUTO_SUBMITTED','FORCED_SUBMITTED') AND graded_at IS NOT NULL",mcExam)==2,"live deadline and forced submission persisted");
+        }
+        System.out.println("PASS 7D.5B multi-camera REST, 4-stream WebRTC, 5th rejected, enlarge, partial DOM update, cleanup & submit");
+    }
     static void verifyLiveAccess(Connection c,AcceptAuth teacher,AcceptAuth student,long exam,long attempt,long off)throws Exception{
         try(var disabled=liveWire(student,"STUDENT",0,off);
             var wrongRole=liveWire(student,"TEACHER",exam,attempt);
@@ -289,6 +452,154 @@ class VerifyAttempts {
         AcceptAuth.base=java.net.URI.create("http://127.0.0.1:"+Integer.parseInt(args[0])+"/online-exam/");
         verifySingleFlight(factory);
 
+        if("1".equals(System.getenv("QUESTION_MEDIA_TEST"))){
+            var teacher=VerifyRoles.login("teacher@attempt.invalid");
+            var student=VerifyRoles.login("student@subject.invalid");
+            String token=AcceptAuth.csrf(teacher.send("teacher/account",null).body());
+            var form=teacher.send("teacher/questions/new",null);
+            check(form.statusCode()==200 && form.body().contains("name=\"questionImage\"") && form.body().contains("name=\"questionAudio\""),"question upload inputs");
+            var body=new java.io.ByteArrayOutputStream();
+            String boundary="question-fixture-"+UUID.randomUUID();
+            var fields=Map.of("csrf",token,"bank","1","type","SINGLE_CHOICE","difficulty","EASY","content","Media fixture","points","2","correct","0");
+            for(var field:fields.entrySet())body.write(("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+field.getKey()+"\"\r\n\r\n"+field.getValue()+"\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            for(String option:List.of("First","Second"))body.write(("--"+boundary+"\r\nContent-Disposition: form-data; name=\"option\"\r\n\r\n"+option+"\r\n").getBytes());
+            var png=new java.io.ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(2,2,java.awt.image.BufferedImage.TYPE_INT_RGB),"png",png);
+            var wav=new java.io.ByteArrayOutputStream();
+            try(var samples=new javax.sound.sampled.AudioInputStream(new java.io.ByteArrayInputStream(new byte[1600]),new javax.sound.sampled.AudioFormat(8000,8,1,false,false),1600)){
+                javax.sound.sampled.AudioSystem.write(samples,javax.sound.sampled.AudioFileFormat.Type.WAVE,wav);
+            }
+            for(var file:List.of(Map.entry("questionImage",png),Map.entry("questionAudio",wav))){
+                body.write(("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+file.getKey()+"\"; filename=\"fixture.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n").getBytes());
+                file.getValue().writeTo(body);body.write("\r\n".getBytes());
+            }
+            body.write(("--"+boundary+"--\r\n").getBytes());
+            var req=java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("teacher/questions/new"))
+                .header("Content-Type","multipart/form-data; boundary="+boundary)
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build();
+            var saved=teacher.http.send(req,java.net.http.HttpResponse.BodyHandlers.ofString());
+            check(saved.statusCode()==303,"multipart question "+saved.statusCode());
+            try(var c=factory.open()){
+                long question=scalar(c,"SELECT MAX(id) FROM questions WHERE author_id=?",2);
+                check(teacher.send("teacher/questions/detail?id="+question,null).body().contains("<audio"),"teacher media detail");
+                long version=scalar(c,"SELECT id FROM question_versions WHERE question_id=?",question);
+                long image=scalar(c,"SELECT id FROM question_attachments WHERE question_version_id=? AND media_type='image/png'",version);
+                long audio=scalar(c,"SELECT id FROM question_attachments WHERE question_version_id=? AND media_type='audio/wav'",version);
+                check(teacher.send("teacher/questions/media?id="+question+"&attachment="+image,null).statusCode()==200,"teacher image read");
+                sql(c,"UPDATE questions SET status='PUBLISHED' WHERE id=?",question);
+                check(teacher.send("teacher/exams?id=1",null).body().contains("Media fixture"),"media question eligible for exam");
+                sql(c,"UPDATE exams SET status='PUBLISHED',policy_snapshot_json=JSON_OBJECT() WHERE id=?",1);
+                sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(1,?,2,1)",version);
+                sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(1,3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)");
+                String csrf=csrf(student);
+                status(student,csrf+"&action=start&exam=1&previous=0",303);
+                long attempt=scalar(c,"SELECT id FROM exam_attempts WHERE exam_id=?",1);
+                check(student.send("student/attempts?action=take&id="+attempt,null).body().contains("<audio"),"student media in paper");
+                String media="student/attempts?action=media&id="+attempt+"&attachment=";
+                var imageResponse=student.send(media+image,null);
+                var audioResponse=student.send(media+audio,null);
+                String imageType=imageResponse.headers().firstValue("Content-Type").orElse("");
+                String audioType=audioResponse.headers().firstValue("Content-Type").orElse("");
+                check(imageResponse.statusCode()==200 && imageType.split(";")[0].equals("image/png"),"student image HTTP "+imageResponse.statusCode()+" "+imageType);
+                check(audioResponse.statusCode()==200 && audioType.split(";")[0].equals("audio/wav"),"student audio HTTP "+audioResponse.statusCode()+" "+audioType);
+                var range=student.http.send(java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve(media+audio))
+                    .header("Range","bytes=0-43").build(),java.net.http.HttpResponse.BodyHandlers.ofByteArray());
+                check(range.statusCode()==206 && range.body().length==44,"audio seek response");
+                browser(attempt,0,0,0,student,"--question-media");
+                status(student,csrf+"&action=submit&id="+attempt,303);
+                check(student.send(media+image,null).statusCode()==403,"terminal media denied");
+            }
+            System.out.println("PASS multipart image/audio, teacher preview, exam eligibility, student media and terminal access denial");
+            return;
+        }
+
+        if(System.getenv("EXAM_FOCUS_TEST")!=null){
+            var student=VerifyRoles.login("student@subject.invalid");
+            String token=csrf(student);
+            try(var c=factory.open()){
+                sql(c,"UPDATE exams SET status='PUBLISHED',policy_snapshot_json=JSON_OBJECT('warn_on_focus_loss',1,'max_tab_switches',0,'require_fullscreen',1,'max_fullscreen_exits',0,'enforcement',JSON_OBJECT('version',1,'enabled',1,'warning_limit',3,'penalty_points',1)) WHERE id=?",1);
+                sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(1,1,2,1)");
+                sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(1,3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)");
+                if("before".equals(System.getenv("EXAM_FOCUS_TEST"))){
+                    status(student,token+"&action=start&exam=1&previous=0",303);
+                    long attempt=scalar(c,"SELECT id FROM exam_attempts WHERE exam_id=?",1);
+                    check(student.send("student/proctoring/events",token+"&attempt="+attempt+"&code=TAB_HIDDEN&key="+UUID.randomUUID()).statusCode()==201,"baseline warning");
+                    browser(attempt,0,0,0,student,"--focus-before");
+                }else{
+                    var author=VerifyRoles.login("teacher@attempt.invalid");
+                    sql(c,"INSERT INTO topics(id,subject_id,topic_code,topic_name,display_order) VALUES(1,1,'HINT','JDBC topic',1)");
+                    sql(c,"UPDATE questions SET topic_id=1 WHERE id=?",1);
+                    sql(c,"INSERT INTO proctoring_policies(id,policy_name,max_tab_switches,max_fullscreen_exits,max_parallel_sessions,created_by) VALUES(701,'Chính sách thử nghiệm',3,2,1,2)");
+                    sql(c,"INSERT INTO exams(subject_id,created_by,title,duration_minutes,pass_percentage,policy_id) VALUES(1,2,'Suggestions fixture',25,50,701)");
+                    long suggestionsExam=scalar(c,"SELECT MAX(id) FROM exams WHERE created_by=?",2);
+                    var suggestions=author.send("teacher/exams?id="+suggestionsExam+"&bank=absent",null);
+                    check(suggestions.statusCode()==200 && suggestions.body().contains("id=\"exam-bank-suggestions\"><option value=\"Fixture\"") &&
+                          suggestions.body().contains("id=\"exam-topic-suggestions\"><option value=\"JDBC topic\""),"bank and topic suggestions survive empty filter");
+                    check(suggestions.body().contains("Chính sách giảng viên"),"friendly policy label");
+                    System.out.println("PASS bank/topic suggestions and policy label");
+                    browser(1,0,0,0,student,"--focus-window");
+                    check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE exam_id=?",1)==1,"single attempt despite reopen");
+                    check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE exam_id=? AND status='FORCED_SUBMITTED' AND penalty_score=1 AND total_score=1",1)==1,"server forced grading");
+                    check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings w JOIN exam_attempts a ON a.id=w.attempt_id WHERE a.exam_id=?",1)==3,"three server warnings");
+                    check(scalar(c,"SELECT COUNT(*) FROM proctoring_events e JOIN exam_attempts a ON a.id=e.attempt_id WHERE a.exam_id=? AND e.event_code='FULLSCREEN_EXIT'",1)==2,"exactly two actual fullscreen exits");
+                    System.out.println("PASS one attempt, persisted answer score, exactly three warnings and two actual exits");
+                    long previous=scalar(c,"SELECT id FROM exam_attempts WHERE exam_id=?",1);
+                    status(student,token+"&action=start&exam=1&previous="+previous+"&focus=1",303);
+                    long next=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",1);
+                    String eventBody=token+"&attempt="+next+"&code=CONNECTION_RESTORED&key="+UUID.randomUUID()+"&occurred=2026-11-30T10%3A27%3A31.018Z";
+                    check(student.send("student/proctoring/events",eventBody).statusCode()==201,"timezone event fixture");
+                    sql(c,"UPDATE proctoring_events SET server_received_at='2026-11-30 10:27:31.059' WHERE attempt_id=? AND event_code='CONNECTION_RESTORED'",next);
+                    var teacher=VerifyRoles.login("teacher@attempt.invalid");
+                    var events=teacher.send("teacher/proctoring/events?attempt="+next+"&code=CONNECTION_RESTORED&timeZone=VN&from=2026-11-30T17%3A27&until=2026-11-30T17%3A28",null);
+                    check(events.statusCode()==200 && events.body().contains("1 sự kiện phù hợp") &&
+                          events.body().contains("30/11/2026 17:27:31.059 (UTC+7)") &&
+                          events.body().contains("30/11/2026 17:27:31.018 (UTC+7)") &&
+                          events.body().contains("value=\"2026-11-30T17:27\""),"VN event display and filter round trip");
+                    var outside=teacher.send("teacher/proctoring/events?attempt="+next+"&code=CONNECTION_RESTORED&timeZone=VN&from=2026-11-30T17%3A28",null);
+                    check(outside.statusCode()==200 && outside.body().contains("0 sự kiện phù hợp"),"VN event filter excludes prior minute");
+                    check(teacher.send("teacher/proctoring/reviews/detail?attempt="+next,null).body().contains("30/11/2026 17:27:31.059 (UTC+7)"),"VN review event time");
+                    check(vn.edu.onlineexam.util.VietnamTime.utc("2026-12-01T01:20").equals(java.time.LocalDateTime.parse("2026-11-30T18:20")),"VN assignment conversion across midnight");
+                    System.out.println("PASS UTC+7 event and review display, round-trip filter and schedule conversion");
+                    check(student.send("student/proctoring/events",token+"&attempt="+next+"&code=TAB_HIDDEN&key="+UUID.randomUUID()).statusCode()==201,"persist warning before legacy fixture");
+                    sql(c,"UPDATE exams SET policy_snapshot_json=JSON_REMOVE(policy_snapshot_json,'$.enforcement') WHERE id=?",1);
+                    sql(c,"UPDATE exam_attempts SET started_at=UTC_TIMESTAMP(3)-INTERVAL 1 HOUR WHERE id=?",next);
+                    var pendingWarning=student.send("student/proctoring/warnings/claim",token+"&attempt="+next);
+                    check(pendingWarning.statusCode()==200 && pendingWarning.headers().firstValue("X-Warning-Id").isPresent(),"existing warning claim survives cutoff");
+                    System.out.println("PASS existing official warning remains deliverable outside the legacy creation cutoff");
+                    var submitted=student.send(route,token+"&action=submit&id="+next+"&focus=1");
+                    check(submitted.statusCode()==303 && submitted.headers().firstValue("Location").orElse("").endsWith("attempts?focus=1"),"focused confirmation redirect");
+                    check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE id=? AND status='SUBMITTED' AND graded_at IS NOT NULL",next)==1,"focused submit graded");
+                    var other=VerifyRoles.login("extra@enrollment.invalid");
+                    var now=new vn.edu.onlineexam.dao.AttemptDao().now(c).withNano(0);
+                    var opens=now.minusHours(1);
+                    var closes=now.plusHours(1);
+                    sql(c,"INSERT INTO exams(subject_id,created_by,title,status,duration_minutes,pass_percentage,policy_snapshot_json) SELECT subject_id,created_by,'VN Schedule fixture',status,duration_minutes,pass_percentage,policy_snapshot_json FROM exams WHERE id=?",1);
+                    long scheduleExam=scalar(c,"SELECT MAX(id) FROM exams WHERE created_by=?",2);
+                    sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(?,1,2,1)",scheduleExam);
+                    String teacherToken="csrf="+AcceptAuth.csrf(teacher.send("teacher/account",null).body());
+                    var assigned=teacher.send("teacher/exams",VerifyExams.form(teacher,scheduleExam,teacherToken)
+                        +"&action=assign&scope=PUBLIC&target="+scheduleExam+"&confirmOverlap=yes&timeZone=VN&opens="+vn.edu.onlineexam.util.VietnamTime.input(opens)
+                        +"&closes="+vn.edu.onlineexam.util.VietnamTime.input(closes));
+                    check(assigned.statusCode()==303,"VN exam assignment POST "+assigned.statusCode());
+                    try(var p=c.prepareStatement("SELECT COUNT(*) FROM exam_public_assignments WHERE exam_id=? AND opens_at=? AND closes_at=?")){
+                        p.setLong(1,scheduleExam);p.setObject(2,opens);p.setObject(3,closes);
+                        try(var rows=p.executeQuery()){check(rows.next() && rows.getInt(1)==1,"VN input stored exact UTC");}
+                    }
+                    check(other.send("student/schedule",null).body().contains(vn.edu.onlineexam.util.VietnamTime.display(opens)),"VN student schedule");
+                    System.out.println("PASS VN assignment form stores UTC and student schedule shows entered time");
+                    String otherToken=csrf(other);
+                    status(other,otherToken+"&action=start&exam="+scheduleExam+"&previous=0&focus=1",303);
+                    long timeout=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",scheduleExam);
+                    sql(c,"UPDATE exam_attempts SET started_at=UTC_TIMESTAMP(3)-INTERVAL 5 MINUTE,deadline_at=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE id=?",timeout);
+                    var auto=other.send(route,otherToken+"&action=timeout&id="+timeout+"&focus=1");
+                    check(auto.statusCode()==303 && auto.headers().firstValue("Location").orElse("").endsWith("attempts?focus=1"),"focused timeout redirect");
+                    check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE id=? AND status='AUTO_SUBMITTED' AND graded_at IS NOT NULL",timeout)==1,"focused timeout graded");
+                    System.out.println("PASS focused submit and deadline grade and return to focused history");
+                }
+            }
+            return;
+        }
+
         if("1".equals(System.getenv("WEBCAM_UI_ONLY"))){
             var teacher=VerifyRoles.login("teacher@attempt.invalid");
             var student=VerifyRoles.login("student@subject.invalid");
@@ -329,7 +640,10 @@ class VerifyAttempts {
                     camera.get(60,TimeUnit.SECONDS);
                     check(scalar(c,"SELECT COUNT(*) FROM proctoring_evidence x JOIN proctoring_events e ON e.id=x.event_id WHERE e.attempt_id=?",dormant[1])>0,"live-enabled paper retained AI evidence");
                     System.out.println("PASS AI event with stored JPEG on live-enabled attempt");
+                    verifyMultiCamera7D5B(c,teacher);
                     verifyLiveAccess(c,teacher,student,exam,dormant[1],dormant[0]);
+                    check(student.send("student/proctoring/heartbeat",csrf(student)+"&attempt="+dormant[1]).statusCode()==204,
+                            "refresh contact before silent signaling test");
                     try(var idleStudent=liveWire(student,"STUDENT",0,dormant[1])){
                         idleStudent.expect("CONFIG");
                         try(var idleViewer=liveWire(VerifyRoles.login("teacher@attempt.invalid"),"TEACHER",exam,dormant[1])){
@@ -1376,7 +1690,7 @@ class VerifyAttempts {
             status(student,token+begin,409);
             sql(c,"UPDATE exams SET grading_policy='ALL_OR_NOTHING' WHERE id=?",exam);
             var preview=student.send(route+"?action=start&exam="+exam,null);
-            check(preview.statusCode()==200 && preview.body().contains("Bắt đầu lượt thi"),"admission page");
+            check(preview.statusCode()==200 && preview.body().contains("Mở cửa sổ thi"),"admission page");
             VerifyExams.layout("attempt-start",preview.body());
             fault(c,"audit_logs",student,token+begin);
             fault(c,"attempt_option_orders",student,token+begin);
