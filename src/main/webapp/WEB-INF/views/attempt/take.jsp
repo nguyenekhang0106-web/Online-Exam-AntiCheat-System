@@ -1,4 +1,5 @@
 <%@ page pageEncoding="UTF-8" %>
+<%@ page import="vn.edu.onlineexam.model.WarningRule" %>
 <% request.setAttribute("pageCrumb", "Làm bài thi"); %>
 <%@ include file="../exam/header.jspf" %>
 <%@ page import="vn.edu.onlineexam.service.AttemptService.*" %>
@@ -21,14 +22,18 @@
         <span id="warning-count" aria-live="polite">Cảnh báo: —</span>
         <% if(p.fullscreen()){ %><span id="fullscreen-state"></span><button class="btn btn-sm exam-fs-btn" type="button" id="enter-fullscreen">Toàn màn hình</button><% } %>
         <button class="btn btn-sm" type="button" hidden id="retry-contact">Thử lại kết nối</button>
-        <section id="monitor" class="exam-monitor" aria-label="Giám sát trình duyệt" data-focus="<%=p.focus()%>" data-fullscreen="<%=p.fullscreen()%>" data-paste="<%=p.paste()%>">
+        <section id="monitor" class="exam-monitor" aria-label="Giám sát trình duyệt" data-focus="<%=p.focus()%>" data-fullscreen="<%=p.fullscreen()%>"
+          data-blur="<%=p.watched(WarningRule.WINDOW_BLUR,p.focus())%>" data-blur-hidden="<%=p.warningModes().containsKey(WarningRule.WINDOW_BLUR)%>"
+          data-copy="<%=p.watched(WarningRule.COPY_ATTEMPT,true)%>"
+          data-cut="<%=p.watched(WarningRule.CUT_ATTEMPT,true)%>" data-paste="<%=p.watched(WarningRule.PASTE_ATTEMPT,p.paste())%>"
+          data-remind="<%=p.reminders()%>">
           <details class="exam-monitor-popover">
             <summary title="Thông tin giám sát lượt thi" aria-label="Thông tin giám sát">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8h.01M12 11v5"/></svg>
               <span>Giám sát</span>
             </summary>
             <div class="exam-monitor-panel">
-              <p>Bài thi ghi nhận tín hiệu trình duyệt. Thao tác sao chép trong phần câu hỏi được ghi nhận; nội dung clipboard không được thu thập.</p>
+              <p>Thao tác clipboard trong phần câu hỏi được theo dõi theo quy định của đề. Hệ thống không thu thập nội dung clipboard.</p>
               <% if(!"OFF".equals(p.webcam())){ %>
               <p><%=p.live()?"Giảng viên phụ trách có thể yêu cầu xem video trực tiếp. Webcam hiển thị chỉ báo khi camera được chia sẻ. Không thu âm hay ghi hình.":"Hệ thống không ghi hình, thu âm hoặc gửi video."%></p>
               <% if(p.photo()){ %><p>Khi đủ ngưỡng không có mặt hoặc nhiều khuôn mặt, hệ thống có thể lưu một ảnh JPEG để giảng viên xem xét. Tối đa một ảnh mỗi phút, 30 ảnh mỗi lượt, lưu trong 7 ngày.</p><% } %>
@@ -64,11 +69,11 @@
     <button type="button" id="dismiss-warning" class="btn-primary" autofocus>Tôi đã hiểu, tiếp tục làm bài</button>
   </div>
 </dialog>
-<% if(!"OFF".equals(p.webcam()) && (p.noFaceSeconds()>0 || p.manyFaceSeconds()>0)){ %>
-<dialog id="attempt-ai-reminder" aria-labelledby="ai-reminder-title">
+<% if(!p.reminders().isEmpty() || (!"OFF".equals(p.webcam()) && (p.noFaceSeconds()>0 || p.manyFaceSeconds()>0))){ %>
+<dialog id="attempt-ai-reminder" aria-labelledby="ai-reminder-title" data-none="<%=p.remindsAi(WarningRule.NO_FACE)%>" data-many="<%=p.remindsAi(WarningRule.MULTIPLE_FACES)%>">
   <div class="exam-warning-heading">
     <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 2v2"/></svg>
-    <h2 id="ai-reminder-title">Nhắc nhở từ camera</h2>
+    <h2 id="ai-reminder-title">Nhắc nhở trong lượt thi</h2>
   </div>
   <p id="ai-reminder-message"></p>
   <p>Nhắc nhở này không tính vào số cảnh báo vi phạm và không ảnh hưởng đến điểm.</p>

@@ -101,6 +101,7 @@
     long aid = ((Number) event.get("attempt_id")).longValue();
     boolean alreadyReviewed = reviewedEventIds.contains(eid);
     String code = String.valueOf(event.get("event_code"));
+    var configuredRule=vn.edu.onlineexam.model.WarningRule.forCode(code);
     String source = String.valueOf(event.get("source"));
     long count=(Long)event.get("observations");
     String assessment=(String)event.get("assessment");
@@ -109,6 +110,7 @@
 <div id="event-<%=eid%>" data-row-key="event-<%=eid%>" tabindex="-1" class="event-card card <%=alreadyReviewed ? "reviewed" : "pending"%>">
 <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
 <span class="badge badge-purple"><%=escape(code)%></span>
+<% if(configuredRule!=null){ %><span><%=escape(configuredRule.label)%></span><% } %>
 <span class="badge"><%=escape(event.get("severity"))%></span>
 <% if(officialWarning){ %><span class="badge badge-purple">Đã tạo cảnh báo chính thức</span><% } %>
 <% if(Set.of("NO_FACE","MULTIPLE_FACES").contains(code)){ %><span class="badge">Bất thường AI</span>

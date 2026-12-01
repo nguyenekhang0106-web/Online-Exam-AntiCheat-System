@@ -68,7 +68,7 @@ public final class ClassManagementService {
             long target;
             if(id==null){if(year!=null)AcademicYear.validate(year);target=classes.insert(c,code,name,year);}
             else{target=id;var current=lock(c,id,actor,version);if(year!=null && !year.equals(current.getAcademicYear()))AcademicYear.validate(year);classes.update(c,id,code,name,year);}
-            classes.audit(c,actor.id(),target,id==null?"CLASS_CREATE":"CLASS_UPDATE",null);return target;
+            return target;
         });
     }
     public void archive(AuthUser actor,String ref,long id,LocalDateTime version) throws SQLException {
@@ -94,7 +94,7 @@ public final class ClassManagementService {
             var k=lock(c,id,actor,version);
             if(!action.equals("leave") && (!k.getStatus().equals("ACTIVE") || !students.eligibleStudent(c,student)))
                 throw new Conflict("Cần lớp đang hoạt động và tài khoản STUDENT đang hoạt động.");
-            members.auditChange(c,actor.id(),id,student,action);
+            if(!action.equals("join"))members.auditChange(c,actor.id(),id,student,action);
             if(!members.change(c,id,student,action))throw new Conflict("Tư cách thành viên không phù hợp với thao tác.");
             classes.touch(c,id);
             return null;

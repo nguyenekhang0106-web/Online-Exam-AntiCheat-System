@@ -12,7 +12,11 @@
     const webcam = document.querySelector('[data-webcam]');
     const reminderText = {
         NO_FACE: 'Camera chưa nhận diện được khuôn mặt trong thời gian quy định. Hãy ngồi trong khung hình và kiểm tra góc camera, ánh sáng.',
-        MULTIPLE_FACES: 'Camera nhận diện nhiều khuôn mặt trong thời gian quy định. Hãy điều chỉnh khung hình để chỉ có bạn xuất hiện.'
+        MULTIPLE_FACES: 'Camera nhận diện nhiều khuôn mặt trong thời gian quy định. Hãy điều chỉnh khung hình để chỉ có bạn xuất hiện.',
+        WINDOW_BLUR: 'Bạn vừa rời cửa sổ thi. Hãy quay lại cửa sổ thi.',
+        COPY_ATTEMPT: 'Đề thi nhắc nhở về thao tác sao chép trong phần câu hỏi.',
+        CUT_ATTEMPT: 'Đề thi nhắc nhở về thao tác cắt trong phần câu hỏi.',
+        PASTE_ATTEMPT: 'Đề thi nhắc nhở về thao tác dán trong phần câu hỏi.'
     };
     const deadline = performance.now() + Number(document.querySelector('#remaining').dataset.seconds) * 1000;
     let queuedReminder;
@@ -51,19 +55,25 @@
         document.querySelector('#ai-reminder-message').textContent = reminderText[queuedReminder];
         if (!reminder.open) reminder.showModal();
     }
-    if (reminder && webcam) {
-        webcam.addEventListener('face:state', ({detail}) => {
+    if (reminder) {
+        const queueReminder = code => {
+            if (stopped || !Object.hasOwn(reminderText, code)) return;
+            queuedReminder = code;
+            showReminder();
+        };
+        window.addEventListener('attempt:policy-reminder', ({detail}) => queueReminder(detail));
+        webcam?.addEventListener('face:state', ({detail}) => {
             if (stopped || detail?.version !== 1) return;
             if (detail.state === 'NORMAL') {
-                queuedReminder = undefined;
+                if (['NO_FACE','MULTIPLE_FACES'].includes(queuedReminder)) queuedReminder = undefined;
                 return;
             }
-            if (!Object.hasOwn(reminderText, detail.state)) return;
-            queuedReminder = detail.state;
-            showReminder();
+            if (detail.state==='NO_FACE' && reminder.dataset.none==='true' ||
+                detail.state==='MULTIPLE_FACES' && reminder.dataset.many==='true') queueReminder(detail.state);
         });
         for (const event of ['webcam:stopped', 'webcam:ai-unavailable']) {
-            webcam.addEventListener(event, () => {
+            webcam?.addEventListener(event, () => {
+                if (!['NO_FACE','MULTIPLE_FACES'].includes(queuedReminder)) return;
                 queuedReminder = undefined;
                 if (reminder.open) reminder.close();
             });
@@ -199,7 +209,7 @@
                 }
                 policy.textContent = limit
                     ? `Cảnh báo ${count}/${limit} · Còn ${Math.max(0, Number(limit) - Number(count))} trước ngưỡng. Đạt ngưỡng sẽ kết thúc lượt thi và trừ ${penalty} điểm, thấp nhất là 0.`
-                    : `Đã ghi nhận ${count} cảnh báo. Đề này áp dụng nhắc nhở, bạn được tiếp tục làm bài.`;
+                    : `Đã ghi nhận ${count} cảnh báo. Đề này không tự động kết thúc theo số cảnh báo.`;
                 open();
             }
         } catch {

@@ -809,7 +809,7 @@
   }
 
   function eventRow(e) {
-    const warning = e.warningId ? "#" + e.warningId + (e.triggeredForcedSubmission ? " · Kích hoạt buộc nộp" : "") : "—";
+    const warning = e.warningId ? "Chính thức #" + e.warningId + (e.triggeredForcedSubmission ? " · Kích hoạt buộc nộp" : "") : "—";
     return [vietnamTime(e.serverAcceptedAt), e.studentName, "#" + e.attemptId, e.eventType, e.source ?? "—", e.severity, warning, e.reviewStatus ?? "Chưa xem xét", review(e.attemptId, e.eventId)];
   }
 

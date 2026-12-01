@@ -358,13 +358,7 @@ public final class AccountLifecycleService {
     }
 
     public void purge() throws SQLException {
-        // Independent transactions avoid holding cleanup locks across unrelated workflows.
-        jdbc.transaction(c -> dao.write(c, "DELETE FROM account_otp_challenges WHERE expires_at <= UTC_TIMESTAMP(3) - INTERVAL 1 DAY ORDER BY expires_at LIMIT 500"));
-        jdbc.transaction(c -> dao.write(c, "DELETE FROM account_otp_rate_limits WHERE purge_after <= UTC_TIMESTAMP(3) ORDER BY purge_after LIMIT 500"));
-        jdbc.transaction(c -> dao.write(c, "DELETE FROM student_registration_requests WHERE purge_after <= UTC_TIMESTAMP(3) ORDER BY purge_after LIMIT 500"));
-        jdbc.transaction(c -> dao.write(c, """
-                DELETE FROM password_reset_tokens WHERE LEAST(expires_at,COALESCE(used_at,expires_at)) <= UTC_TIMESTAMP(3) - INTERVAL 1 DAY
-                ORDER BY expires_at LIMIT 500
-                """));
+        new DatabaseCleanupService(jdbc, DatabaseCleanupService.Config.fromEnvironment())
+                .purgeAuthLifecycleTables();
     }
 }

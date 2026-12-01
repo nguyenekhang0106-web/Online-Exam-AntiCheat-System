@@ -14,7 +14,7 @@ public final class ExamAssets {
             "css/app.css", "css/attempt-focus.css", "js/exam-window.js", "js/attempt.js",
             "js/attempt-contact.js", "js/attempt-navigator.js", "js/attempt-warnings.js",
             "js/browser-proctoring.js", "js/webcam.js", "js/webcam-preview.js",
-            "js/face-monitor.js", "js/face-worker.js", "js/live-camera.js", "js/question-media.js");
+            "js/face-monitor.js", "js/face-worker.js", "js/live-camera.js", "js/question-media.js", "js/proctoring-dashboard.js");
 
     private ExamAssets() {}
 

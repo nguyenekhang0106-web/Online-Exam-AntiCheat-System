@@ -16,13 +16,35 @@ public final class AttemptDao extends QuestionCatalogDao {
         try(var p=c.prepareStatement("SELECT UTC_TIMESTAMP(3)");var r=p.executeQuery()){r.next();return r.getObject(1,LocalDateTime.class);}
     }
     public Map<String,Object> exam(Connection c,long id)throws SQLException{
-        return one(c,"SELECT id,title,status,JSON_VALUE(policy_snapshot_json,'$.webcam.live') live,JSON_VALUE(policy_snapshot_json,'$.webcam.photo') photo,JSON_VALUE(policy_snapshot_json,'$.webcam.mode') webcam_mode,policy_snapshot_json->>'$.max_tab_switches' tabs,policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,policy_snapshot_json->>'$.max_fullscreen_exits' exits,policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,policy_snapshot_json->>'$.enforcement.version' policy_version,policy_snapshot_json->>'$.enforcement.enabled' enforced,policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,policy_snapshot_json->>'$.enforcement.penalty_points' penalty,max_attempts,duration_minutes,grading_policy,policy_snapshot_json,shuffle_questions,shuffle_options FROM exams WHERE id=? FOR SHARE",id);
+        return one(c,"SELECT id,title,status,"+vn.edu.onlineexam.model.WarningRule.projection()+"JSON_VALUE(policy_snapshot_json,'$.webcam.live') live,JSON_VALUE(policy_snapshot_json,'$.webcam.photo') photo,JSON_VALUE(policy_snapshot_json,'$.webcam.mode') webcam_mode,policy_snapshot_json->>'$.max_tab_switches' tabs,policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,policy_snapshot_json->>'$.max_fullscreen_exits' exits,policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,policy_snapshot_json->>'$.enforcement.version' policy_version,policy_snapshot_json->>'$.enforcement.enabled' enforced,policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,policy_snapshot_json->>'$.enforcement.penalty_points' penalty,max_attempts,duration_minutes,grading_policy,policy_snapshot_json,shuffle_questions,shuffle_options FROM exams e WHERE id=? FOR SHARE",id);
     }
     public List<Map<String,Object>> windows(Connection c,long exam,long student)throws SQLException{
         return windows(c,exam,student,true);
     }
     public List<Map<String,Object>> windows(Connection c,long exam,long student,boolean lock)throws SQLException{
-        String suffix=lock?" FOR SHARE":"";
+        if(!lock){
+            return rows(c,"""
+                SELECT id grant_id,opens_at,closes_at,max_attempts_override,'PERSONAL' scope
+                FROM exam_student_assignments WHERE exam_id=? AND student_id=?
+                UNION ALL
+                SELECT a.id grant_id,a.opens_at,a.closes_at,a.max_attempts_override,'COURSE' scope
+                FROM exam_course_assignments a
+                JOIN course_offerings o ON o.id=a.offering_id
+                JOIN course_enrollments n ON n.offering_id=o.id
+                JOIN exams e ON e.id=a.exam_id AND e.subject_id=o.subject_id
+                WHERE a.exam_id=? AND n.student_id=? AND n.status='ENROLLED' AND o.status='ACTIVE'
+                UNION ALL
+                SELECT a.id grant_id,a.opens_at,a.closes_at,a.max_attempts_override,'CLASS' scope
+                FROM exam_class_assignments a
+                JOIN classes cl ON cl.id=a.class_id
+                JOIN class_students cs ON cs.class_id=cl.id
+                WHERE a.exam_id=? AND cs.student_id=? AND cs.status='ACTIVE' AND cl.status='ACTIVE'
+                UNION ALL
+                SELECT id grant_id,opens_at,closes_at,max_attempts_override,'PUBLIC' scope
+                FROM exam_public_assignments WHERE exam_id=?
+                """,exam,student,exam,student,exam,student,exam);
+        }
+        String suffix=" FOR SHARE";
         var personal=rows(c,"SELECT id grant_id,opens_at,closes_at,max_attempts_override,'PERSONAL' scope FROM exam_student_assignments WHERE exam_id=? AND student_id=?"+suffix,exam,student);
         personal.addAll(rows(c,"""
             SELECT a.id grant_id,a.opens_at,a.closes_at,a.max_attempts_override,'COURSE' scope FROM exam_course_assignments a
@@ -47,7 +69,8 @@ public final class AttemptDao extends QuestionCatalogDao {
     }
     private Map<String,Object> attemptDetail(Connection c,long id,long student,boolean lock)throws SQLException{
         return one(c,"""
-            SELECT a.*,e.title,e.status exam_status,e.pass_percentage,e.grading_policy,
+            SELECT a.*,UTC_TIMESTAMP(3) server_now,e.title,e.status exam_status,e.pass_percentage,e.grading_policy,
+            """+vn.edu.onlineexam.model.WarningRule.projection()+"""
             e.policy_snapshot_json->>'$.warn_on_focus_loss' monitor_focus,
             e.policy_snapshot_json->>'$.require_fullscreen' monitor_fullscreen,
             JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_face') no_face,JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_seconds') no_seconds,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_faces') many_faces,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_seconds') many_seconds,JSON_VALUE(e.policy_snapshot_json,'$.webcam.live') live,JSON_VALUE(e.policy_snapshot_json,'$.webcam.photo') photo,JSON_VALUE(e.policy_snapshot_json,'$.webcam.mode') webcam_mode,e.policy_snapshot_json->>'$.detect_paste' monitor_paste FROM exam_attempts a JOIN exams e ON e.id=a.exam_id
@@ -61,6 +84,14 @@ public final class AttemptDao extends QuestionCatalogDao {
             INSERT INTO audit_logs(actor_user_id,target_type,target_id,action_code,detail_json)
             VALUES(?,'exam_attempts',?,'ATTEMPT_START',JSON_OBJECT('scope',?,'assignment',?))
             """,student,attempt,grant.get("scope"),grant.get("grant_id"));
+    }
+    public boolean matchesOriginalGrant(Connection c,Map<String,Object> attempt,Map<String,Object> grant)throws SQLException{
+        Object storedScope=attempt.get("grant_scope");
+        Object storedId=attempt.get("grant_id");
+        if(storedScope!=null && storedId!=null){
+            return Objects.equals(storedScope,grant.get("scope")) && ((Number)storedId).longValue()==num(grant,"grant_id");
+        }
+        return originalGrant(c,num(attempt,"id"),grant);
     }
     public boolean originalGrant(Connection c,long attempt,Map<String,Object> grant)throws SQLException{
         return exists(c,"""
@@ -76,8 +107,11 @@ public final class AttemptDao extends QuestionCatalogDao {
             ORDER BY a.id LIMIT 50
             """,after);
     }
-    public long create(Connection c,long exam,long student,int sequence,LocalDateTime now,LocalDateTime deadline)throws SQLException{
-        return insert(c,"INSERT INTO exam_attempts(exam_id,student_id,attempt_no,started_at,deadline_at) VALUES(?,?,?,?,?)",exam,student,sequence,now,deadline);
+    public long create(Connection c,long exam,long student,int sequence,LocalDateTime now,LocalDateTime deadline,Map<String,Object> grant)throws SQLException{
+        String scope=grant==null?null:(String)grant.get("scope");
+        Long grantId=grant==null || grant.get("grant_id")==null?null:num(grant,"grant_id");
+        return insert(c,"INSERT INTO exam_attempts(exam_id,student_id,attempt_no,started_at,deadline_at,grant_scope,grant_id) VALUES(?,?,?,?,?,?,?)",
+                exam,student,sequence,now,deadline,scope,grantId);
     }
     private static final java.security.SecureRandom RANDOM=new java.security.SecureRandom();
     public void snapshot(Connection c,long attempt,long exam,boolean shuffleQuestions,boolean shuffleOptions)throws SQLException{
@@ -161,8 +195,8 @@ public final class AttemptDao extends QuestionCatalogDao {
         return rows(c,"SELECT aq.id,aq.display_order,aq.points_snapshot,v.content,q.question_type,"+
             "(SELECT MAX(id) FROM question_attachments WHERE question_version_id=v.id AND option_id IS NULL AND storage_key LIKE 'question-media/%' AND media_type LIKE 'image/%') image_id,"+
             "(SELECT MAX(id) FROM question_attachments WHERE question_version_id=v.id AND option_id IS NULL AND storage_key LIKE 'question-media/%' AND media_type LIKE 'audio/%') audio_id,"+
-            "(SELECT COALESCE(MAX(l.id),0) FROM audit_logs l WHERE l.target_type='attempt_questions' AND l.target_id=aq.id) revision "+
-            ITEMS+" WHERE aq.attempt_id=? ORDER BY aq.display_order",attempt);
+            "COALESCE(ans.revision,0) revision "+
+            ITEMS+" LEFT JOIN attempt_answers ans ON ans.attempt_question_id=aq.id WHERE aq.attempt_id=? ORDER BY aq.display_order",attempt);
     }
     public Map<String,Object> questionMedia(Connection c,long attempt,long attachment)throws SQLException{
         return one(c,"""
@@ -175,8 +209,8 @@ public final class AttemptDao extends QuestionCatalogDao {
     }
     public Map<String,Object> question(Connection c,long attempt,long questionId)throws SQLException{
         return one(c,"SELECT aq.id,aq.display_order,aq.points_snapshot,q.question_type,"+
-            "(SELECT COALESCE(MAX(l.id),0) FROM audit_logs l WHERE l.target_type='attempt_questions' AND l.target_id=aq.id) revision "+
-            ITEMS+" WHERE aq.attempt_id=? AND aq.id=?",attempt,questionId);
+            "COALESCE(ans.revision,0) revision "+
+            ITEMS+" LEFT JOIN attempt_answers ans ON ans.attempt_question_id=aq.id WHERE aq.attempt_id=? AND aq.id=?",attempt,questionId);
     }
     public List<Map<String,Object>> options(Connection c,long attempt,long question)throws SQLException{
         return rows(c,"SELECT o.id,o.option_content,CAST(ch.option_id IS NOT NULL AS UNSIGNED) selected "+ITEMS+
@@ -199,12 +233,29 @@ public final class AttemptDao extends QuestionCatalogDao {
         }
         return grouped;
     }
-    public void save(Connection c,long attempt,long question,Set<Long> choices,LocalDateTime now)throws SQLException{
-        update(c,"INSERT INTO attempt_answers(attempt_question_id,last_saved_at) VALUES(?,?) ON DUPLICATE KEY UPDATE last_saved_at=?",question,now,now);
-        long answer=num(one(c,"SELECT id FROM attempt_answers WHERE attempt_question_id=?",question),"id");
+    public long save(Connection c,long attempt,long question,Set<Long> choices,LocalDateTime now)throws SQLException{
+        update(c,"""
+            INSERT INTO attempt_answers(attempt_question_id,last_saved_at,revision) VALUES(?,?,1) AS incoming
+            ON DUPLICATE KEY UPDATE last_saved_at=incoming.last_saved_at,revision=attempt_answers.revision+1
+            """,question,now);
+        var ans=one(c,"SELECT id,revision FROM attempt_answers WHERE attempt_question_id=?",question);
+        long answer=num(ans,"id"), nextRevision=num(ans,"revision");
         update(c,"DELETE FROM attempt_answer_choices WHERE answer_id=?",answer);
-        for(long choice:choices)update(c,"INSERT INTO attempt_answer_choices(answer_id,option_id,selected_at) VALUES(?,?,?)",answer,choice,now);
+        if(!choices.isEmpty()){
+            var sql=new StringBuilder("INSERT INTO attempt_answer_choices(answer_id,option_id,selected_at) VALUES ");
+            Object[] params=new Object[choices.size()*3];
+            int p=0;
+            for(long choice:choices){
+                if(p>0)sql.append(',');
+                sql.append("(?,?,?)");
+                params[p++]=answer;
+                params[p++]=choice;
+                params[p++]=now;
+            }
+            update(c,sql.toString(),params);
+        }
         update(c,"UPDATE exam_attempts SET last_saved_at=? WHERE id=?",now,attempt);
+        return nextRevision;
     }
     public void grade(Connection c,Map<String,Object> attempt,LocalDateTime now,boolean timedOut)throws SQLException{
         grade(c,attempt,now,timedOut?"AUTO_SUBMITTED":"SUBMITTED",timedOut?"TIMEOUT":"STUDENT_SUBMIT",null,BigDecimal.ZERO);

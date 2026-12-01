@@ -68,7 +68,7 @@ public final class EvidenceService {
             || !"1".equals(String.valueOf(row.get("photo"))) || !Set.of("OPTIONAL","REQUIRED").contains(String.valueOf(row.get("camera_mode"))))throw new IllegalStateException();
         var event=evidence.event(c,attempt,key);
         String flag="NO_FACE".equals(event.get("event_code"))?"no_face":"many_faces";
-        if(!"1".equals(String.valueOf(row.get(flag))))throw new IllegalStateException();
+        if(!ProctoringService.enabled(row,vn.edu.onlineexam.model.WarningRule.forCode((String)event.get("event_code")),flag))throw new IllegalStateException();
         long id=((Number)event.get("id")).longValue();
         return new Target(AttemptDao.num(row,"exam_id"),id,evidence.present(c,id));
     }

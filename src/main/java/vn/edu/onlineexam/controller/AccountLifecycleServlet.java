@@ -27,7 +27,6 @@ public final class AccountLifecycleServlet extends HttpServlet {
     private AccountLifecycleService accounts;
     private AccountOtpMail mail;
     private ThreadPoolExecutor delivery;
-    private ScheduledExecutorService maintenance;
 
     @Override public void init() {
         if (!"1".equals(System.getenv("ACCOUNT_LIFECYCLE_ENABLED"))) return;
@@ -43,18 +42,12 @@ public final class AccountLifecycleServlet extends HttpServlet {
         } catch (IllegalArgumentException invalid) {
             LOG.log(System.Logger.Level.INFO, "Account pages available; email delivery is not configured");
         }
-        maintenance = Executors.newSingleThreadScheduledExecutor();
-        maintenance.scheduleWithFixedDelay(() -> {
-            try { accounts.purge(); }
-            catch (SQLException | RuntimeException failure) { LOG.log(System.Logger.Level.WARNING, "Account lifecycle retention job failed"); }
-        }, 1, 5, TimeUnit.MINUTES);
         getServletContext().setAttribute(ENABLED, Boolean.TRUE);
     }
 
     @Override public void destroy() {
         getServletContext().removeAttribute(ENABLED);
         if (delivery != null) delivery.shutdownNow();
-        if (maintenance != null) maintenance.shutdownNow();
     }
 
     private boolean ready(HttpServletResponse res) throws IOException {
@@ -198,12 +191,8 @@ public final class AccountLifecycleServlet extends HttpServlet {
     private void revokeSockets(List<String> revoked) {
         if (revoked.isEmpty()) return;
         Set<String> refs = Set.copyOf(revoked);
-        try { maintenance.execute(() -> {
-            DashboardSockets.revokeSessions(getServletContext(), refs);
-            LiveCameraSocket.revokeSessions(refs);
-        }); } catch (RejectedExecutionException stopping) {
-            // Socket health checks also read login_sessions and close revoked connections.
-        }
+        DashboardSockets.revokeSessions(getServletContext(), refs);
+        LiveCameraSocket.revokeSessions(refs);
     }
 
     private void enqueue(Delivery message) {

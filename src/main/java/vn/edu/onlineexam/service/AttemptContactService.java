@@ -23,7 +23,7 @@ public final class AttemptContactService {
             if(student==null)throw new InvalidSession();
             if(!auth.roles(c,student).contains("STUDENT"))throw new SecurityException();
             var row=attempts.lock(c,attempt,student);
-            var now=attempts.now(c);
+            var now=row.get("server_now") instanceof LocalDateTime ts ? ts : attempts.now(c);
             if(!"IN_PROGRESS".equals(row.get("status")) || !now.isBefore((LocalDateTime)row.get("deadline_at")))throw new IllegalStateException();
             exams.entitled(c,row,student,now);
             var prior=sessions.session(c,attempt,ref);
@@ -55,7 +55,7 @@ public final class AttemptContactService {
     }
     public void inspect()throws SQLException {
         for(int batch=0;batch<10;batch++){
-            var candidates=jdbc.transaction(sessions::pending);
+            var candidates=jdbc.read(sessions::pending);
             int closedCount=0;
             for(var item:candidates){
                 boolean closed=jdbc.transaction(c->{

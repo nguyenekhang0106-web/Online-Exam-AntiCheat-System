@@ -1,4 +1,5 @@
 <%@ page pageEncoding="UTF-8" %>
+<%@ page import="vn.edu.onlineexam.model.WarningRule" %>
 <% request.setAttribute("pageCrumb", "Chi tiết đề thi"); %>
 <% String part=(String)request.getAttribute("part"); if(part==null){ %>
 <%@ include file="header.jspf" %>
@@ -17,6 +18,7 @@
   boolean fullscreen=Set.of("true","1").contains(String.valueOf(rules.get("require_fullscreen")));
   boolean paste=Set.of("true","1").contains(String.valueOf(rules.get("detect_paste")));
   boolean published=teacher && "PUBLISHED".equals(e.get("status"));
+  var modeLabels=Map.of(WarningRule.Mode.OFF,"Tắt",WarningRule.Mode.REMIND,"Chỉ nhắc nhở",WarningRule.Mode.OFFICIAL,"Tính cảnh báo chính thức");
 %>
 <% if(part==null || Set.of("edit").contains(part)){ %>
 <div data-exam-region="header" style="display:contents">
@@ -80,12 +82,14 @@
   <ul>
     <li>Chuyển tab và rời cửa sổ: <%=focus?"đang theo dõi":"tắt"%>. <% if(focus){ %>Cho phép chuyển tab <%=escape(rules.get("max_tab_switches"))%> lần. Rời cửa sổ chỉ ghi nhận sự kiện.<% } %></li>
     <li>Thoát toàn màn hình: <%=fullscreen?"đang theo dõi, giới hạn "+escape(rules.get("max_fullscreen_exits"))+" lần":"tắt"%>.</li>
-    <li>Sao chép trong câu hỏi luôn được ghi nhận. Theo dõi dán: <%=paste?"bật":"tắt"%>.</li>
+    <% for(var rule:WarningRule.values()){var mode=rule.mode(e); %>
+    <li><%=escape(rule.label)%> · <%=mode==null?"Theo quy định cũ":modeLabels.get(mode)%></li>
+    <% } %>
     <li>Webcam: <%="REQUIRED".equals(e.get("webcam_mode"))?"bắt buộc trước khi bắt đầu":"OPTIONAL".equals(e.get("webcam_mode"))?"sinh viên có thể bật":"tắt"%>.</li>
     <% if("1".equals(String.valueOf(e.get("live")))){ %><li>Giảng viên có thể xem camera trực tiếp theo yêu cầu.</li><% } %>
     <% if("1".equals(String.valueOf(e.get("photo")))){ %><li>Lưu ảnh bằng chứng khi phát hiện bất thường · giữ 7 ngày.</li><% } %>
     <% if(!"OFF".equals(e.get("webcam_mode"))){ %>
-    <li>Không có khuôn mặt: <%="1".equals(e.get("no_face"))?escape(e.get("no_seconds"))+" giây":"tắt"%>. Nhiều khuôn mặt: <%="1".equals(e.get("many_faces"))?escape(e.get("many_seconds"))+" giây":"tắt"%>.</li><% } %>
+    <li>Ngưỡng AI liên tục · không thấy mặt <%=escape(e.get("no_seconds"))%> giây · nhiều khuôn mặt <%=escape(e.get("many_seconds"))%> giây.</li><% } %>
     <li>Heartbeat mỗi 30 giây. Hệ thống ghi nhận mất liên lạc sau 90 giây, kết nối lại và các phiên đăng nhập đồng thời.</li>
   </ul>
   <p>Tự động kết thúc: <%="1".equals(e.get("enforced"))?"sau "+escape(e.get("warn_limit"))+" cảnh báo, trừ "+escape(e.get("penalty"))+" điểm":"tắt"%>.</p>
@@ -118,8 +122,20 @@
 <form data-exam-write method="post" class="card stack-form">
   <%@ include file="keys.jspf" %>
   <h2>Kết thúc lượt theo cảnh báo</h2>
-  <label><input type="checkbox" name="enforced" <%=!focus && !fullscreen?"disabled":""%> <%="1".equals(e.get("enforced"))?"checked":""%>> Tự động kết thúc lượt thi</label>
-  <% if(!focus && !fullscreen){ %><p>Để bật tự động kết thúc, hãy lưu mẫu có theo dõi chuyển tab hoặc thoát toàn màn hình bên dưới.</p><% } %>
+  <% for(var rule:WarningRule.values()){
+     var configured=rule.mode(e);
+     boolean defaultOn=rule==WarningRule.WINDOW_BLUR?focus:rule==WarningRule.PASTE_ATTEMPT?paste:
+       rule==WarningRule.NO_FACE?"1".equals(e.get("no_face")):rule==WarningRule.MULTIPLE_FACES?"1".equals(e.get("many_faces")):true;
+     var selected=configured!=null?configured:defaultOn?WarningRule.Mode.REMIND:WarningRule.Mode.OFF;
+  %>
+  <label><%=escape(rule.label)%>
+    <select name="mode_<%=rule.name()%>">
+      <% for(var mode:WarningRule.Mode.values()){ %><option value="<%=mode.name()%>" <%=selected==mode?"selected":""%>><%=modeLabels.get(mode)%></option><% } %>
+    </select>
+  </label>
+  <% } %>
+  <p>Hai quy tắc khuôn mặt chỉ hoạt động khi webcam được bật. Chế độ được lưu ở đây ưu tiên hơn cờ theo dõi cũ.</p>
+  <label><input type="checkbox" name="enforced" <%="1".equals(e.get("enforced"))?"checked":""%>> Tự động kết thúc lượt thi</label>
   <label>Tổng cảnh báo để kết thúc<input type="number" name="limit" min="1" value="<%=e.get("warn_limit")==null?"":escape(e.get("warn_limit"))%>"></label>
   <label>Điểm trừ<input type="number" name="penalty" min="0" step="0.01" value="<%=e.get("penalty")==null?"0":escape(e.get("penalty"))%>"></label>
   <p>Mỗi lần vượt giới hạn của một quy tắc tạo thêm một cảnh báo. Khi đạt tổng đã chọn, hệ thống chấm đáp án đã lưu và trừ điểm, thấp nhất là 0.</p>

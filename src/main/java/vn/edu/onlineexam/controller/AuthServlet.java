@@ -8,6 +8,8 @@ import java.security.*;
 import java.util.*;
 import java.sql.SQLException;
 import vn.edu.onlineexam.service.AuthenticationService;
+import vn.edu.onlineexam.websocket.DashboardSockets;
+import vn.edu.onlineexam.websocket.LiveCameraSocket;
 
 @WebServlet({"/login","/logout","/admin/account","/teacher/account","/student/account"})
 public class AuthServlet extends HttpServlet {
@@ -33,7 +35,13 @@ public class AuthServlet extends HttpServlet {
         try {
             if (path.equals("/logout")) {
                 String hash=(String)session.getAttribute("sessionRef");
-                try { if (hash!=null) auth.logout(hash); } finally { session.invalidate(); }
+                try {
+                    if (hash!=null) {
+                        auth.logout(hash);
+                        DashboardSockets.revokeSessions(getServletContext(), Set.of(hash));
+                        LiveCameraSocket.revokeSessions(Set.of(hash));
+                    }
+                } finally { session.invalidate(); }
                 res.sendRedirect(req.getContextPath()+"/login"); return;
             }
             if (!path.equals("/login")) { res.sendError(405); return; }

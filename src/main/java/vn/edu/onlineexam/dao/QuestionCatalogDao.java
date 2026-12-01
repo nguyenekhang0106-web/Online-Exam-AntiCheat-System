@@ -58,7 +58,8 @@ public abstract class QuestionCatalogDao {
         }
     }
     public static long stamp(Connection c,Module module,long id) throws SQLException {
-        return ((Number)one(c,"SELECT COALESCE(MAX(id),0) AS stamp FROM audit_logs WHERE target_type=? AND target_id=?",module.name(),id).get("stamp")).longValue();
+        String table=switch(module){case topics->"topics";case banks->"question_banks";case questions->"questions";};
+        return ((Number)one(c,"SELECT version_stamp AS stamp FROM "+table+" WHERE id=?",id).get("stamp")).longValue();
     }
     public static void audit(Connection c,Module module,long actor,long id,String action) throws SQLException {
         update(c,"INSERT INTO audit_logs(actor_user_id,target_type,target_id,action_code) VALUES(?,?,?,?)",actor,module.name(),id,action);

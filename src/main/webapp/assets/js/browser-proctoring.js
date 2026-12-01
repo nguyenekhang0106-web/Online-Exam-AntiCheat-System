@@ -69,8 +69,10 @@
                 message.textContent = "";
                 if(item?.code==="FULLSCREEN_EXIT")
                     window.dispatchEvent(new CustomEvent("attempt:fullscreen-checked",{detail:item.key}));
-                if(item && ["TAB_HIDDEN","FULLSCREEN_EXIT"].includes(item.code))
+                if(item && !["CAMERA_READY","CAMERA_OFF","CAMERA_INTERRUPTED","AI_UNAVAILABLE","CONNECTION_LOST","CONNECTION_RESTORED"].includes(item.code))
                     window.dispatchEvent(new Event("attempt:warning-check"));
+                if(item && monitor.dataset.remind?.split(" ").includes(item.code))
+                    window.dispatchEvent(new CustomEvent("attempt:policy-reminder",{detail:item.code}));
                 if(item && photos.has(item.key)){const photo=photos.get(item.key);photos.delete(item.key);void upload(item.key,photo).catch(()=>{});}
             } else if (r.status === 429) {
                 next = performance.now() + Math.max(60, Number(r.headers.get("Retry-After")) || 60) * 1000;
@@ -117,13 +119,16 @@
             capture(report(detail.state));
     });
     let blurTimer;
-    if (monitor.dataset.focus === "true") {
+    const watchTab=monitor.dataset.focus==="true", watchBlur=monitor.dataset.blur==="true";
+    const watchHiddenBlur=monitor.dataset.blurHidden==="true";
+    if (watchTab || watchBlur) {
         let hidden = document.hidden, blurred = !document.hasFocus();
         document.addEventListener("visibilitychange", () => {
             if (document.hidden === hidden) return;
             hidden = document.hidden;
-            if (hidden && !cameraRequests) {
-                clearTimeout(blurTimer);
+            if (hidden) {
+                if (!watchHiddenBlur) clearTimeout(blurTimer);
+                if (!watchTab || cameraRequests) return;
                 // Browser close/reload can signal hidden just before pagehide.
                 clearTimeout(visibilityTimer);
                 visibilityTimer = setTimeout(() => {
@@ -131,11 +136,11 @@
                 },350);
             }
         });
-        window.addEventListener("blur", () => {
+        if(watchBlur) window.addEventListener("blur", () => {
             if (blurred) return;
             blurred = true;
             blurTimer = setTimeout(() => {
-                if (blurred && !document.hidden && !cameraRequests) report("WINDOW_BLUR");
+                if (blurred && (watchHiddenBlur || !document.hidden) && !cameraRequests) report("WINDOW_BLUR");
             },350);
         });
         window.addEventListener("focus", () => { blurred = false; clearTimeout(blurTimer); });
@@ -178,14 +183,14 @@
         window.addEventListener("pagehide",()=>changes.abort(),{once:true});
         render();
     }
-    for (const event of ["copy","paste"]) document.addEventListener(event,e => {
-        const selection = event === "copy" ? window.getSelection() : null;
+    for (const [event,code] of Object.entries({copy:"COPY_ATTEMPT",cut:"CUT_ATTEMPT",paste:"PASTE_ATTEMPT"})) document.addEventListener(event,e => {
+        const selection = event !== "paste" ? window.getSelection() : null;
         const anchor = selection?.anchorNode;
         const selectedQuestion = selection && !selection.isCollapsed &&
             (anchor instanceof Element ? anchor : anchor?.parentElement)?.closest("form.answer");
         if (!e.target?.closest?.("form.answer") && !selectedQuestion) return;
-        if (event === "paste" && monitor.dataset.paste !== "true") return;
-        report(event === "copy" ? "COPY_ATTEMPT" : "PASTE_ATTEMPT");
+        if (monitor.dataset[event] !== "true") return;
+        report(code);
     });
     window.addEventListener("offline",() => report("CONNECTION_LOST"));
     window.addEventListener("online",() => { report("CONNECTION_RESTORED"); schedule(); });

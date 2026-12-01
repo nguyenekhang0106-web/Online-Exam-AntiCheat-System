@@ -22,7 +22,7 @@ const fakeCamera=examRuntime || examViewport || process.argv.includes("--focus-w
 if(liveTest){origin.protocol="https:";origin.port="18445";}
 const edge=spawn(join(process.env["ProgramFiles(x86)"],"Microsoft","Edge","Application","msedge.exe"),[
     ...(liveTest?["--ignore-certificate-errors"]:[]),...(fakeCamera?["--use-fake-device-for-media-stream","--enable-unsafe-swiftshader"]:["--disable-gpu"]),
-    ...(headful?["--window-size=1300,1000"]:["--headless"]),"--disable-extensions","--no-first-run","--remote-debugging-port=0",
+    ...(headful?["--window-size=1300,1000","--disable-backgrounding-occluded-windows","--disable-features=CalculateNativeWinOcclusion"]:["--headless"]),"--disable-extensions","--no-first-run","--remote-debugging-port=0",
     "--remote-debugging-address=127.0.0.1","--user-data-dir="+profile,"about:blank"
 ],{stdio:"ignore",windowsHide:!headful});
 let ws;

@@ -851,7 +851,86 @@ class VerifyAttempts {
                 sql(c,"UPDATE exams SET status='PUBLISHED',policy_snapshot_json=JSON_OBJECT('warn_on_focus_loss',1,'max_tab_switches',0,'require_fullscreen',1,'max_fullscreen_exits',0,'enforcement',JSON_OBJECT('version',1,'enabled',1,'warning_limit',3,'penalty_points',1),'webcam',JSON_OBJECT('version',2,'mode','OPTIONAL','no_face',1,'no_seconds',2)) WHERE id=?",1);
                 sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(1,1,2,1)");
                 sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(1,3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)");
-                if("before".equals(System.getenv("EXAM_FOCUS_TEST"))){
+                if("policy-modes".equals(System.getenv("EXAM_FOCUS_TEST"))){
+                    status(student,token+"&action=start&exam=1&previous=0",303);
+                    long attempt=scalar(c,"SELECT id FROM exam_attempts WHERE exam_id=?",1);
+                    var teacher=VerifyRoles.login("teacher@attempt.invalid");
+                    var codes=vn.edu.onlineexam.model.WarningRule.values();
+                    sql(c,"INSERT INTO exams(id,subject_id,created_by,title,duration_minutes,pass_percentage) VALUES(80,1,2,'Mode fixture',20,50)");
+                    sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(80,1,2,1)");
+                    String teacherToken="csrf="+AcceptAuth.csrf(teacher.send("teacher/account",null).body());
+                    StringBuilder settings=new StringBuilder("&action=enforcement&enforced=on&limit=3&penalty=1");
+                    for(var rule:codes)settings.append("&mode_").append(rule.name()).append(rule.name().equals("CUT_ATTEMPT")?"=OFFICIAL":"=OFF");
+                    check(teacher.send("teacher/exams",VerifyExams.form(teacher,80,teacherToken)+settings).statusCode()==303,"Teacher saves official policy without a template");
+                    check(teacher.send("teacher/exams",VerifyExams.form(teacher,80,teacherToken)+"&action=PUBLISHED").statusCode()==303,"Teacher publishes configured policy");
+                    check(scalar(c,"SELECT COUNT(*) FROM exams WHERE id=? AND status='PUBLISHED' AND policy_snapshot_json->>'$.warning_modes.CUT_ATTEMPT'='OFFICIAL'",80)==1,"published mode snapshot");
+                    System.out.println("PASS Teacher saves and publishes explicit rule modes");
+                    sql(c,"UPDATE exams SET policy_snapshot_json=JSON_SET(policy_snapshot_json,'$.warning_modes',JSON_OBJECT(),'$.enforcement.warning_limit',20) WHERE id=1");
+                    int expected=0;
+                    for(var rule:codes){
+                        for(String mode:List.of("OFF","REMIND","OFFICIAL")){
+                            sql(c,"UPDATE exams SET policy_snapshot_json=JSON_SET(policy_snapshot_json,?,?) WHERE id=1","$.warning_modes."+rule.name(),mode);
+                            String signal=token+"&attempt="+attempt+"&code="+rule.name()+"&key="+UUID.randomUUID();
+                            var received=student.send("student/proctoring/events",signal);
+                            check(received.statusCode()==("OFF".equals(mode)?409:201),rule+" "+mode+" "+received.statusCode());
+                            if("OFFICIAL".equals(mode)){
+                                expected++;
+                                check(student.send("student/proctoring/events",signal).statusCode()==204,rule+" idempotent retry");
+                            }
+                            check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",attempt)==expected,rule+" "+mode+" total");
+                        }
+                        System.out.println("PASS "+rule+" OFF / REMIND / OFFICIAL");
+                    }
+                    var claim=student.send("student/proctoring/warnings/claim",token+"&attempt="+attempt);
+                    check(claim.statusCode()==200 && claim.headers().firstValue("X-Warning-Count").orElse("").equals("6"),"official popup claim");
+                    var paper=student.send("student/attempts?action=take&id="+attempt,null);
+                    check(paper.statusCode()==200 && paper.body().contains("data-blur=\"true\"")
+                        && paper.body().contains("data-cut=\"true\"") && paper.body().contains("data-none=\"false\""),"student policy wiring");
+                    check(teacher.send("teacher/proctoring/dashboard/participants?examId=1",null).body().replace(" ","").contains("\"warningCount\":6"),"shared Dashboard count");
+                    status(student,token+"&action=submit&id="+attempt,303);
+                    sql(c,"UPDATE exams SET policy_snapshot_json=JSON_SET(policy_snapshot_json,'$.enforcement.warning_limit',3) WHERE id=1");
+                    status(student,token+"&action=start&exam=1&previous="+attempt,303);
+                    long mixed=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",1);
+                    for(String code:List.of("CAMERA_INTERRUPTED","AI_UNAVAILABLE","CONNECTION_LOST","WINDOW_BLUR","NO_FACE","CUT_ATTEMPT")){
+                        var r=student.send("student/proctoring/events",token+"&attempt="+mixed+"&code="+code+"&key="+UUID.randomUUID());
+                        check(r.statusCode()==201,code+" mixed "+r.statusCode());
+                        check(r.headers().firstValue("X-Attempt-State").isPresent()==code.equals("CUT_ATTEMPT"),code+" terminal");
+                    }
+                    check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",mixed)==3,"mixed official count");
+                    check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE id=? AND status='FORCED_SUBMITTED' AND penalty_score=1 AND total_score=0",mixed)==1,"mixed forced penalty");
+                    check(teacher.send("teacher/proctoring/reviews/detail?attempt="+mixed,null).body().contains("Đã tạo cảnh báo chính thức"),"mixed Review");
+                    System.out.println("PASS Browser + AI + Clipboard forced threshold, zero technical warnings");
+                }else if("unified".equals(System.getenv("EXAM_FOCUS_TEST"))){
+                    status(student,token+"&action=start&exam=1&previous=0",303);
+                    long attempt=scalar(c,"SELECT id FROM exam_attempts WHERE exam_id=?",1);
+                    String event=token+"&attempt="+attempt+"&key=";
+                    String tab=event+UUID.randomUUID()+"&code=TAB_HIDDEN&occurred=2026-12-01T10:00:00.000Z";
+                    check(student.send("student/proctoring/events",tab).statusCode()==201,"tab warning");
+                    check(student.send("student/proctoring/events",tab).statusCode()==204,"same key idempotent");
+                    check(student.send("student/proctoring/events",event+UUID.randomUUID()+"&code=FULLSCREEN_EXIT&occurred=2026-12-01T10:00:00.300Z").statusCode()==201,"overlapping event remains reviewable");
+                    for(String signal:List.of("COPY_ATTEMPT","CUT_ATTEMPT","NO_FACE","CAMERA_INTERRUPTED","AI_UNAVAILABLE","WINDOW_BLUR"))
+                        check(student.send("student/proctoring/events",event+UUID.randomUUID()+"&code="+signal).statusCode()==201,signal);
+                    for(String signal:List.of("PASTE_ATTEMPT","MULTIPLE_FACES"))
+                        check(student.send("student/proctoring/events",event+UUID.randomUUID()+"&code="+signal).statusCode()==409,"disabled "+signal);
+                    String form=token+"&attempt="+attempt, warning="student/proctoring/warnings";
+                    var issued=student.send(warning+"/claim",form);
+                    check(issued.statusCode()==200 && issued.headers().firstValue("X-Warning-Count").orElse("").equals("1"),"only one shared warning");
+                    String oldToken=issued.headers().firstValue("X-Warning-Claim").orElseThrow();
+                    sql(c,"UPDATE proctoring_warnings SET claim_until=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE attempt_id=?",attempt);
+                    check(student.send(warning+"/ack",form+"&token="+oldToken).statusCode()==409,"expired token cannot silently dismiss");
+                    String claim=student.send(warning+"/claim",form).headers().firstValue("X-Warning-Claim").orElseThrow();
+                    for(int i=0;i<2;i++)check(student.send(warning+"/ack",form+"&token="+claim).statusCode()==204,"ack retry is idempotent");
+                    check(student.send("student/proctoring/events",event+UUID.randomUUID()+"&code=FULLSCREEN_EXIT&occurred=2026-12-01T10:00:02.000Z").statusCode()==201,"independent fullscreen");
+                    check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",attempt)==2,"independent warning preserved");
+                    var force=student.send("student/proctoring/events",event+UUID.randomUUID()+"&code=TAB_HIDDEN&occurred=2026-12-01T10:00:04.000Z");
+                    check(force.headers().firstValue("X-Attempt-State").orElse("").equals("FORCED_SUBMITTED")
+                        && scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE id=? AND status='FORCED_SUBMITTED' AND penalty_score=1 AND total_score=0",attempt)==1,"mixed warnings hit threshold and penalty floor");
+                    check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",attempt)==3,"three warnings persisted");
+                    var teacher=VerifyRoles.login("teacher@attempt.invalid");
+                    check(teacher.send("teacher/proctoring/dashboard/participants?examId=1",null).body().replace(" ","").contains("\"warningCount\":3"),"Dashboard shares the database count");
+                    check(teacher.send("teacher/proctoring/reviews/detail?attempt="+attempt,null).body().contains("CUT_ATTEMPT"),"cut is reviewable");
+                    System.out.println("PASS mixed official warnings, overlap/retry dedup, expired and repeated ACK, advisory/off rules, penalty, Dashboard and Review");
+                }else if("before".equals(System.getenv("EXAM_FOCUS_TEST"))){
                     status(student,token+"&action=start&exam=1&previous=0",303);
                     long attempt=scalar(c,"SELECT id FROM exam_attempts WHERE exam_id=?",1);
                     check(student.send("student/proctoring/events",token+"&attempt="+attempt+"&code=TAB_HIDDEN&key="+UUID.randomUUID()).statusCode()==201,"baseline warning");

@@ -9,9 +9,12 @@ public final class ProctoringEventDao extends QuestionCatalogDao {
     public record Page(long count,List<Map<String,Object>> rows,List<Map<String,Object>> exams,List<Map<String,Object>> students){}
     public Map<String,Object> lock(Connection c,long attempt,long student)throws SQLException{
         return one(c,"""
-            SELECT JSON_VALUE(e.policy_snapshot_json,'$.webcam.photo') photo,JSON_VALUE(e.policy_snapshot_json,'$.webcam.mode') camera_mode,
+            SELECT
+            """+vn.edu.onlineexam.model.WarningRule.projection()+"""
+            JSON_VALUE(e.policy_snapshot_json,'$.webcam.photo') photo,JSON_VALUE(e.policy_snapshot_json,'$.webcam.mode') camera_mode,
+            JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_seconds') no_seconds,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_seconds') many_seconds,
             JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_face') no_face,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_faces') many_faces,
-            a.id,a.exam_id,e.status exam_status,e.grading_policy,e.pass_percentage,e.policy_snapshot_json->>'$.enforcement.version' enforcement_version,
+            a.id,a.exam_id,a.grant_scope,a.grant_id,UTC_TIMESTAMP(3) server_now,e.status exam_status,e.grading_policy,e.pass_percentage,e.policy_snapshot_json->>'$.enforcement.version' enforcement_version,
             e.policy_snapshot_json->>'$.enforcement.warning_limit' warning_limit,
             e.policy_snapshot_json->>'$.enforcement.penalty_points' penalty_points,
             e.policy_snapshot_json->>'$.enforcement.enabled' enforcement_enabled,a.status,a.started_at,a.deadline_at,e.policy_snapshot_json->>'$.max_tab_switches' max_tabs,e.policy_snapshot_json->>'$.max_fullscreen_exits' max_exits,e.policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,

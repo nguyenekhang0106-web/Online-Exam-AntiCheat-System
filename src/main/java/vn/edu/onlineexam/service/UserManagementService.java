@@ -136,7 +136,7 @@ public final class UserManagementService {
             if(current.verified() && !current.profile().email().equals(p.email()))
                 throw new Conflict("Đổi email đã xác minh cần quy trình xác minh riêng.");
             if(dao.duplicate(c,p,id)) throw duplicate();
-            dao.update(c,id,p); dao.audit(c,actor.id(),id,"USER_PROFILE_UPDATE");
+            dao.update(c,id,p);
             return null;
         });
     }

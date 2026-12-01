@@ -28,7 +28,7 @@ public final class QuestionBankDao extends QuestionCatalogDao {
     }
     public long save(Connection c,long id,long subject,long owner,String name,String description,String visibility)throws SQLException{
         if(id==0)return insert(c,"INSERT INTO question_banks(subject_id,owner_id,bank_name,description,visibility) VALUES(?,?,?,?,?)",subject,owner,name,description,visibility);
-        update(c,"UPDATE question_banks SET bank_name=?,description=?,visibility=? WHERE id=?",name,description,visibility,id);return id;
+        update(c,"UPDATE question_banks SET bank_name=?,description=?,visibility=?,version_stamp=version_stamp+1 WHERE id=?",name,description,visibility,id);return id;
     }
     public List<Map<String,Object>> owned(Connection c,long owner)throws SQLException{
         return rows(c,"SELECT b.id,CONCAT(s.subject_code,' · ',b.bank_name) AS label FROM question_banks b JOIN subjects s ON s.id=b.subject_id WHERE b.owner_id=? AND s.status='ACTIVE' ORDER BY label,b.id",owner);

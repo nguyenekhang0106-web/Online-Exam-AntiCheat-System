@@ -107,7 +107,7 @@ public final class QuestionBankService {
             if(id!=0 && n(topics.detail(c,id,a.owner()),"subject_id")!=subject)throw new Conflict("Môn của chủ đề đã được cố định.");
             stamp(c,Module.topics,id,expected);topics.parent(c,subject,parent,id);
             if(id!=0 && topics.usedInExam(c,id))throw new Conflict("Chủ đề có câu hỏi đã được đưa vào đề thi.");
-            long saved=topics.save(c,id,subject,parent,key,label,order);QuestionCatalogDao.audit(c,Module.topics,a.actor().id(),saved,id==0?"TOPIC_CREATE":"TOPIC_UPDATE");return saved;
+            return topics.save(c,id,subject,parent,key,label,order);
         });
     }
     public long bank(Access a,long id,long expected,long subject,String name,String description,String visibility)throws SQLException{
@@ -120,7 +120,7 @@ public final class QuestionBankService {
                     throw new Conflict("Ngân hàng đã dùng trong đề hoặc môn không khớp.");
                 stamp(c,Module.banks,id,expected);
             }
-            long saved=banks.save(c,id,subject,a.actor().id(),label,description,visibility);QuestionCatalogDao.audit(c,Module.banks,a.actor().id(),saved,id==0?"BANK_CREATE":"BANK_UPDATE");return saved;
+            return banks.save(c,id,subject,a.actor().id(),label,description,visibility);
         });
     }
     private void validate(Draft d){
@@ -183,14 +183,13 @@ public final class QuestionBankService {
                     if(receipt.isPresent())return replay(receipt.get(),id);
                 }
                 var revision = prepareQuestion(c,a,id,expected,d,topicCode);
-                long saved=questions.save(c,id,a.actor().id(),new Draft(d.bank(),revision.topic(),d.type(),d.difficulty(),
-                        d.content(),d.explanation(),d.points(),d.options()),revision.number());
-                questions.auditSave(c,a.actor().id(),saved,id==0,saveKey);
-                long version=n(questions.detail(c,saved,a.owner()),"version_id");
+                var saved=questions.save(c,id,a.actor().id(),new Draft(d.bank(),revision.topic(),d.type(),d.difficulty(),
+                        d.content(),d.explanation(),d.points(),d.options()),revision.number(),saveKey);
+                long version=saved.versionId();
                 if(revision.previous()!=0)questions.carryMedia(c,revision.previous(),version,image==null,audio==null);
                 for (var file : stored) questions.attach(c,version,file);
                 commitMayHaveStarted.set(true);
-                return saved;
+                return saved.questionId();
             });
             if(!commitMayHaveStarted.get())cleanUnreferenced(stored);
             return result;

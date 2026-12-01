@@ -6,10 +6,11 @@ import java.sql.*;
 import java.util.*;
 import java.time.*;
 import vn.edu.onlineexam.dao.*;
+import vn.edu.onlineexam.model.WarningRule;
 import vn.edu.onlineexam.service.QuestionBankService.Access;
 
 public final class ProctoringService {
-    public static final Set<String> CODES=Set.of("CAMERA_READY","CAMERA_OFF","CAMERA_INTERRUPTED","AI_UNAVAILABLE","NO_FACE","MULTIPLE_FACES","CONNECTION_LOST","CONNECTION_RESTORED","WINDOW_BLUR","TAB_HIDDEN","FULLSCREEN_EXIT","COPY_ATTEMPT","PASTE_ATTEMPT");
+    public static final Set<String> CODES=Set.of("CAMERA_READY","CAMERA_OFF","CAMERA_INTERRUPTED","AI_UNAVAILABLE","NO_FACE","MULTIPLE_FACES","CONNECTION_LOST","CONNECTION_RESTORED","WINDOW_BLUR","TAB_HIDDEN","FULLSCREEN_EXIT","COPY_ATTEMPT","CUT_ATTEMPT","PASTE_ATTEMPT");
     public static final class Limited extends RuntimeException {}
     private final JdbcUnitOfWork jdbc;
     private final AuthDao auth=new AuthDao();
@@ -36,31 +37,46 @@ public final class ProctoringService {
                 if(!code.equals(event.get("event_code")) || !Objects.equals(occurred,event.get("client_occurred_at")))throw new IllegalStateException();
                 return new Receipt(false,"FORCED_SUBMITTED".equals(row.get("status")));
             }
-            var now=new AttemptDao().now(c);
+            var now=row.get("server_now") instanceof LocalDateTime ts ? ts : new AttemptDao().now(c);
             if(!"IN_PROGRESS".equals(row.get("status")) || !now.isBefore((LocalDateTime)row.get("deadline_at")))throw new IllegalStateException();
+            var rule=WarningRule.forCode(code);
+            var mode=rule==null?null:rule.mode(row);
+            if(mode==WarningRule.Mode.OFF)throw new IllegalStateException();
             if(Set.of("CAMERA_READY","CAMERA_OFF","CAMERA_INTERRUPTED","AI_UNAVAILABLE","NO_FACE","MULTIPLE_FACES").contains(code)){
                 if(!Set.of("OPTIONAL","REQUIRED").contains(String.valueOf(row.get("camera_mode"))))throw new IllegalStateException();
-                boolean none=Set.of("1","true").contains(String.valueOf(row.get("no_face")));
-                boolean many=Set.of("1","true").contains(String.valueOf(row.get("many_faces")));
+                boolean none=enabled(row,WarningRule.NO_FACE,"no_face");
+                boolean many=enabled(row,WarningRule.MULTIPLE_FACES,"many_faces");
                 if(("NO_FACE".equals(code) && !none) || ("MULTIPLE_FACES".equals(code) && !many)
                     || ("AI_UNAVAILABLE".equals(code) && !none && !many))throw new IllegalStateException();
             }
             String policy=switch(code){case "WINDOW_BLUR","TAB_HIDDEN"->"focus_policy";case "FULLSCREEN_EXIT"->"fullscreen_policy";case "PASTE_ATTEMPT"->"paste_policy";default->null;};
-            if(policy!=null && !Set.of("true","1").contains(String.valueOf(row.get(policy))))throw new IllegalStateException();
+            if(policy!=null && mode==null && !Set.of("true","1").contains(String.valueOf(row.get(policy))))throw new IllegalStateException();
             if("1".equals(row.get("enforcement_enabled")))new AttemptService(jdbc).entitled(c,row,a.actor().id(),now);
             if(dao.full(c,attempt))throw new Limited();
-            dao.append(c,attempt,key,code,occurred);
+            try{
+                dao.append(c,attempt,key,code,occurred);
+            }catch(SQLException dup){
+                if(dup.getErrorCode()==1062){
+                    var raced=dao.previous(c,attempt,key);
+                    if(!raced.isEmpty() && code.equals(raced.getFirst().get("event_code")) && Objects.equals(occurred,raced.getFirst().get("client_occurred_at"))){
+                        return new Receipt(false,"FORCED_SUBMITTED".equals(row.get("status")));
+                    }
+                }
+                throw dup;
+            }
             if(photoExpected && Set.of("NO_FACE","MULTIPLE_FACES").contains(code) && "1".equals(String.valueOf(row.get("photo"))))dao.expectPhoto(c,attempt,key);
             long exam=AttemptDao.num(row,"exam_id");
             jdbc.changed(c,Kind.PROCTORING_EVENT_CREATED,exam,attempt);
             String limitKey=switch(code){case "TAB_HIDDEN" -> "max_tabs"; case "FULLSCREEN_EXIT" -> "max_exits"; default -> null;};
             boolean repeat="1".equals(row.get("enforcement_version"));
-            if(limitKey!=null && (repeat || eligible((LocalDateTime)row.get("started_at")))){
+            boolean official=mode==WarningRule.Mode.OFFICIAL;
+            if(official || limitKey!=null && (repeat || eligible((LocalDateTime)row.get("started_at")))){
                 long limit;
-                try { limit=Long.parseLong(String.valueOf(row.get(limitKey))); }
+                try { limit=official?0:Long.parseLong(String.valueOf(row.get(limitKey))); }
                 catch(NumberFormatException missing){ return new Receipt(true,false); }
-                if(limit>=0){
-                    long warning=warnings.record(c,attempt,a.actor().id(),code,key,limit,repeat);
+                boolean recent=official && warnings.hasRecentWarning(c,attempt,code,cooldown(rule,row));
+                if(limit>=0 && !recent && !warnings.hasOverlappingFocusWarning(c,attempt,code,occurred)){
+                    long warning=warnings.record(c,attempt,a.actor().id(),code,key,limit,official || repeat);
                     if(warning!=0)jdbc.changed(c,Kind.WARNING_CREATED,exam,attempt);
                     if(warning!=0 && repeat && "1".equals(row.get("enforcement_enabled"))
                             && warnings.total(c,attempt)>=Integer.parseInt((String)row.get("warning_limit"))){
@@ -76,6 +92,15 @@ public final class ProctoringService {
             return new Receipt(true,false);
         });
     }
+    static boolean enabled(Map<String,Object> row,WarningRule rule,String legacy){
+        var mode=rule.mode(row);
+        return mode==null?Set.of("1","true").contains(String.valueOf(row.get(legacy))):mode!=WarningRule.Mode.OFF;
+    }
+    private static int cooldown(WarningRule rule,Map<String,Object> row){
+        String field=switch(rule){case NO_FACE -> "no_seconds";case MULTIPLE_FACES -> "many_seconds";default -> "";};
+        if(field.isEmpty())return 1;
+        return Math.max(1,Integer.parseInt(Objects.toString(row.get(field),rule==WarningRule.NO_FACE?"5":"3")));
+    }
     private final ProctoringWarningDao warnings=new ProctoringWarningDao();
     private static boolean eligible(LocalDateTime started){
         String cutoff=System.getenv("ONLINE_EXAM_WARNINGS_FROM_UTC");
@@ -87,7 +112,7 @@ public final class ProctoringService {
             var row=dao.lock(c,attempt,access.actor().id());
             if("FORCED_SUBMITTED".equals(row.get("status")))return Map.of("terminal",true);
             if(!"IN_PROGRESS".equals(row.get("status"))
-                || !new AttemptDao().now(c).isBefore((LocalDateTime)row.get("deadline_at")))return Map.of();
+                || !new AttemptDao().now(c).isBefore((LocalDateTime)row.get("deadline_at")))return ack==null?Map.of():Map.of("expiredClaim",true);
             if(ack==null){
                 long count=warnings.total(c,attempt);
                 // The activation date controls creation, while existing warnings keep their claim lease.
@@ -101,8 +126,7 @@ public final class ProctoringService {
                 }
                 return receipt;
             }
-            warnings.acknowledge(c,attempt,ack);
-            return Map.of();
+            return warnings.acknowledge(c,attempt,ack)?Map.of():Map.of("expiredClaim",true);
         });
     }
     public List<Map<String,Object>> warningHistory(Access access,int page)throws SQLException{

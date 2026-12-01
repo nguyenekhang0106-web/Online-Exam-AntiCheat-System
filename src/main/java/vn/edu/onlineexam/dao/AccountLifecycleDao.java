@@ -50,10 +50,11 @@ public final class AccountLifecycleDao {
 
     public boolean rate(Connection c, String purpose, String operation, String scope, byte[] key,
                         LocalDateTime now, int limit) throws SQLException {
+        long retainHours = 1L + vn.edu.onlineexam.service.DatabaseCleanupService.configuredAuthTokenRetentionHours();
         write(c, """
                 INSERT INTO account_otp_rate_limits(purpose,operation,scope,subject_mac,window_start,purge_after,used_count)
                 VALUES(?,?,?,?,?,?,0) ON DUPLICATE KEY UPDATE subject_mac=subject_mac
-                """, purpose, operation, scope, key, now, now.plusHours(25));
+                """, purpose, operation, scope, key, now, now.plusHours(retainHours));
         try (var ps = sql(c, """
                 SELECT window_start,used_count FROM account_otp_rate_limits
                 WHERE purpose=? AND operation=? AND scope=? AND subject_mac=? FOR UPDATE
@@ -67,7 +68,7 @@ public final class AccountLifecycleDao {
             write(c, """
                     UPDATE account_otp_rate_limits SET window_start=?,purge_after=?,used_count=?
                     WHERE purpose=? AND operation=? AND scope=? AND subject_mac=?
-                    """, start, start.plusHours(25), count + 1, purpose, operation, scope, key);
+                    """, start, start.plusHours(retainHours), count + 1, purpose, operation, scope, key);
             return true;
         }
     }

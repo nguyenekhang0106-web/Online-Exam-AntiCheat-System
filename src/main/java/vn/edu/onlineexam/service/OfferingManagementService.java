@@ -50,8 +50,7 @@ public final class OfferingManagementService {
         return write(actor,ref,c->{
             if(!dao.eligibleParents(c,subject,schoolClass)) throw new Conflict("Môn và lớp hành chính phải tồn tại và đang hoạt động.");
             if(!dao.teacher(c,teacher)) throw new Conflict("Giảng viên phải đang hoạt động và có vai trò TEACHER.");
-            long id=dao.insert(c,subject,schoolClass,teacher,year,semester);
-            dao.audit(c,actor.id(),id,"OFFERING_CREATE");return id;
+            return dao.insert(c,subject,schoolClass,teacher,year,semester);
         });
     }
     public void change(AuthUser actor,String ref,long target,long version,long teacher,boolean close) throws SQLException {
@@ -61,12 +60,14 @@ public final class OfferingManagementService {
             if(!dao.lock(c,target)) throw new NoSuchElementException();
             var row=dao.detail(c,Scope.ADMIN,actor.id(),target);
             if(row.version()!=version || !row.status().equals("ACTIVE")) throw new Conflict("Lớp đã thay đổi hoặc đã đóng. Hãy mở lại chi tiết.");
-            if(close) dao.close(c,target);
-            else {
+            if(close) {
+                dao.close(c,target);
+                dao.audit(c,actor.id(),target,"OFFERING_CLOSE");
+            } else {
                 if(!dao.teacher(c,teacher)) throw new Conflict("Giảng viên không đủ điều kiện.");
                 dao.assign(c,target,teacher);
             }
-            dao.audit(c,actor.id(),target,close?"OFFERING_CLOSE":"OFFERING_ASSIGN");return null;
+            return null;
         });
     }
 }

@@ -13,8 +13,8 @@ public final class AttemptExpiry implements ServletContextListener {
     private long cursor;
     private ScheduledExecutorService contacts;
     @Override public void contextInitialized(ServletContextEvent event){
-        var service=new AttemptService(new JdbcUnitOfWork(()->ConnectionFactory.fromEnvironment().open()));
-        var contact=new AttemptContactService(new JdbcUnitOfWork(()->ConnectionFactory.fromEnvironment().open()));
+        var service=new AttemptService(new JdbcUnitOfWork(ConnectionFactory.lazyFromEnvironment()));
+        var contact=new AttemptContactService(new JdbcUnitOfWork(ConnectionFactory.lazyFromEnvironment()));
         contacts=Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon(true).name("online-exam-contact").factory());
         contacts.scheduleWithFixedDelay(()->{
             try{contact.inspect();}

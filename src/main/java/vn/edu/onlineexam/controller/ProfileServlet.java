@@ -8,12 +8,15 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.util.Arrays;
+import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Set;
 import vn.edu.onlineexam.model.AccountProfile;
 import vn.edu.onlineexam.model.AccountProfile.EditableInput;
 import vn.edu.onlineexam.model.AuthUser;
 import vn.edu.onlineexam.service.AccountProfileService;
+import vn.edu.onlineexam.websocket.DashboardSockets;
+import vn.edu.onlineexam.websocket.LiveCameraSocket;
 
 @WebServlet({"/admin/profile", "/teacher/profile", "/student/profile"})
 public final class ProfileServlet extends HttpServlet {
@@ -118,12 +121,18 @@ public final class ProfileServlet extends HttpServlet {
                     char[] current = chars(req, "currentPassword");
                     char[] next = chars(req, "newPassword");
                     char[] confirm = chars(req, "confirmPassword");
+                    List<String> revoked;
                     try {
-                        service.changePassword(actor, sessionRef, current, next, confirm);
+                        revoked = service.changePassword(actor, sessionRef, current, next, confirm);
                     } finally {
                         Arrays.fill(current, '\0');
                         Arrays.fill(next, '\0');
                         Arrays.fill(confirm, '\0');
+                    }
+                    if (!revoked.isEmpty()) {
+                        Set<String> refs = Set.copyOf(revoked);
+                        DashboardSockets.revokeSessions(getServletContext(), refs);
+                        LiveCameraSocket.revokeSessions(refs);
                     }
                     completeSuccess(req, res, "Đã đổi mật khẩu thành công. Các phiên đăng nhập khác đã được thu hồi.");
                 }

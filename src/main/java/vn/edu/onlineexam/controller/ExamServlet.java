@@ -12,6 +12,7 @@ import java.util.*;
 import vn.edu.onlineexam.dao.ExamAssignmentDao.Scope;
 import vn.edu.onlineexam.model.AuthUser;
 import vn.edu.onlineexam.model.StudentExamList;
+import vn.edu.onlineexam.model.WarningRule;
 import vn.edu.onlineexam.service.*;
 import vn.edu.onlineexam.service.QuestionBankService.Access;
 import vn.edu.onlineexam.util.ConnectionFactory;
@@ -51,8 +52,14 @@ public final class ExamServlet extends HttpServlet {
                         case "enforcement" -> {
                             boolean enabled="on".equals(p(r,"enforced"));
                             try{
+                                var modes=new EnumMap<WarningRule,WarningRule.Mode>(WarningRule.class);
+                                for(var rule:WarningRule.values()){
+                                    String mode=r.getParameter("mode_"+rule.name());
+                                    if(mode!=null)modes.put(rule,WarningRule.Mode.valueOf(mode));
+                                }
+                                if(!modes.isEmpty() && modes.size()!=WarningRule.values().length)throw new IllegalArgumentException();
                                 nextStamp=service.enforcement(access,id,stamp,enabled,enabled?Integer.valueOf(p(r,"limit")):null,
-                                        enabled?new BigDecimal(p(r,"penalty")):null);
+                                        enabled?new BigDecimal(p(r,"penalty")):null,modes);
                             }catch(IllegalStateException conflict){
                                 s.setStatus(409);
                                 r.setAttribute("policyError","Quy định chưa được lưu. Hãy kiểm tra trạng thái và cấu hình mới nhất của đề bên dưới.");

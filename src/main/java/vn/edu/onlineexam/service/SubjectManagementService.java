@@ -65,7 +65,7 @@ public final class SubjectManagementService {
     public long create(AuthUser actor,String ref,Input raw) throws SQLException {
         authorize(actor,Scope.ADMIN);
         Input in=validate(raw);
-        return write(actor,ref,c->{long id=dao.insert(c,in); dao.audit(c,actor.id(),id,"SUBJECT_CREATE"); return id;});
+        return write(actor,ref,c->dao.insert(c,in));
     }
     public void change(AuthUser actor,String ref,long id,LocalDateTime version,Input raw,boolean archive) throws SQLException {
         authorize(actor,Scope.ADMIN); checkId(id);
@@ -77,8 +77,8 @@ public final class SubjectManagementService {
                 if(current.getStatus().equals("ARCHIVED")) throw new Conflict("Môn đã được lưu trữ.");
                 if(dao.referenced(c,id)) throw new Conflict("Môn đang có lớp học phần, chủ đề, ngân hàng câu hỏi hoặc đề thi.");
                 dao.archive(c,id);
+                dao.audit(c,actor.id(),id,"SUBJECT_ARCHIVE");
             } else dao.update(c,id,in);
-            dao.audit(c,actor.id(),id,archive?"SUBJECT_ARCHIVE":"SUBJECT_UPDATE");
             return null;
         });
     }

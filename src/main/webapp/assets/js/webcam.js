@@ -19,7 +19,7 @@ export function attachWebcam(panel) {
             confirmation.form.querySelector("button[value=start]").disabled = !value;
         }
     }
-    function release(message) {
+    function release(message, needsRecovery = false) {
         if (permissionToken !== undefined) finishPermission(permissionToken);
         generation++;
         panel.dispatchEvent(new Event("webcam:stopped"));
@@ -32,12 +32,14 @@ export function attachWebcam(panel) {
         panel.dataset.cameraState = "interrupted";
         start.disabled = false;
         start.textContent = "Thử lại webcam";
-        notice.textContent = message;
+        notice.textContent = needsRecovery && panel.dataset.webcam === "REQUIRED" && panel.classList.contains("exam-camera")
+            ? "Cần khôi phục webcam để tiếp tục giám sát. " + message
+            : message;
     }
     async function activate() {
         if (stream || start.disabled) return;
         if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-            release("Trình duyệt cần hỗ trợ camera và sử dụng HTTPS hoặc localhost.");
+            release("Trình duyệt cần hỗ trợ camera và sử dụng HTTPS hoặc localhost.", true);
             return;
         }
         const token = ++generation;
@@ -57,7 +59,7 @@ export function attachWebcam(panel) {
             const track = media.getVideoTracks()[0];
             function interrupted() {
                 if (token !== generation) return;
-                release("Camera bị gián đoạn. Hãy kiểm tra thiết bị và thử lại.");
+                release("Camera bị gián đoạn. Hãy kiểm tra thiết bị và thử lại.", true);
                 panel.dispatchEvent(new Event("webcam:interrupted"));
             }
             track.addEventListener("ended", interrupted);
@@ -94,7 +96,7 @@ export function attachWebcam(panel) {
             if (token !== generation) return;
             const messages = {NotAllowedError:"Bạn chưa cấp quyền camera. Hãy kiểm tra quyền của trang rồi thử lại.",
                 NotFoundError:"Không tìm thấy camera.",NotReadableError:"Camera đang bận hoặc thiết bị không đọc được."};
-            release(messages[error.name] || "Không thể kiểm tra hình ảnh từ webcam.");
+            release(messages[error.name] || "Không thể kiểm tra hình ảnh từ webcam.", true);
         } finally {
             clearTimeout(permissionHint);
             finishPermission(token);

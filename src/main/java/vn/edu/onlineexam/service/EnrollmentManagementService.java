@@ -48,8 +48,11 @@ public final class EnrollmentManagementService {
                 }
                 if(dao.protectedExam(c,offering,student,!create))throw new Conflict("Không thể thay đổi ghi danh có quyền thi đang hiệu lực hoặc lượt thi liên quan.");
                 if(create)dao.insert(c,offering,student);
-                else if(!dao.finish(c,offering,student,next))throw new Conflict("Ghi danh đã thay đổi.");
-                dao.audit(c,actor.id(),offering,student,next);return null;
+                else {
+                    if(!dao.finish(c,offering,student,next))throw new Conflict("Ghi danh đã thay đổi.");
+                    dao.audit(c,actor.id(),offering,student,next);
+                }
+                return null;
             });
         } catch(SQLException e){
             if(e.getErrorCode()==1062)throw new Conflict("Sinh viên đã có ghi danh trong lớp này.");

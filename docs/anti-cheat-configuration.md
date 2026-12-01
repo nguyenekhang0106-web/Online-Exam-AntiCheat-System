@@ -1,6 +1,8 @@
 # Audit 7E.5
 
 [Ma trận đối chiếu cảnh báo trước 7G.1](anti-cheat-warning-audit.md) gồm popup chính thức, nhắc nhở AI và sự cố kỹ thuật.
+
+Hai quy tắc chính thức dùng cùng bộ đếm và cùng ngưỡng kết thúc. Máy chủ gộp cặp chuyển tab/thoát fullscreen chồng lấn trong cửa sổ tương quan theo contract. Copy/cut trong vùng câu hỏi và paste khi bật chỉ được ghi để giảng viên xem xét.
 | Chức năng | Chuỗi hiện có từ giao diện đến dữ liệu và Dashboard | Khoảng trống trước khi sửa |
 |---|---|---|
 | TAB_HIDDEN | browser-proctoring → servlet events → ProctoringService → proctoring_events. Snapshot focus bật mới thu. Vượt max_tab_switches sinh warning. | Form chỉnh giới hạn chỉ xuất hiện khi đã có mẫu. |

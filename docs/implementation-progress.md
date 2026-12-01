@@ -1164,3 +1164,35 @@ Build WAR SHA-256 `4FE2D9DB372CEABABE1D84877937A11427B4D3901578D089964A3CD938F1D
 Hồi quy viewport 1/20/100 câu, media LOCAL/S3 và WebRTC 4 luồng đồng thời đạt trên WAR này. S3 dọn đúng hai object fixture. DEV xác nhận 0 lượt hoạt động trước khi triển khai qua launcher tại cổng 18080. Hai WAR khớp 396/396 tệp và HTTP trả asset nhắc nhở mới. Bằng chứng trong `target/warning-audit-viewport.log`, `target/warning-audit-media-local.log`, `target/warning-audit-media-s3.log`, `target/warning-audit-live.log` và `target/warning-audit-dev-verification.log`. 7D.4 giữ PARTIAL. Dừng trước 7G.1.
 
 Focus Mode trên Edge headless đạt khôi phục fullscreen bằng API thật, đúng ba warning cho ba lần thoát và đúng buộc nộp/điểm trừ; nộp thường, hết giờ và cảnh báo thường cũng đạt. Nghiệm thu cửa sổ Edge có giao diện chưa đạt do timeout khi chờ popup hoặc AI. Xem các log `target/warning-audit-focus*.log`.
+
+### Đồng nhất cảnh báo Anti-Cheat
+
+Chuyển tab và thoát fullscreen chia sẻ bộ đếm từ MySQL. Máy chủ giữ bản ghi của cả hai detector và gộp cảnh báo chồng lấn theo cửa sổ tương quan trong [contract](anti-cheat-warning-audit.md). Claim hết hạn cần lấy lại, còn việc gửi ACK lặp với token đã xác nhận không thay đổi trạng thái. Bổ sung sự kiện cắt trong vùng câu hỏi để xem xét và yêu cầu khôi phục webcam rõ hơn khi đề bắt buộc camera. Giữ nguyên snapshot đã công bố, cảnh báo AI mức nhắc nhở và quy tắc chấm điểm. Không cần migration.
+
+WAR nghiệm thu SHA-256 `6B48E999D7822B36A35DD65760FE70B87DB0835594DFFCB87886EA3F3EE0D22B`. Kịch bản MySQL cô lập đạt với hai detector chồng lấn chỉ tạo một warning, sự kiện độc lập vẫn được tính, cùng token ACK không cập nhật lần nữa, đúng ngưỡng buộc nộp và điểm trừ, Dashboard và Review cùng dữ liệu. Log `target/unified-final-unified.log`. Focus Mode trên Edge có giao diện đạt sau khi runner tắt occlusion nền của Chromium; lần trước ghi nhận cửa sổ `hidden` dù có focus. Thử fullscreen sử dụng API thật; phím Esc vật lý chưa chạy. Log `target/unified-final-headful.log` và đối chứng trước khi chỉnh runner `target/unified-warning-after.log`.
+
+Edge headless, webcam giả lập với MediaPipe thật, autosave, Evidence qua restart và WebRTC 4 luồng đạt trên cùng WAR. API nghiệm thu mất focus, copy/cut, quy tắc AI bật/tắt và paste tắt. Thao tác clipboard trực tiếp và camera vật lý chưa nghiệm thu. DEV triển khai sau khi xác nhận 0 lượt thi hoạt động, WAR khớp 396/396 tệp với bản nghiệm thu. Bằng chứng trong `target/unified-final-headless.log`, `target/unified-final-webcam.log`, `target/unified-final-live.log` và `target/unified-warning-dev-verification.log`. 7D.4 giữ PARTIAL. Dừng trước 7G.1.
+
+Media LOCAL và S3 thật đạt trên cùng WAR, gồm giải mã ảnh/âm thanh, làm mới URL có thời hạn trong lúc tua và dọn đúng hai object fixture S3. Log `target/unified-final-media-local.log` và `target/unified-final-media-s3.log`.
+
+### Cấu hình chế độ riêng cho sáu quy tắc cảnh báo
+
+Đề nháp có thể lưu Tắt, Chỉ nhắc nhở hoặc Tính cảnh báo chính thức cho mất focus, copy, cut, paste, không thấy mặt và nhiều mặt. V13 nối sáu mã vào enum của bảng cảnh báo. `warning_modes` dùng JSON snapshot hiện có và chỉ có hiệu lực khi được lưu trong đề nháp. Đề đã công bố tiếp tục hành vi cũ. Giữ nguyên cảnh báo lỗi kỹ thuật và luồng khôi phục fullscreen.
+
+Build WAR SHA-256 `F094F6340EBDE054B451A78A53EFEC84110E943A8768AE4232C35F3DB3E96C30`. Nghiệm thu HTTP/MySQL cô lập đạt lưu và công bố từ TEACHER, đủ 18 tổ hợp, retry, claim popup, thông tin trang STUDENT và bộ đếm Dashboard. Kịch bản mất focus + không thấy mặt + cắt tạo đúng ba cảnh báo, buộc nộp đúng ngưỡng và trừ một điểm theo fixture. Tín hiệu kỹ thuật trong cùng lượt tạo không cảnh báo. Log `target/policy-modes-ready-verified.log`. Không chạy lại nghiệm thu toàn bộ. Giữ 7D.4 PARTIAL, dừng trước 7G.1.
+
+Backup DEV trước V13 tại `.local/backups/dev-v13-20261201-215102/online_exam_dev.sql`. Kiểm tra dấu hoàn tất dump, SHA-256, enum sau migration và số dòng của đề, lượt thi, cảnh báo. Log `target/policy-modes-migration.log`.
+
+WAR cuối đã triển khai trên DEV cổng 18080 sau khi xác nhận 0 lượt thi hoạt động. Khớp 399/399 tệp với WAR nghiệm thu, HTTP 200 cho trang chính và JavaScript nhắc nhở. Log `target/policy-modes-ready-dev-verification.log`.
+
+### Database Optimization V14
+
+V14 thêm 12 index cho tra cứu lượt đến hạn, sự kiện và phiên giám sát, retention, và khóa chống trùng notification. Phiên bản đáp án và dấu sửa được lưu trên các bảng tương ứng. Sửa hai lỗi SQL của cleanup gồm thiếu khoảng trắng trước `NOT EXISTS` và phép format đọc ký tự wildcard trong predicate audit. Runner xác minh một hàng V13 còn nguyên sau DDL, Scheduler thực sự xóa đúng một fixture đủ hạn và callback dừng chạy khi Tomcat nhận lệnh shutdown.
+
+Cleanup mặc định chạy sau 60 giây, mỗi 60 phút, 500 hàng/batch, tối đa 20 batch mỗi truy vấn. Retention mặc định audit thường/quan trọng 30/180 ngày, phiên đăng nhập hết hiệu lực 24 giờ, phiên thi kết thúc 7 ngày, notification đã/chưa đọc 7/30 ngày, token OTP/reset 24 giờ sau hết hạn và rate limit/draft theo thời điểm purge. Các predicate bảo toàn phiên thi hoạt động, FK sự kiện/notification và rate limit còn hiệu lực.
+
+Nghiệm thu cô lập đạt tám kiểm tra EXPLAIN, autosave đồng thời, logout thu hồi phiên, chống trùng event/warning/notification, retention OTP và audit, FK và vòng đời Scheduler. Xóa 129 hàng fixture trong bộ Java, ngoài một hàng probe do Scheduler xóa. Log `target/v14-delivery-verified.log` và `target/v14-scratch-tomcat.log`.
+
+DEV có 0 lượt đang thi. Backup trước DDL tại `.local/backups/dev-v14-20261201-233840/online_exam_dev.sql`, có SHA-256. Kiểm tra xác nhận 12 index V14 và số hàng đối chiếu giữ nguyên qua DDL. Cleanup xóa 84 phiên đăng nhập (123 → 39) và 2 phiên thi cũ (24 → 22), không còn hàng đủ hạn sau đợt dọn. Bảo toàn 25 lượt thi, 112 đáp án, 156 sự kiện, 43 cảnh báo và 8 minh chứng. Log `target/v14-dev-migration.log` và `target/v14-dev-cleanup.log`.
+
+WAR nghiệm thu SHA-256 `2E75DEF4FBF188C1A4F2D4AFDA1CD932D4BB6E1668288F726A2676BD400A243F`. DEV cổng 18080 khớp 407/407 tệp, trả HTTP 200 và khởi tạo Scheduler theo các giá trị trên. Log `target/v14-dev-verification.log`. Chưa thử phục hồi bản backup DEV và chưa triển khai AWS. 7D.4 vẫn PARTIAL.

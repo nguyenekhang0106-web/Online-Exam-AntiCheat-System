@@ -10,6 +10,7 @@ import java.util.*;
 import vn.edu.onlineexam.dao.*;
 import vn.edu.onlineexam.dao.ExamAssignmentDao.Scope;
 import vn.edu.onlineexam.model.StudentExamList;
+import vn.edu.onlineexam.model.WarningRule;
 import vn.edu.onlineexam.service.QuestionBankService.Access;
 
 public final class ExamService {
@@ -126,13 +127,15 @@ public final class ExamService {
                 draft && exams.used(c,id)?"Đề nháp đã có phân công hoặc lượt thi nên đã khóa chỉnh sửa. Hãy tạo đề nháp mới để áp dụng quy định khác.":teacher && (published || "CLOSED".equals(e.get("status")))?exams.transitionBlockReason(c,id):null);
         });
     }
+    private static final Set<String> AUDITED_EXAM_ACTIONS = Set.of(
+        "EXAM_PUBLISHED","EXAM_CLOSED","EXAM_ARCHIVED","EXAM_ASSIGN","EXAM_RESCHEDULE","EXAM_CANCEL");
     public long create(Access a,long subject,Config cfg)throws SQLException{
         return session(a,TEACHER,c->{
             QuestionCatalogDao.lockSubject(c,subject,null);
             long id=exams.create(c,subject,a.actor().id(),cfg.title,cfg.duration,cfg.attempts,cfg.pass);
             options(c,id,cfg);
             if(cfg.policy!=null)exams.policy(c,id,a.actor().id(),cfg.policy);
-            exams.audit(c,a.actor().id(),id,"EXAM_CREATE");return id;
+            return id;
         });
     }
     @FunctionalInterface private interface Change {void apply(Connection c,Map<String,Object> e)throws SQLException;}
@@ -140,7 +143,9 @@ public final class ExamService {
         return session(a,TEACHER,c->{
             var e=owned(c,a,id);
             if(number(e,"stamp")!=stamp || !state.equals(e.get("status")) || (state.equals("DRAFT") && exams.used(c,id)))throw new IllegalStateException();
-            work.apply(c,e);long nextStamp=exams.audit(c,a.actor().id(),id,action);
+            work.apply(c,e);
+            long nextStamp=exams.bumpStamp(c,id);
+            if(AUDITED_EXAM_ACTIONS.contains(action))exams.audit(c,a.actor().id(),id,action);
             jdbc.changed(c,Kind.EXAM_UPDATED,id,null);
             return nextStamp;
         });
@@ -173,13 +178,14 @@ public final class ExamService {
             }
         });
     }
-    public long enforcement(Access a,long id,long stamp,boolean enabled,Integer limit,BigDecimal penalty)throws SQLException{
+    public long enforcement(Access a,long id,long stamp,boolean enabled,Integer limit,BigDecimal penalty,Map<WarningRule,WarningRule.Mode> modes)throws SQLException{
         if(enabled){
             if(limit==null || limit<1)throw new SelectionError("Tổng số cảnh báo phải là số nguyên dương.");
             decimal(penalty,new BigDecimal("9999999.99"));
         }
         return change(a,id,stamp,"DRAFT","EXAM_ENFORCEMENT",(c,e)->{
-            if(enabled && !exams.supportsWarnings(c,id))throw new SelectionError("Chọn chính sách theo dõi ẩn trang hoặc thoát toàn màn hình trước.");
+            if(!modes.isEmpty())exams.warningModes(c,id,modes);
+            if(enabled && !exams.supportsWarnings(c,id))throw new SelectionError("Bật ít nhất một quy tắc tạo cảnh báo chính thức.");
             if(enabled){
                 var pool=questions.items(c,id);
                 BigDecimal max=pool.stream().map(item->(BigDecimal)item.get("points")).reduce(BigDecimal.ZERO,BigDecimal::add);
@@ -194,7 +200,15 @@ public final class ExamService {
     }
     public long webcam(Access a,long exam,long stamp,String mode,boolean noFace,int noSeconds,boolean many,int manySeconds,boolean photo,boolean live)throws SQLException {
         if(noSeconds<1 || noSeconds>120 || manySeconds<1 || manySeconds>120 || !Set.of("OFF","OPTIONAL","REQUIRED").contains(mode))throw new IllegalArgumentException();
-        return change(a,exam,stamp,"DRAFT","EXAM_WEBCAM_UPDATE",(c,e)->exams.webcam(c,exam,mode,noFace,noSeconds,many,manySeconds,photo && !"OFF".equals(mode) && (noFace || many),live && !"OFF".equals(mode)));
+        return change(a,exam,stamp,"DRAFT","EXAM_WEBCAM_UPDATE",(c,e)->{
+            var noneMode=WarningRule.NO_FACE.mode(e);
+            var manyMode=WarningRule.MULTIPLE_FACES.mode(e);
+            boolean usesAi=(noneMode==null?noFace:noneMode!=WarningRule.Mode.OFF)
+                || (manyMode==null?many:manyMode!=WarningRule.Mode.OFF);
+            exams.webcam(c,exam,mode,noFace,noSeconds,many,manySeconds,photo && !"OFF".equals(mode) && usesAi,live && !"OFF".equals(mode));
+            if("1".equals(e.get("enforced")) && !exams.supportsWarnings(c,exam))
+                throw new SelectionError("Hãy tắt tự động kết thúc trước khi tắt quy tắc chính thức cuối cùng.");
+        });
     }
     public long customizePolicy(Access a,long exam,long stamp,String name,boolean focus,int tabs,
                                 boolean fullscreen,int exits,boolean paste)throws SQLException{
@@ -203,11 +217,11 @@ public final class ExamService {
             throw new IllegalArgumentException();
         return change(a,exam,stamp,"DRAFT","EXAM_POLICY_CREATE",(c,e)->{
             Long base=e.get("policy_id") instanceof Number n?n.longValue():null;
-            if("1".equals(e.get("enforced")) && !focus && !fullscreen)
-                throw new SelectionError("Hãy tắt tự động kết thúc trước khi bỏ cả hai quy tắc tạo cảnh báo.");
             long owner=a.actor().id();
             long policy=exams.copyPolicy(c,base,owner,label,focus,tabs,fullscreen,exits,paste);
             exams.policy(c,exam,owner,policy);
+            if("1".equals(e.get("enforced")) && !exams.supportsWarnings(c,exam))
+                throw new SelectionError("Hãy tắt tự động kết thúc trước khi tắt quy tắc chính thức cuối cùng.");
         });
     }
     public long transition(Access a,long id,long stamp,String next)throws SQLException{

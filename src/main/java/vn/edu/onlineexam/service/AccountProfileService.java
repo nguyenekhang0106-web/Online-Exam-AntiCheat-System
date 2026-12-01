@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.concurrent.TimeUnit;
@@ -90,7 +91,6 @@ public final class AccountProfileService {
                     }
                     throw new Conflict("Thông tin cá nhân đã được cập nhật ở phiên khác. Hãy tải lại trước khi lưu.");
                 }
-                userDao.audit(c, actor.id(), actor.id(), clearAvatar ? "USER_AVATAR_CLEAR" : "USER_SELF_PROFILE_UPDATE");
                 return null;
             });
         } catch (SQLException ex) {
@@ -101,7 +101,7 @@ public final class AccountProfileService {
         }
     }
 
-    public void changePassword(
+    public List<String> changePassword(
             AuthUser actor,
             String sessionRef,
             char[] currentPassword,
@@ -123,9 +123,8 @@ public final class AccountProfileService {
             throw new RateLimited("Bạn đã nhập sai mật khẩu quá nhiều lần. Vui lòng thử lại sau ít phút.");
         }
 
-        // Pre-derive new hash outside DB lock once current password passes in transaction,
-        // or derive inside transaction after verifying current password so invalid attempts fail fast.
-        jdbc.transaction(c -> {
+        String nextHash = PasswordHasher.hash(newPassword);
+        return jdbc.transaction(c -> {
             Long activeUserId = authDao.active(c, sessionRef);
             if (activeUserId == null || activeUserId != actor.id()) {
                 throw new SecurityException();
@@ -142,11 +141,10 @@ public final class AccountProfileService {
                 throw new IllegalArgumentException("Mật khẩu mới phải khác mật khẩu hiện tại.");
             }
             passwordLimit.reset(actor.id());
-            String nextHash = PasswordHasher.hash(newPassword);
             dao.updatePasswordHash(c, actor.id(), nextHash);
-            dao.revokeOtherSessions(c, actor.id(), sessionRef);
+            List<String> revoked = dao.revokeOtherSessions(c, actor.id(), sessionRef);
             userDao.audit(c, actor.id(), actor.id(), "USER_PASSWORD_CHANGE");
-            return null;
+            return revoked;
         });
     }
 

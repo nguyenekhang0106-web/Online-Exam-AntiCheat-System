@@ -24,6 +24,14 @@ public final class AttemptSessionDao extends QuestionCatalogDao {
         update(c,"UPDATE attempt_sessions SET closed_at=?,close_reason=? WHERE id=?",now,reason,id);
     }
     public void event(Connection c,long attempt,long id,String code,String source)throws SQLException {
+        if(Set.of("SESSION_REVOKED","SESSION_EXPIRED","SESSION_ACCESS_CHANGED").contains(code)
+                && exists(c,"SELECT 1 FROM proctoring_events WHERE attempt_id=? AND attempt_session_id=? AND event_code=? LIMIT 1",attempt,id,code)){
+            return;
+        }
+        if("CONCURRENT_SESSION_DETECTED".equals(code)
+                && exists(c,"SELECT 1 FROM proctoring_events WHERE attempt_id=? AND attempt_session_id=? AND event_code=? AND server_received_at>=UTC_TIMESTAMP(3)-INTERVAL 5 SECOND LIMIT 1",attempt,id,code)){
+            return;
+        }
         update(c,"INSERT INTO proctoring_events(attempt_id,attempt_session_id,event_code,severity,server_received_at,detail_json) VALUES(?,?,?,'INFO',UTC_TIMESTAMP(3),JSON_OBJECT('source',?))",attempt,id,code,source);
     }
     private static final String CANDIDATES = " FROM attempt_sessions s JOIN exam_attempts a ON a.id=s.attempt_id JOIN login_sessions l ON l.user_id=a.student_id AND s.session_token_hash="+LOGIN_KEY;
@@ -37,8 +45,15 @@ public final class AttemptSessionDao extends QuestionCatalogDao {
              WHEN s.closed_at IS NULL AND s.last_seen_at<=UTC_TIMESTAMP(3)-INTERVAL 90 SECOND THEN 'TIMEOUT' END
         """;
     public List<Map<String,Object>> pending(Connection c)throws SQLException {
-        return rows(c,"SELECT s.id,a.id attempt,a.student_id"+CANDIDATES+
-            " WHERE "+ELIGIBLE+" AND ("+REASON+") IS NOT NULL ORDER BY s.id LIMIT 50");
+        return rows(c,"""
+            SELECT id,attempt,student_id FROM (
+                (SELECT s.id,a.id attempt,a.student_id"""+CANDIDATES+" WHERE s.closed_at IS NULL AND ("+REASON+"""
+                ) IS NOT NULL ORDER BY s.id LIMIT 50)
+                UNION
+                (SELECT s.id,a.id attempt,a.student_id"""+CANDIDATES+" WHERE s.close_reason='TIMEOUT' AND ("+REASON+"""
+                ) IS NOT NULL ORDER BY s.id LIMIT 50)
+            ) candidates ORDER BY id LIMIT 50
+            """);
     }
     public String reason(Connection c,long id)throws SQLException {
         return (String)one(c,"SELECT "+REASON+" reason"+CANDIDATES+" WHERE s.id=? AND "+ELIGIBLE,id).get("reason");

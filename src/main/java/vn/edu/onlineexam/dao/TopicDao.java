@@ -43,6 +43,6 @@ public final class TopicDao extends QuestionCatalogDao {
     }
     public long save(Connection c,long id,long subject,Long parent,String code,String name,int order)throws SQLException{
         if(id==0)return insert(c,"INSERT INTO topics(subject_id,parent_topic_id,topic_code,topic_name,display_order) VALUES(?,?,?,?,?)",subject,parent,code,name,order);
-        update(c,"UPDATE topics SET parent_topic_id=?,topic_code=?,topic_name=?,display_order=? WHERE id=?",parent,code,name,order,id);return id;
+        update(c,"UPDATE topics SET parent_topic_id=?,topic_code=?,topic_name=?,display_order=?,version_stamp=version_stamp+1 WHERE id=?",parent,code,name,order,id);return id;
     }
 }

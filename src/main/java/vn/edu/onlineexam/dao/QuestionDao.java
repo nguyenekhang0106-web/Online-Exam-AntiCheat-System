@@ -41,32 +41,21 @@ public final class QuestionDao extends QuestionCatalogDao {
     }
     public void lock(Connection c,long id)throws SQLException{one(c,"SELECT id FROM questions WHERE id=? FOR UPDATE",id);}
     public record SaveReceipt(long questionId, boolean create) {}
+    public record SavedQuestion(long questionId, long versionId) {}
     public void lockAuthor(Connection c,long actor)throws SQLException {
         one(c,"SELECT id FROM users WHERE id=? FOR UPDATE",actor);
     }
     public Optional<SaveReceipt> saveReceipt(Connection c,long actor,String key)throws SQLException {
+        if(key==null || key.isBlank())return Optional.empty();
         var receipts=rows(c,"""
-            SELECT q.id,l.action_code
-            FROM audit_logs l JOIN questions q ON q.id=l.target_id
+            SELECT q.id,v.version_no
+            FROM question_versions v JOIN questions q ON q.id=v.question_id
             JOIN question_banks b ON b.id=q.bank_id
-            WHERE l.actor_user_id=? AND b.owner_id=? AND l.target_type='questions'
-              AND l.action_code IN ('QUESTION_CREATE','QUESTION_REVISE')
-              AND JSON_UNQUOTE(JSON_EXTRACT(l.detail_json,'$.saveKey'))=?
-            ORDER BY l.id DESC LIMIT 1
+            WHERE v.created_by=? AND b.owner_id=? AND v.save_key=?
+            ORDER BY v.id DESC LIMIT 1
             """,actor,actor,key);
         return receipts.stream().findFirst().map(row -> new SaveReceipt(
-            ((Number)row.get("id")).longValue(),"QUESTION_CREATE".equals(row.get("action_code"))));
-    }
-    public void auditSave(Connection c,long actor,long id,boolean create,String key)throws SQLException {
-        String action=create?"QUESTION_CREATE":"QUESTION_REVISE";
-        if(key==null) {
-            audit(c,Module.questions,actor,id,action);
-            return;
-        }
-        update(c,"""
-            INSERT INTO audit_logs(actor_user_id,target_type,target_id,action_code,detail_json)
-            VALUES(?,'questions',?,?,JSON_OBJECT('saveKey',?))
-            """,actor,id,action,key);
+            ((Number)row.get("id")).longValue(),((Number)row.get("version_no")).intValue()==1));
     }
     public boolean used(Connection c,long id)throws SQLException{
         return exists(c,"SELECT 1 FROM question_versions v JOIN exam_questions e ON e.question_version_id=v.id WHERE v.question_id=? LIMIT 1",id);
@@ -95,16 +84,16 @@ public final class QuestionDao extends QuestionCatalogDao {
     public Map<String,Object> mediaFile(Connection c,long version,long attachment)throws SQLException{
         return one(c,"SELECT storage_key,media_type,size_bytes FROM question_attachments WHERE question_version_id=? AND id=? AND option_id IS NULL AND storage_key LIKE 'question-media/%'",version,attachment);
     }
-    public long save(Connection c,long id,long actor,Draft d,int number)throws SQLException{
+    public SavedQuestion save(Connection c,long id,long actor,Draft d,int number,String saveKey)throws SQLException{
         Long topic=d.topic()==0?null:d.topic();
         if(id==0)id=insert(c,"INSERT INTO questions(bank_id,topic_id,author_id,question_type,difficulty) VALUES(?,?,?,?,?)",d.bank(),topic,actor,d.type(),d.difficulty());
-        else update(c,"UPDATE questions SET topic_id=?,question_type=?,difficulty=? WHERE id=?",topic,d.type(),d.difficulty(),id);
-        long version=insert(c,"INSERT INTO question_versions(question_id,version_no,content,explanation,default_points,created_by) VALUES(?,?,?,?,?,?)",
-                id,number,d.content(),d.explanation(),d.points(),actor);
+        else update(c,"UPDATE questions SET topic_id=?,question_type=?,difficulty=?,version_stamp=version_stamp+1 WHERE id=?",topic,d.type(),d.difficulty(),id);
+        long version=insert(c,"INSERT INTO question_versions(question_id,version_no,content,explanation,default_points,created_by,save_key) VALUES(?,?,?,?,?,?,?)",
+                id,number,d.content(),d.explanation(),d.points(),actor,saveKey);
         try(var p=c.prepareStatement("INSERT INTO question_version_options(question_version_id,option_content,is_correct,display_order) VALUES(?,?,?,?)")){
             int order=0;for(var a:d.options()){p.setLong(1,version);p.setString(2,a.text());p.setBoolean(3,a.correct());p.setInt(4,order++);p.addBatch();}p.executeBatch();
         }
-        return id;
+        return new SavedQuestion(id,version);
     }
-    public void status(Connection c,long id,String next)throws SQLException{update(c,"UPDATE questions SET status=? WHERE id=?",next,id);}
+    public void status(Connection c,long id,String next)throws SQLException{update(c,"UPDATE questions SET status=?,version_stamp=version_stamp+1 WHERE id=?",next,id);}
 }

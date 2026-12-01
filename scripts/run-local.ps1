@@ -13,7 +13,7 @@ if (!(Test-Path "$tomcat/bin/bootstrap.jar")) { throw 'Set CATALINA_HOME to a re
 if (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue) { throw "Port $Port is already in use." }
 $env:ONLINE_EXAM_ENV_FILE = (Resolve-Path '.env').Path
 foreach ($line in [IO.File]::ReadAllLines($env:ONLINE_EXAM_ENV_FILE)) {
-    if ($line -match '^\s*(ACCOUNT_(?:LIFECYCLE_ENABLED|OTP_HMAC_SECRET|SMTP_(?:HOST|PORT|SECURITY|FROM|USER|PASSWORD|HELO_NAME))|QUESTION_MEDIA_STORAGE|AWS_(?:REGION|S3_BUCKET|ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN))\s*=(.*)$') {
+    if ($line -match '^\s*(ACCOUNT_(?:LIFECYCLE_ENABLED|OTP_HMAC_SECRET|SMTP_(?:HOST|PORT|SECURITY|FROM|USER|PASSWORD|HELO_NAME))|QUESTION_MEDIA_STORAGE|AWS_(?:REGION|S3_BUCKET|ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN)|DB_CLEANUP_(?:ENABLED|INTERVAL_MINUTES|INITIAL_DELAY_SECONDS|BATCH_SIZE|MAX_BATCHES_PER_RUN)|DB_RETENTION_(?:AUDIT_DAYS|AUDIT_CRITICAL_DAYS|LOGIN_SESSION_HOURS|ATTEMPT_SESSION_DAYS|NOTIFICATION_READ_DAYS|NOTIFICATION_UNREAD_DAYS|AUTH_TOKEN_HOURS))\s*=(.*)$') {
         $key = $Matches[1]
         $value = $Matches[2]
         if (!(Test-Path "Env:$key") -and $value.Length -ne 0) { Set-Item -LiteralPath "Env:$key" -Value $value }

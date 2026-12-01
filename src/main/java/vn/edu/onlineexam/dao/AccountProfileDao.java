@@ -235,7 +235,17 @@ public final class AccountProfileDao {
         }
     }
 
-    public void revokeOtherSessions(Connection c, long userId, String keepSessionHash) throws SQLException {
+    public List<String> revokeOtherSessions(Connection c, long userId, String keepSessionHash) throws SQLException {
+        List<String> revoked = new ArrayList<>();
+        try (PreparedStatement select = c.prepareStatement(
+                "SELECT session_hash FROM login_sessions WHERE user_id = ? AND session_hash <> ? AND revoked_at IS NULL")) {
+            select.setLong(1, userId);
+            select.setString(2, keepSessionHash);
+            try (var rs = select.executeQuery()) {
+                while (rs.next()) revoked.add(rs.getString(1));
+            }
+        }
+        if (revoked.isEmpty()) return List.of();
         String sql = """
                 UPDATE login_sessions
                 SET revoked_at = UTC_TIMESTAMP(3)
@@ -246,5 +256,6 @@ public final class AccountProfileDao {
             ps.setString(2, keepSessionHash);
             ps.executeUpdate();
         }
+        return revoked;
     }
 }

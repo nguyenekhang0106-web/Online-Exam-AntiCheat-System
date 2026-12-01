@@ -11,7 +11,7 @@ public final class OfferingDao {
             +"JOIN classes k ON k.id=o.class_id JOIN users u ON u.id=o.teacher_id ";
     private static final String FIELDS="SELECT o.id,s.id,CONCAT(s.subject_code,' · ',s.subject_name),"
             +"CONCAT(k.class_code,' · ',k.class_name),u.full_name,u.id,o.academic_year,o.semester,o.status,";
-    private static final String VERSION="COALESCE((SELECT MAX(a.id) FROM audit_logs a WHERE a.target_type='COURSE_OFFERING' AND a.target_id=o.id),0)";
+    private static final String VERSION="o.version_stamp";
     private static String scope(Scope role,List<Object> args,long actor){
         if(role==Scope.ADMIN) return "1=1";
         args.add(actor);
@@ -91,10 +91,10 @@ public final class OfferingDao {
         }
     }
     public void assign(Connection c,long id,long teacher) throws SQLException {
-        try(var p=c.prepareStatement("UPDATE course_offerings SET teacher_id=? WHERE id=?")){p.setLong(1,teacher);p.setLong(2,id);p.executeUpdate();}
+        try(var p=c.prepareStatement("UPDATE course_offerings SET teacher_id=?,version_stamp=version_stamp+1 WHERE id=?")){p.setLong(1,teacher);p.setLong(2,id);p.executeUpdate();}
     }
     public void close(Connection c,long id) throws SQLException {
-        try(var p=c.prepareStatement("UPDATE course_offerings SET status='CLOSED' WHERE id=?")){p.setLong(1,id);p.executeUpdate();}
+        try(var p=c.prepareStatement("UPDATE course_offerings SET status='CLOSED',version_stamp=version_stamp+1 WHERE id=?")){p.setLong(1,id);p.executeUpdate();}
     }
     public void audit(Connection c,long actor,long id,String action) throws SQLException {
         String details="NULL";

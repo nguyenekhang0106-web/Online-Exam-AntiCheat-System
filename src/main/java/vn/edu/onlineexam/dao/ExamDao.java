@@ -5,7 +5,7 @@ import java.util.*;
 import java.math.BigDecimal;
 
 public final class ExamDao extends QuestionCatalogDao {
-    private static final String STAMP = "(SELECT COALESCE(MAX(a.id),0) FROM audit_logs a WHERE a.target_type='exams' AND a.target_id=e.id)";
+    private static final String STAMP = "e.version_stamp";
     public List<Map<String,Object>> list(Connection c, Long owner, String term, String status, String sort, int page) throws SQLException {
         String order = switch(sort) {case "title" -> "e.title,e.id"; case "latest" -> "e.created_at DESC,e.id DESC"; case "oldest" -> "e.created_at,e.id"; default -> throw new IllegalArgumentException();};
         return rows(c,"SELECT e.id,e.title,e.status,e.max_attempts,s.subject_name FROM exams e JOIN subjects s ON s.id=e.subject_id WHERE (? IS NULL OR e.created_by=?) AND LOCATE(?,e.title)>0 AND (?='' OR e.status=?) ORDER BY "+order+" LIMIT 21 OFFSET ?",owner,owner,term,status,status,(page-1L)*20);
@@ -18,7 +18,11 @@ public final class ExamDao extends QuestionCatalogDao {
         // Acquire the shared editing lock before reading the latest committed audit stamp.
         if(lock)one(c,"SELECT id FROM exams WHERE id=? FOR UPDATE",id);
         String projection="JSON_VALUE(e.policy_snapshot_json,'$.webcam.live') live,JSON_VALUE(e.policy_snapshot_json,'$.webcam.photo') photo,JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_face') no_face,JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_seconds') no_seconds,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_faces') many_faces,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_seconds') many_seconds,JSON_VALUE(e.policy_snapshot_json,'$.webcam.mode') webcam_mode,e.policy_snapshot_json->>'$.warn_on_focus_loss' warn_on_focus_loss,e.policy_snapshot_json->>'$.require_fullscreen' require_fullscreen,e.policy_snapshot_json->>'$.detect_paste' detect_paste,e.policy_snapshot_json->>'$.max_tab_switches' max_tab_switches,e.policy_snapshot_json->>'$.max_fullscreen_exits' max_fullscreen_exits,JSON_VALUE(e.policy_snapshot_json,'$.policy_name') policy_name,";
-        return one(c,"SELECT e.*,"+projection+"e.policy_snapshot_json->>'$.enforcement.enabled' enforced,e.policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,e.policy_snapshot_json->>'$.enforcement.penalty_points' penalty,s.subject_name,"+STAMP+" AS stamp FROM exams e JOIN subjects s ON s.id=e.subject_id WHERE e.id=?",id);
+        return one(c,"SELECT e.*,"+projection+vn.edu.onlineexam.model.WarningRule.projection()+"e.policy_snapshot_json->>'$.enforcement.enabled' enforced,e.policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,e.policy_snapshot_json->>'$.enforcement.penalty_points' penalty,s.subject_name,"+STAMP+" AS stamp FROM exams e JOIN subjects s ON s.id=e.subject_id WHERE e.id=?",id);
+    }
+    public long bumpStamp(Connection c,long exam) throws SQLException {
+        update(c,"UPDATE exams SET version_stamp=version_stamp+1 WHERE id=?",exam);
+        return ((Number)one(c,"SELECT version_stamp FROM exams WHERE id=?",exam).get("version_stamp")).longValue();
     }
     public long audit(Connection c,long actor,long exam,String action) throws SQLException {
         return insert(c,"INSERT INTO audit_logs(actor_user_id,target_type,target_id,action_code) VALUES(?,'exams',?,?)",actor,exam,action);
@@ -36,7 +40,21 @@ public final class ExamDao extends QuestionCatalogDao {
         update(c,"UPDATE exams SET policy_snapshot_json=JSON_SET(COALESCE(policy_snapshot_json,JSON_OBJECT()),'$.enforcement',JSON_OBJECT('version',1,'enabled',?,'warning_limit',?,'penalty_points',?)) WHERE id=?",enabled?1:0,limit,penalty,exam);
     }
     public boolean supportsWarnings(Connection c,long exam)throws SQLException{
-        return exists(c,"SELECT e.id FROM exams e JOIN proctoring_policies p ON p.id=e.policy_id WHERE e.id=? AND ((p.warn_on_focus_loss=1 AND p.max_tab_switches>=0) OR (p.require_fullscreen=1 AND p.max_fullscreen_exits>=0))",exam);
+        return exists(c,"""
+            SELECT e.id FROM exams e LEFT JOIN proctoring_policies p ON p.id=e.policy_id WHERE e.id=? AND (
+                (p.warn_on_focus_loss=1 AND p.max_tab_switches>=0) OR (p.require_fullscreen=1 AND p.max_fullscreen_exits>=0)
+                OR 'OFFICIAL' IN (e.policy_snapshot_json->>'$.warning_modes.WINDOW_BLUR',
+                    e.policy_snapshot_json->>'$.warning_modes.COPY_ATTEMPT',e.policy_snapshot_json->>'$.warning_modes.CUT_ATTEMPT',
+                    e.policy_snapshot_json->>'$.warning_modes.PASTE_ATTEMPT')
+                OR (e.policy_snapshot_json->>'$.webcam.mode' IN ('OPTIONAL','REQUIRED') AND
+                    'OFFICIAL' IN (e.policy_snapshot_json->>'$.warning_modes.NO_FACE',e.policy_snapshot_json->>'$.warning_modes.MULTIPLE_FACES'))
+            )
+            """,exam);
+    }
+    public void warningModes(Connection c,long exam,Map<vn.edu.onlineexam.model.WarningRule,vn.edu.onlineexam.model.WarningRule.Mode> modes)throws SQLException{
+        var json=new StringJoiner(",","{","}");
+        modes.forEach((rule,mode)->json.add("\""+rule.name()+"\":\""+mode.name()+"\""));
+        update(c,"UPDATE exams SET policy_snapshot_json=JSON_SET(COALESCE(policy_snapshot_json,JSON_OBJECT()),'$.warning_modes',CAST(? AS JSON)) WHERE id=?",json.toString(),exam);
     }
     public void webcam(Connection c,long exam,String mode,boolean noFace,int noSeconds,boolean many,int manySeconds,boolean photo,boolean live) throws SQLException {
         update(c,"UPDATE exams SET policy_snapshot_json=JSON_SET(COALESCE(policy_snapshot_json,JSON_OBJECT()),'$.webcam',JSON_OBJECT('version',2,'mode',?,'no_face',?,'no_seconds',?,'many_faces',?,'many_seconds',?,'photo',?,'live',?)) WHERE id=?",mode,noFace?1:0,noSeconds,many?1:0,manySeconds,photo?1:0,live?1:0,exam);
@@ -47,6 +65,7 @@ public final class ExamDao extends QuestionCatalogDao {
             update(c,"""
                 UPDATE exams e LEFT JOIN proctoring_policies p ON p.id=e.policy_id SET e.status='PUBLISHED',e.published_at=UTC_TIMESTAMP(3),
                 e.policy_snapshot_json=JSON_OBJECT('webcam',COALESCE(e.policy_snapshot_json->'$.webcam',JSON_OBJECT('version',1,'mode','OFF')),'enforcement',COALESCE(e.policy_snapshot_json->'$.enforcement',JSON_OBJECT('version',1,'enabled',0)),
+                'warning_modes',e.policy_snapshot_json->'$.warning_modes',
                 'duration_minutes',e.duration_minutes,'max_attempts',e.max_attempts,'pass_percentage',e.pass_percentage,
                 'grading_policy',e.grading_policy,'attempt_score_policy',e.attempt_score_policy,'result_release_mode',e.result_release_mode,
                 'answer_release_mode',e.answer_release_mode,'shuffle_questions',e.shuffle_questions,'shuffle_options',e.shuffle_options,
