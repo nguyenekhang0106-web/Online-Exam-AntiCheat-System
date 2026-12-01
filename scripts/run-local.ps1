@@ -13,9 +13,10 @@ if (!(Test-Path "$tomcat/bin/bootstrap.jar")) { throw 'Set CATALINA_HOME to a re
 if (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue) { throw "Port $Port is already in use." }
 $env:ONLINE_EXAM_ENV_FILE = (Resolve-Path '.env').Path
 foreach ($line in [IO.File]::ReadAllLines($env:ONLINE_EXAM_ENV_FILE)) {
-    if ($line -match '^\s*(ACCOUNT_(?:LIFECYCLE_ENABLED|OTP_HMAC_SECRET|SMTP_(?:HOST|PORT|SECURITY|FROM|USER|PASSWORD|HELO_NAME)))\s*=(.*)$') {
+    if ($line -match '^\s*(ACCOUNT_(?:LIFECYCLE_ENABLED|OTP_HMAC_SECRET|SMTP_(?:HOST|PORT|SECURITY|FROM|USER|PASSWORD|HELO_NAME))|QUESTION_MEDIA_STORAGE|AWS_(?:REGION|S3_BUCKET|ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN))\s*=(.*)$') {
         $key = $Matches[1]
-        if (!(Test-Path "Env:$key")) { Set-Item -LiteralPath "Env:$key" -Value $Matches[2] }
+        $value = $Matches[2]
+        if (!(Test-Path "Env:$key") -and $value.Length -ne 0) { Set-Item -LiteralPath "Env:$key" -Value $value }
     }
 }
 if (!$env:ONLINE_EXAM_WS_ORIGINS) {

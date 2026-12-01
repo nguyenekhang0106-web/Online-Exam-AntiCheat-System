@@ -1,13 +1,14 @@
 <%@ page pageEncoding="UTF-8" contentType="text/html; charset=UTF-8" %>
+<%@ page import="static vn.edu.onlineexam.util.ExamAssets.examAsset" %>
 <!doctype html>
 <html lang="vi">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Cửa sổ thi | Online Exam</title>
-  <link rel="stylesheet" href="../assets/css/app.css">
-  <link rel="stylesheet" href="../assets/css/attempt-focus.css">
-  <script src="../assets/js/exam-window.js" defer></script>
+  <link rel="stylesheet" href="<%=examAsset(application,"css/app.css")%>">
+  <link rel="stylesheet" href="<%=examAsset(application,"css/attempt-focus.css")%>">
+  <script src="<%=examAsset(application,"js/exam-window.js")%>" defer></script>
 </head>
 <body class="exam-workspace">
   <section id="exam-frame-recovery" hidden>

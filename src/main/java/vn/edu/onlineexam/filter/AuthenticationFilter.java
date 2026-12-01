@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.sql.SQLException;
 import java.util.UUID;
 import vn.edu.onlineexam.service.AuthenticationService;
+import vn.edu.onlineexam.service.QuestionMedia;
 
 @WebFilter("/*")
 public class AuthenticationFilter implements Filter {
@@ -60,6 +61,19 @@ public class AuthenticationFilter implements Filter {
                 return;
             }
             Object expected=session==null ? null : session.getAttribute("csrf");
+            if(expected!=null && "/teacher/questions".equals(path) && "POST".equals(req.getMethod())
+                    && ("/new".equals(req.getPathInfo()) || "/edit".equals(req.getPathInfo()))
+                    && req.getContentType()!=null && req.getContentType().startsWith("multipart/form-data")){
+                try{
+                    if(req.getContentLengthLong()>QuestionMedia.MAX_REQUEST_BYTES)throw new IllegalStateException();
+                    // Surface multipart size errors before Tomcat's parameter lookup can turn them into missing CSRF.
+                    req.getParts();
+                }catch(IllegalStateException tooLarge){
+                    res.setStatus(413);res.setContentType("text/plain;charset=UTF-8");res.getWriter().print(QuestionMedia.REQUEST_TOO_LARGE);return;
+                }catch(ServletException malformed){
+                    res.sendError(400);return;
+                }
+            }
             if (expected==null || !expected.equals("/student/proctoring/evidence".equals(path) ? req.getHeader("X-CSRF-Token") : req.getParameter("csrf"))) { res.sendError(403); return; }
         }
         if (path.equals("/login") || path.equals("/logout") || path.endsWith("/account")) res.setHeader("Cache-Control","no-store");

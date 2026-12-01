@@ -1,4 +1,5 @@
 <%@ page contentType="text/html; charset=UTF-8" %><%@ include file="common.jspf" %>
+<%@ page import="vn.edu.onlineexam.service.QuestionMedia" %>
 <%
   var detail=(Detail)request.getAttribute("detail");
   boolean create=detail==null;
@@ -32,6 +33,9 @@
 <div class="card form-card">
   <form data-crud-write class="subject-form" method="post" <%=questions?"enctype=\"multipart/form-data\"":""%> action="<%=base%>/<%=create?"new":"edit"%>">
     <input type="hidden" name="csrf" value="<%=h(session.getAttribute("csrf"))%>">
+    <% if(questions){ %>
+      <input type="hidden" name="saveKey" value="<%=h(request.getAttribute("questionSaveKey"))%>" data-save-result="<%=base%>/save-result">
+    <% } %>
     <% if(!create){ %>
       <input type="hidden" name="id" value="<%=h(row.get("id"))%>">
       <input type="hidden" name="stamp" value="<%=h(row.get("stamp"))%>">
@@ -106,13 +110,14 @@
       </div>
       <label>Nội dung *<textarea required name="content" rows="5"><%=h(row.get("label"))%></textarea></label>
       <div class="form-grid-2">
-        <label>Ảnh câu hỏi <small>PNG hoặc JPEG, tối đa 5 MB.</small>
-          <input type="file" name="questionImage" accept="image/png,image/jpeg">
+        <label>Ảnh câu hỏi <small>PNG hoặc JPEG, tối đa <%=QuestionMedia.MAX_IMAGE_MB%> MB.</small>
+          <input type="file" name="questionImage" accept="image/png,image/jpeg" data-max-bytes="<%=QuestionMedia.MAX_IMAGE_BYTES%>" data-size-error="Ảnh câu hỏi tối đa <%=QuestionMedia.MAX_IMAGE_MB%> MB.">
         </label>
-        <label>Âm thanh câu hỏi <small>MP3 hoặc WAV, tối đa 5 MB.</small>
-          <input type="file" name="questionAudio" accept="audio/mpeg,audio/wav,.mp3,.wav">
+        <label>Âm thanh câu hỏi <small>MP3 hoặc WAV, tối đa <%=QuestionMedia.MAX_AUDIO_MB%> MB.</small>
+          <input type="file" name="questionAudio" accept="audio/mpeg,audio/wav,.mp3,.wav" data-max-bytes="<%=QuestionMedia.MAX_AUDIO_BYTES%>" data-size-error="Âm thanh câu hỏi tối đa <%=QuestionMedia.MAX_AUDIO_MB%> MB.">
         </label>
       </div>
+      <small>Tổng dung lượng yêu cầu lưu tối đa <%=QuestionMedia.MAX_REQUEST_BYTES/(1024*1024)%> MB, gồm nội dung và tệp đính kèm.</small>
       <label>Giải thích<textarea name="explanation" rows="3"><%=h(row.get("explanation"))%></textarea></label>
 
       <div id="answers">

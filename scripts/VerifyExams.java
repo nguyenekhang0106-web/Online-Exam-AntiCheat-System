@@ -112,6 +112,13 @@ class VerifyExams {
         check(teacher.send(route,form(teacher,id,csrf)+item).statusCode()==409,"duplicate question");
         VerifyQuestionCatalog.save(teacher,route,form(teacher,id,csrf)+"&action=remove&version="+version);
         VerifyQuestionCatalog.save(teacher,route,form(teacher,id,csrf)+item);
+        long extra=publishedVersion(teacher,csrf,subject,factory);
+        VerifyQuestionCatalog.save(teacher,route,form(teacher,id,csrf)+"&action=add&version="+extra+"&position=&points=");
+        try(var c=factory.open()){
+            check(VerifyEnrollments.scalar(c,"SELECT COUNT(*) FROM exam_questions x JOIN question_versions v ON v.id=x.question_version_id WHERE x.question_version_id=? AND x.fixed_order=2 AND x.points=v.default_points",extra)==1,
+                "blank position appends and blank points use the published question version");
+        }
+        VerifyQuestionCatalog.save(teacher,route,form(teacher,id,csrf)+"&action=remove&version="+extra);
         VerifyQuestionCatalog.save(teacher,route,form(teacher,id,csrf)+"&action=PUBLISHED");
         check(teacher.send(route,form(teacher,id,csrf)+"&action=edit"+settings).statusCode()==409,"published immutable");
         String window="&opens=2090-01-01T09:00&closes=2090-01-01T12:00&limit=2";

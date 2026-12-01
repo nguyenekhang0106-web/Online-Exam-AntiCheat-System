@@ -17,7 +17,7 @@ export function faceTimeline(noneSeconds, manySeconds) {
 export function monitorFaces(panel,video,status){
     const timeline=faceTimeline(Number(status.dataset.none),Number(status.dataset.many));
     let worker,callback,watchdog,lastCapture=-Infinity,lastMedia=-1,pending=false,closed=false;
-    const labels={NO_FACE:"Không phát hiện khuôn mặt.",MULTIPLE_FACES:"Phát hiện nhiều khuôn mặt.",NORMAL:"Phát hiện một khuôn mặt."};
+    const labels={NO_FACE:"AI · không thấy mặt",MULTIPLE_FACES:"AI · nhiều khuôn mặt",NORMAL:"AI · một khuôn mặt"};
     function stop(message){
         closed=true;
         clearTimeout(watchdog);
@@ -26,6 +26,7 @@ export function monitorFaces(panel,video,status){
         timeline.reset();
         panel.removeEventListener("webcam:stopped",onStop);
         status.textContent=message;
+        delete status.dataset.faceState;
     }
     function onStop(){stop("Camera đã dừng hoặc bị gián đoạn.");}
     function timeout(ms,action){clearTimeout(watchdog);watchdog=setTimeout(action,ms);}
@@ -50,7 +51,9 @@ export function monitorFaces(panel,video,status){
             fail();
             return;
         }
-        worker=new Worker(new URL("./face-worker.js",import.meta.url));
+        const url=new URL("./face-worker.js",import.meta.url);
+        url.search=new URL(import.meta.url).search;
+        worker=new Worker(url);
         worker.onerror=fail;
         worker.onmessage=({data})=>{
             if(closed)return;
@@ -62,11 +65,12 @@ export function monitorFaces(panel,video,status){
                     const state=timeline.observe(data.count,data.time);
                     if(state){
                         status.textContent=labels[state];
+                        status.dataset.faceState=state;
                         panel.dispatchEvent(new CustomEvent("face:state",{detail:{version:1,state}}));
                     }
-                }else{timeline.reset();status.textContent="AI chưa nhận được khung hình kịp thời.";}
+                }else{timeline.reset();delete status.dataset.faceState;status.textContent="AI chưa nhận được khung hình kịp thời.";}
             }
-            timeout(1500,()=>{timeline.reset();status.textContent="Đang chờ khung hình mới.";});
+            timeout(1500,()=>{timeline.reset();delete status.dataset.faceState;status.textContent="Đang chờ khung hình mới.";});
         };
         timeout(15000,fail);
         worker.postMessage({type:"init"});

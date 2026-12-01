@@ -6,6 +6,10 @@
     const deadline = performance.now() + Number(document.querySelector("#remaining").dataset.seconds) * 1000;
     const retry = document.querySelector("#retry-contact");
     let timer, request, failures = 0, stopped = false;
+    function status(text, state) {
+        output.textContent = text;
+        output.dataset.state = state;
+    }
     function stop() {
         stopped = true;
         clearTimeout(timer);
@@ -18,7 +22,7 @@
     }
     function offline() {
         clearTimeout(timer);
-        output.textContent = "Trình duyệt báo ngoại tuyến. Đáp án đã được máy chủ xác nhận vẫn được giữ.";
+        status("Ngoại tuyến. Đáp án đã lưu vẫn được giữ.", "problem");
     }
     async function check() {
         if (stopped || request) return;
@@ -33,19 +37,19 @@
             const response = await fetch("proctoring/heartbeat", {method:"POST", body, signal:controller.signal, redirect:"manual"});
             if (stopped) return;
             if (response.status === 204) {
-                output.textContent = "Máy chủ vừa xác nhận kết nối của lượt thi.";
+                status("Đã kết nối", "online");
                 failures = 0;
                 schedule(30000);
             } else if ([401,403,404,409].includes(response.status) || response.type === "opaqueredirect") {
                 stop();
                 window.dispatchEvent(new Event("attempt:contact-ended"));
-                output.textContent = response.status === 409 ? "Lượt thi đã kết thúc hoặc điều kiện dự thi đã thay đổi. Hãy kiểm tra lại lượt thi." :
-                    response.status === 401 || response.type === "opaqueredirect" ? "Phiên đã hết hiệu lực. Hãy đăng nhập lại." : "Máy chủ từ chối quyền truy cập. Hãy kiểm tra lại lượt thi.";
+                status(response.status === 409 ? "Lượt thi đã kết thúc hoặc điều kiện dự thi đã thay đổi. Hãy kiểm tra lại lượt thi." :
+                    response.status === 401 || response.type === "opaqueredirect" ? "Phiên đã hết hiệu lực. Hãy đăng nhập lại." : "Máy chủ từ chối quyền truy cập. Hãy kiểm tra lại lượt thi.", "problem");
             } else throw new Error();
         } catch {
             if (stopped) return;
             failures++;
-            output.textContent = failures === 1 ? "Chưa nhận được phản hồi. Đang thử kết nối lại." : "Chưa liên lạc được với máy chủ. Hãy kiểm tra kết nối.";
+            status(failures === 1 ? "Đang kết nối lại…" : "Mất kết nối máy chủ.", "problem");
             if (failures < 5) schedule(Math.min(60000, 5000 * 2 ** failures));
             else retry.hidden = false;
             if (!navigator.onLine) offline();
@@ -56,7 +60,7 @@
     }
     retry.addEventListener("click", () => { failures = 0; check(); });
     window.addEventListener("offline", offline);
-    window.addEventListener("online", () => { if (!stopped) { output.textContent = "Đang xác minh lại kết nối với máy chủ."; schedule(0); } });
+    window.addEventListener("online", () => { if (!stopped) { status("Đang kết nối lại…", "problem"); schedule(0); } });
     window.addEventListener("pagehide", stop);
     window.addEventListener("attempt:leaving", stop);
     window.addEventListener("attempt:terminal", stop);

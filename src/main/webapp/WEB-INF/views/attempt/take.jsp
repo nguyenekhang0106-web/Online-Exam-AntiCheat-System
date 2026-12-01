@@ -7,23 +7,50 @@
    String focusQuery=focused?"&amp;focus=1":""; %>
 
 <% if("IN_PROGRESS".equals(p.state())){ %>
-<div class="exam-bar">
-  <div style="min-width:0">
-    <h1 style="font-size:1.3rem;margin:0"><%=escape(p.title())%></h1>
-    <span class="cell-sub"><%=p.items().size()%> câu hỏi · Tự động lưu khi chọn đáp án</span>
-  </div>
-  <div class="page-actions">
-    <div class="timer-pill">
-      <span>Còn</span>
-      <time id="remaining" data-seconds="<%=p.seconds()%>"><%=p.seconds()%> giây</time>
+<% long savedCount=p.items().stream().filter(item->item.options().stream().anyMatch(o->"1".equals(o.get("selected").toString()))).count();
+   int initialPct=p.items().isEmpty()?0:Math.round(savedCount*100.0f/p.items().size()); %>
+<header class="exam-bar" data-exam-header>
+  <div class="exam-bar-inner">
+    <div class="exam-title">
+      <h1><%=escape(p.title())%></h1>
+      <span class="exam-progress" aria-live="polite">Đã trả lời <%=savedCount%>/<%=p.items().size()%> · <%=savedCount%> đã lưu</span>
     </div>
-    <a class="btn btn-primary" id="confirm" href="?action=confirm&amp;id=<%=p.id()%><%=focusQuery%>">Kiểm tra và nộp bài</a>
+    <div class="exam-status-group">
+      <div class="exam-indicators">
+        <span role="status" id="contact-status">Đang kết nối…</span>
+        <span id="warning-count" aria-live="polite">Cảnh báo: —</span>
+        <% if(p.fullscreen()){ %><span id="fullscreen-state"></span><button class="btn btn-sm exam-fs-btn" type="button" id="enter-fullscreen">Toàn màn hình</button><% } %>
+        <button class="btn btn-sm" type="button" hidden id="retry-contact">Thử lại kết nối</button>
+        <section id="monitor" class="exam-monitor" aria-label="Giám sát trình duyệt" data-focus="<%=p.focus()%>" data-fullscreen="<%=p.fullscreen()%>" data-paste="<%=p.paste()%>">
+          <details class="exam-monitor-popover">
+            <summary title="Thông tin giám sát lượt thi" aria-label="Thông tin giám sát">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8h.01M12 11v5"/></svg>
+              <span>Giám sát</span>
+            </summary>
+            <div class="exam-monitor-panel">
+              <p>Bài thi ghi nhận tín hiệu trình duyệt. Thao tác sao chép trong phần câu hỏi được ghi nhận; nội dung clipboard không được thu thập.</p>
+              <% if(!"OFF".equals(p.webcam())){ %>
+              <p><%=p.live()?"Giảng viên phụ trách có thể yêu cầu xem video trực tiếp. Webcam hiển thị chỉ báo khi camera được chia sẻ. Không thu âm hay ghi hình.":"Hệ thống không ghi hình, thu âm hoặc gửi video."%></p>
+              <% if(p.photo()){ %><p>Khi đủ ngưỡng không có mặt hoặc nhiều khuôn mặt, hệ thống có thể lưu một ảnh JPEG để giảng viên xem xét. Tối đa một ảnh mỗi phút, 30 ảnh mỗi lượt, lưu trong 7 ngày.</p><% } %>
+              <% } %>
+            </div>
+          </details>
+          <p role="status" id="monitor-status"></p>
+        </section>
+      </div>
+      <div class="page-actions">
+        <div class="timer-pill">
+          <svg class="timer-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <time id="remaining" data-seconds="<%=p.seconds()%>"><%=p.seconds()%> giây</time>
+        </div>
+        <a class="btn btn-primary exam-submit-btn" id="confirm" href="?action=confirm&amp;id=<%=p.id()%><%=focusQuery%>">Kiểm tra và nộp bài</a>
+      </div>
+    </div>
   </div>
-</div>
+</header>
 
 <% if(!"OFF".equals(p.webcam())){ %><%@ include file="webcam.jspf" %>
 <% } %>
-<p id="warning-count" aria-live="polite"></p>
 <dialog id="attempt-warning" hidden data-attempt="<%=p.id()%>" aria-labelledby="warning-title">
   <div class="exam-warning-heading">
     <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 2v2"/></svg>
@@ -37,23 +64,39 @@
     <button type="button" id="dismiss-warning" class="btn-primary" autofocus>Tôi đã hiểu, tiếp tục làm bài</button>
   </div>
 </dialog>
-<section id="monitor" aria-label="Giám sát trình duyệt" data-focus="<%=p.focus()%>" data-fullscreen="<%=p.fullscreen()%>" data-paste="<%=p.paste()%>">
-<p>Bài thi đang ghi nhận tín hiệu trình duyệt. Thao tác sao chép trong phần câu hỏi được ghi nhận; nội dung clipboard không được thu thập.</p>
-<% if(p.fullscreen()){ %><button type="button" id="enter-fullscreen">Vào toàn màn hình</button> <span id="fullscreen-state"></span><% } %>
-<p role="status" id="contact-status">Đang xác minh kết nối với máy chủ.</p><button type="button" hidden id="retry-contact">Kiểm tra lại kết nối</button>
-<p role="status" id="monitor-status"></p></section>
 
-<nav class="q-nav" aria-label="Đi tới câu hỏi">
-  <% for(var item:p.items()){
-     boolean navAnswered=item.options().stream().anyMatch(o->"1".equals(o.get("selected").toString())); %>
-    <a class="q-pill <%=navAnswered?"is-answered":""%>" href="#q<%=item.question().get("id")%>">Câu <%=item.question().get("display_order")%></a>
-  <% } %>
-</nav>
+<div class="exam-paper">
+<details class="exam-navigator" open>
+  <summary>
+    <span class="exam-nav-heading">Danh sách câu hỏi</span>
+    <span class="exam-nav-summary-chip" data-nav-percent><%=initialPct%>%</span>
+  </summary>
+  <div class="exam-nav-body">
+    <div class="exam-nav-progress">
+      <div class="exam-nav-progress-head">
+        <span>Tiến độ làm bài</span>
+        <strong data-nav-pct-text><%=initialPct%>%</strong>
+      </div>
+      <div class="exam-nav-track" role="progressbar" aria-label="Tiến độ lưu bài" aria-valuemin="0" aria-valuemax="100" aria-valuenow="<%=initialPct%>">
+        <span class="exam-nav-fill" data-nav-fill style="width:<%=initialPct%>%"></span>
+      </div>
+    </div>
+    <nav class="q-nav" aria-label="Danh sách câu hỏi">
+    <% for(var item:p.items()){
+       boolean navAnswered=item.options().stream().anyMatch(o->"1".equals(o.get("selected").toString())); %>
+      <a class="q-pill" data-save-state="<%=navAnswered?"saved":"empty"%>" href="#q<%=item.question().get("id")%>"><%=item.question().get("display_order")%></a>
+    <% } %>
+    </nav>
+    <p class="exam-nav-key"><span data-save-state="saved">Đã lưu</span><span data-save-state="empty">Chưa trả lời</span><span data-save-state="pending">Chưa đồng bộ</span><span data-save-state="failed">Lưu lỗi</span></p>
+    <div class="exam-nav-foot" data-nav-saved-summary><%=savedCount%>/<%=p.items().size()%> câu đã lưu</div>
+  </div>
+</details>
+<div class="exam-questions">
 
 <% for(var item:p.items()){
    var q=item.question();
    boolean answered=item.options().stream().anyMatch(o->"1".equals(o.get("selected").toString())); %>
-<form class="answer" id="q<%=q.get("id")%>" method="post" action="attempts">
+<form class="answer" id="q<%=q.get("id")%>" method="post" action="attempts" tabindex="-1">
   <input type="hidden" name="action" value="save">
   <input type="hidden" name="csrf" value="${sessionScope.csrf}">
   <input type="hidden" name="id" value="<%=p.id()%>">
@@ -61,28 +104,32 @@
   <input type="hidden" name="revision" value="<%=q.get("revision")%>">
   <% if(focused){ %><input type="hidden" name="focus" value="1"><% } %>
   <fieldset>
-    <legend>Câu <%=q.get("display_order")%> · <%=q.get("points_snapshot")%> điểm</legend>
+    <legend><span class="question-badge">Câu <%=q.get("display_order")%></span><span class="question-sep" aria-hidden="true"> · </span><span class="question-points"><%=q.get("points_snapshot")%> điểm</span></legend>
     <p class="question-stem"><%=escape(q.get("content"))%></p>
     <% if(q.get("image_id")!=null){ %>
-    <p><img style="max-width:100%;height:auto" alt="Ảnh minh họa câu hỏi" src="?action=media&amp;id=<%=p.id()%>&amp;attachment=<%=q.get("image_id")%>"></p>
+    <div class="question-media-box"><img data-question-media referrerpolicy="no-referrer" alt="Ảnh minh họa câu hỏi" src="?action=media&amp;id=<%=p.id()%>&amp;attachment=<%=q.get("image_id")%>"></div>
     <% } if(q.get("audio_id")!=null){ %>
-    <p><audio controls preload="none" aria-label="Âm thanh câu hỏi" src="?action=media&amp;id=<%=p.id()%>&amp;attachment=<%=q.get("audio_id")%>"></audio></p>
+    <div class="question-media-box"><audio data-question-media controls preload="none" aria-label="Âm thanh câu hỏi" src="?action=media&amp;id=<%=p.id()%>&amp;attachment=<%=q.get("audio_id")%>"></audio></div>
     <% } %>
+    <div class="option-list">
     <% for(var o:item.options()){ %>
-    <div class="option-item">
-      <label class="option-card">
-        <input type="<%="SINGLE_CHOICE".equals(q.get("question_type"))?"radio":"checkbox"%>" name="option" value="<%=o.get("id")%>" <%="1".equals(o.get("selected").toString())?"checked":""%>>
-        <span><%=escape(o.get("option_content"))%></span>
-      </label>
-    </div>
+      <div class="option-item">
+        <label class="option-card">
+          <input type="<%="SINGLE_CHOICE".equals(q.get("question_type"))?"radio":"checkbox"%>" name="option" value="<%=o.get("id")%>" <%="1".equals(o.get("selected").toString())?"checked":""%>>
+          <span><%=escape(o.get("option_content"))%></span>
+        </label>
+      </div>
     <% } %>
-    <div class="answer-foot">
-      <button class="btn btn-sm">Lưu câu trả lời</button>
-      <output aria-live="polite"><%=answered?"Đã trả lời":"Chưa trả lời"%></output>
+    </div>
+    <div class="answer-foot" data-foot-state="<%=answered?"saved":"empty"%>">
+      <output aria-live="polite"><%=answered?"Đã lưu":"Chưa trả lời"%></output>
+      <button class="btn btn-sm answer-save-btn" type="submit">Lưu đáp án</button>
     </div>
   </fieldset>
 </form>
 <% } %>
+</div>
+</div>
 
 <form id="timeout" method="post" action="attempts" style="display:none">
   <input type="hidden" name="csrf" value="${sessionScope.csrf}">
@@ -91,10 +138,12 @@
   <% if(focused){ %><input type="hidden" name="focus" value="1"><% } %>
 </form>
 
-<script src="../assets/js/attempt-warnings.js?v=confirm" defer></script>
-<script src="../assets/js/attempt.js" defer></script>
-<script src="../assets/js/attempt-contact.js" defer></script>
-<script src="../assets/js/browser-proctoring.js" defer></script>
+<script src="<%=examAsset(application,"js/attempt-warnings.js")%>" defer></script>
+<script src="<%=examAsset(application,"js/attempt.js")%>" defer></script>
+<script src="<%=examAsset(application,"js/attempt-navigator.js")%>" defer></script>
+<script src="<%=examAsset(application,"js/question-media.js")%>" defer></script>
+<script src="<%=examAsset(application,"js/attempt-contact.js")%>" defer></script>
+<script src="<%=examAsset(application,"js/browser-proctoring.js")%>" defer></script>
 
 <% } else if("EXPIRED".equals(p.state())){ %>
 <div class="card form-card" data-exam-ended>

@@ -102,10 +102,19 @@
     if (node && !el.form.querySelector(":invalid")) node.remove();
   };
   main.addEventListener("input", clearValidity);
+  function checkMediaSize(input) {
+    const tooLarge=[...input.files].some(file=>file.size>Number(input.dataset.maxBytes));
+    input.setCustomValidity(tooLarge?input.dataset.sizeError:"");
+    if(tooLarge)input.reportValidity();
+    return !tooLarge;
+  }
+  main.addEventListener("change", event=>{
+    if(event.target.matches('input[type="file"][data-max-bytes]'))checkMediaSize(event.target);
+  });
   main.addEventListener("change", clearValidity);
   const headers = {"X-Partial-Update":"exam-form"};
-  async function request(url, options) {
-    const response = await fetch(url, {headers, ...options, cache:"no-store", signal:AbortSignal.timeout(30000)});
+  async function request(url, options, timeout=30000) {
+    const response = await fetch(url, {headers, ...options, cache:"no-store", signal:AbortSignal.timeout(timeout)});
     if (response.status === 401 || response.redirected && new URL(response.url).pathname.endsWith("/login")) {
       blocked = true;
       leaving = true;
@@ -115,6 +124,28 @@
     }
     if (response.redirected) throw Error("Phản hồi chuyển hướng ngoài dự kiến.");
     return response;
+  }
+  function openSaved(destination) {
+    const url=new URL(destination,location.href);
+    if(url.origin!==location.origin)throw Error();
+    leaving=true;
+    location.assign(url);
+  }
+  async function checkQuestionSave(endpoint, saveKey, checks=1) {
+    const url=new URL(endpoint,location.href);
+    url.searchParams.set("saveKey",saveKey);
+    for(let i=0;i<checks && !leaving;i++){
+      if(i>0)await new Promise(resolve=>setTimeout(resolve,1500));
+      try{
+        const response=await request(url,{headers:{}},3500);
+        const destination=response.headers.get("X-CRUD-Location");
+        if(response.status===204 && destination){openSaved(destination);return true;}
+        if(![404,503].includes(response.status))return false;
+      }catch{
+        if(leaving)return true;
+      }
+    }
+    return leaving;
   }
   function preserve(form, next) {
     const changed = controls(form).filter(el => value(el) !== baseline.get(el));
@@ -262,13 +293,52 @@
   }
   main.addEventListener("submit", async event => {
     const form = event.target;
+    if(form.matches("[data-exam-question-filter]")){
+      event.preventDefault();
+      if(busy || blocked)return;
+      const picker=form.parentElement.querySelector('[data-exam-region="picker"] select[name="version"]');
+      if(!picker)return;
+      const button=event.submitter;
+      const page=new URL(form.action,location.href);
+      page.search=new URLSearchParams(new FormData(form));
+      page.hash="";
+      const fragment=new URL(page);
+      fragment.searchParams.set("part","filterQuestions");
+      busy=true;
+      form.setAttribute("aria-busy","true");
+      if(button)button.disabled=true;
+      try{
+        const response=await request(fragment,{method:"GET"});
+        if(!response.ok || response.headers.get("X-Exam-Fragment")!=="filterQuestions")throw Error();
+        const doc=new DOMParser().parseFromString(await response.text(),"text/html");
+        const choices=doc.querySelector('[data-exam-region="picker"] select[name="version"]');
+        if(!choices)throw Error();
+        const previous=picker.value;
+        picker.replaceChildren(...choices.options);
+        if([...picker.options].some(option=>option.value===previous))picker.value=previous;
+        else baseline.set(picker,picker.value);
+        history.replaceState(history.state,"",page);
+      }catch{
+        if(!leaving)notify("Chưa lọc được câu hỏi. Vui lòng thử lại.","error");
+      }finally{
+        form.removeAttribute("aria-busy");
+        if(button)button.disabled=false;
+        busy=false;
+      }
+      return;
+    }
     if (!form.matches(selector) || !event.submitter) return;
     event.preventDefault();
     if (busy || blocked || form.dataset.conflict) return;
     const button = event.submitter;
+    for(const input of form.querySelectorAll('input[type="file"][data-max-bytes]'))
+      if(!checkMediaSize(input))return;
     const fields = new FormData(form,button);
+    const saveResult=form.elements.saveKey?.dataset.saveResult;
+    const saveKey=saveResult ? fields.get("saveKey") : null;
     const body = form.enctype === "multipart/form-data" && [...fields.values()].some(v => v instanceof File && v.size)
       ? fields : new URLSearchParams([...fields].filter(([,v]) => typeof v === "string"));
+    const mediaUpload=Boolean(saveKey && body instanceof FormData);
     const action = fields.get("action");
     const submittedForm = warning?.contains(form)
       ? [...main.querySelectorAll("details form")].find(f => f.elements.scope.value === body.get("scope")) || form
@@ -282,14 +352,21 @@
     button.disabled = true;
     button.dataset.loading = "true";
     form.setAttribute("aria-busy","true");
+    const buttonLabel=button.textContent;
+    if(mediaUpload){
+      button.textContent="Đang tải lên…";
+      notify("Đang tải tệp lên và lưu câu hỏi. Vui lòng chờ.","info");
+    }
     form.querySelector(".exam-feedback")?.remove();
     for (const el of form.querySelectorAll("[aria-invalid]")) el.removeAttribute("aria-invalid");
     let committed = false;
     let result;
     try {
       const generic=form.hasAttribute("data-crud-write");
-      const response = await request(button.getAttribute("formaction") || form.getAttribute("action") || location.href,
-        {method:form.method,body,headers:generic?{"X-Partial-Update":"crud-form"}:headers});
+      const target=button.getAttribute("formaction") || form.getAttribute("action") || location.href;
+      const response = await request(target,
+        {method:form.method,body,headers:generic?{"X-Partial-Update":"crud-form"}:headers},mediaUpload?120000:30000);
+      if(saveKey && response.headers.get("X-CRUD-Save-Uncertain")==="1")throw Error();
       if (response.headers.get("X-Exam-Warning") === "overlap") {
         warning?.remove();
         warning = document.createElement("dialog");
@@ -315,7 +392,7 @@
         }
         const messages = {400:"Dữ liệu chưa hợp lệ.",403:"Quyền truy cập hoặc mã CSRF không hợp lệ.",
           404:"Không tìm thấy dữ liệu trong phạm vi truy cập.",409:"Phiên bản hoặc trạng thái đã thay đổi.",
-          422:"Kiểm tra lại dữ liệu nhập.",503:"Dịch vụ tạm thời chưa sẵn sàng."};
+          413:"Tệp hoặc yêu cầu tải lên vượt giới hạn.",422:"Kiểm tra lại dữ liệu nhập.",503:"Dịch vụ tạm thời chưa sẵn sàng."};
         const text = response.headers.get("Content-Type")?.startsWith("text/plain")
           ? await response.text() : messages[response.status] || "Máy chủ báo lỗi.";
         const tone = response.status === 409 ? "warning" : "error";
@@ -325,12 +402,12 @@
       }
       if(generic){
         if(response.status!==204)throw Error();
-        committed=true;
         const destination=response.headers.get("X-CRUD-Location");
+        if(saveKey && new URL(target,location.href).pathname.endsWith("/new") && !destination)throw Error();
+        committed=true;
         if(destination){
-          const url=new URL(destination,location.href);
-          if(url.origin!==location.origin)throw Error();
-          leaving=true;location.assign(url);return;
+          openSaved(destination);
+          return;
         }
         await synchronize(action,null,form,button);
         notify("Đã lưu thay đổi.","success");return;
@@ -354,11 +431,30 @@
       notify("Đã lưu thay đổi.","success");
     } catch {
       blocked = true;
+      if(!committed && saveKey){
+        if(leaving)return;
+        const checking="Kết nối bị gián đoạn. Đang kiểm tra kết quả lưu trên máy chủ…";
+        notify(checking,"warning");
+        feedback(form,checking,false,"warning");
+        if(await checkQuestionSave(saveResult,saveKey,9))return;
+      }
       const text = committed ? "Đã lưu. Hãy tải lại để đồng bộ giao diện." :
         "Chưa xác định được kết quả lưu. Kiểm tra dữ liệu trước khi gửi lại.";
       const tone = committed ? "warning" : "error";
       notify(text,tone);
-      feedback(form,text,true,tone);
+      const problem=feedback(form,text,true,tone);
+      if(!committed && saveKey){
+        const check=document.createElement("button");
+        check.type="button";
+        check.textContent="Kiểm tra lại kết quả";
+        problem.append(" ",check);
+        check.onclick=async()=>{
+          check.disabled=true;
+          if(await checkQuestionSave(saveResult,saveKey))return;
+          notify("Máy chủ chưa xác nhận kết quả lưu. Giữ lại form và kiểm tra lại sau.","warning");
+          check.disabled=false;
+        };
+      }
       if (committed && !navigate) {
         const retry = document.createElement("button");
         retry.type = "button";
@@ -384,6 +480,10 @@
       }
     } finally {
       form.inert = false;
+      if(mediaUpload){
+        button.textContent=buttonLabel;
+        if(toast.dataset.tone==="info")hideToast();
+      }
       button.disabled = false;
       delete button.dataset.loading;
       form.removeAttribute("aria-busy");

@@ -13,12 +13,16 @@ const origin=new URL(base);
 if(origin.protocol!=="http:" || origin.hostname!=="127.0.0.1" || !/^jdbc:mysql:\/\/127\.0\.0\.1:13367\/role_test_[\da-f]{32}$/.test(process.env.DB_URL||"")) throw Error("Scratch fixture required");
 const profile=await mkdtemp(join(process.cwd(),"target","attempt-edge-"));
 const liveTest=process.argv.some(arg=>arg.startsWith("--live-"));
+const examRuntime=process.argv.includes("--exam-runtime");
+const examViewport=process.argv.includes("--exam-viewport");
+const headful=examRuntime && process.env.EXAM_RUNTIME_HEADFUL==="1";
+const fakeCamera=examRuntime || examViewport || process.argv.includes("--webcam-device") || liveTest;
 if(liveTest){origin.protocol="https:";origin.port="18445";}
 const edge=spawn(join(process.env["ProgramFiles(x86)"],"Microsoft","Edge","Application","msedge.exe"),[
-    ...(liveTest?["--ignore-certificate-errors","--use-fake-device-for-media-stream"]:process.argv.includes("--webcam-device")?["--use-fake-device-for-media-stream"]:[]),
-    "--headless",...(process.argv.includes("--webcam-device") || liveTest?["--enable-unsafe-swiftshader"]:["--disable-gpu"]),"--disable-extensions","--no-first-run","--remote-debugging-port=0",
+    ...(liveTest?["--ignore-certificate-errors"]:[]),...(fakeCamera?["--use-fake-device-for-media-stream","--enable-unsafe-swiftshader"]:["--disable-gpu"]),
+    ...(headful?["--window-size=1300,1000"]:["--headless"]),"--disable-extensions","--no-first-run","--remote-debugging-port=0",
     "--remote-debugging-address=127.0.0.1","--user-data-dir="+profile,"about:blank"
-],{stdio:"ignore",windowsHide:true});
+],{stdio:"ignore",windowsHide:!headful});
 let ws;
 async function until(read,label,checks=120){
     for(let i=0;i<checks;i++){try{const v=await read();if(v)return v;}catch{} await pause(120);}
@@ -57,18 +61,460 @@ try{ await (async()=>{
         });
     }
     if(fixtureCookie){
-        await call("Network.setCookie",{name:"JSESSIONID",value:fixtureCookie,url:origin.href,path:origin.pathname.replace(/\/$/,""),httpOnly:true});
+        if(!(examRuntime && process.env.EXAM_RUNTIME_ASSETS_DEV==="1"))
+            await call("Network.setCookie",{name:"JSESSIONID",value:fixtureCookie,url:origin.href,path:origin.pathname.replace(/\/$/,""),httpOnly:true});
     }else{
     await navigate("login");
     await until(()=>evaluate("!!document.querySelector('input[type=password]')"),"login form");
     await evaluate("document.querySelector('input[name=email]').value='student@subject.invalid';document.querySelector('input[type=password]').value="+JSON.stringify(password)+";document.querySelector('form').requestSubmit()");
     await until(()=>evaluate("location.pathname.endsWith('/account')"),"student login");
     }
+    if(examRuntime){
+        const devReplay=process.env.EXAM_RUNTIME_ASSETS_DEV==="1";
+        console.log("RUNTIME Edge "+(headful?"headful":"headless")+", "+(devReplay?"DEV assets with isolated attempt backend":"isolated WAR and DB"));
+        const browserOrigin=devReplay ? new URL("http://127.0.0.1:18080/online-exam/") : origin;
+        const stale=new Map(await Promise.all(["css/attempt-focus.css","js/attempt-contact.js","js/browser-proctoring.js"].map(async file=>[
+            file,await readFile("target/exam-runtime-stale/"+file.split("/").at(-1))
+        ])));
+        const cached=[];
+        await call("Runtime.enable");
+        await call("Log.enable");
+        ws.addEventListener("message",async event=>{
+            const {method,params:p}=JSON.parse(event.data);
+            if(method==="Network.responseReceived"){
+                const url=new URL(p.response.url);
+                if(url.origin===browserOrigin.origin && (p.type==="Document" || /\/assets\/(css|js)\//.test(url.pathname))){
+                    const header=name=>Object.entries(p.response.headers).find(([key])=>key.toLowerCase()===name)?.[1];
+                    console.log("NETWORK",JSON.stringify({path:url.pathname,revision:url.searchParams.get("v"),status:p.response.status,
+                        mime:p.response.mimeType,cache:header("cache-control")??null,csp:header("content-security-policy")??null,disk:p.response.fromDiskCache}));
+                }
+            }else if(method==="Runtime.exceptionThrown"){
+                console.log("CONSOLE exception",p.exceptionDetails.exception?.className??p.exceptionDetails.text);
+            }else if(method==="Log.entryAdded" && p.entry.level==="error"){
+                const url=p.entry.url && new URL(p.entry.url,browserOrigin);
+                const workerDiagnostic=p.entry.source==="worker" ? p.entry.text.split("\n")[0].slice(0,160) : "";
+                console.log("CONSOLE error",p.entry.source,url?.origin===browserOrigin.origin?url.pathname:"",workerDiagnostic);
+            }else if(method==="Fetch.requestPaused"){
+                const url=new URL(p.request.url);
+                try{
+                    const path=url.pathname.replace(browserOrigin.pathname,"");
+                    const resource=stale.get(path.replace(/^assets\//,""));
+                    if(resource && !url.search){
+                        cached.push(path);
+                        await call("Fetch.fulfillRequest",{requestId:p.requestId,responseCode:200,
+                            responseHeaders:[{name:"Content-Type",value:path.endsWith(".css")?"text/css":"text/javascript"},
+                                {name:"Cache-Control",value:"max-age=3600"}],body:resource.toString("base64")});
+                    }else if(devReplay && (path==="student/attempts" || path.startsWith("student/proctoring/"))){
+                        const response=await fetch(new URL(path+url.search,origin),{
+                            method:p.request.method,redirect:"manual",headers:{
+                                Cookie:"JSESSIONID="+fixtureCookie,
+                                ...(p.request.method==="POST"?{"Content-Type":"application/x-www-form-urlencoded"}:{})
+                            },body:p.request.postData
+                        });
+                        const responseHeaders=[...response.headers].filter(([name])=>
+                            /^(content-type|cache-control|content-security-policy|location|x-attempt-state|x-warning-.+)$/.test(name))
+                            .map(([name,value])=>({name,value}));
+                        await call("Fetch.fulfillRequest",{requestId:p.requestId,responseCode:response.status,responseHeaders,
+                            body:Buffer.from(await response.arrayBuffer()).toString("base64")});
+                    }else await call("Fetch.continueRequest",{requestId:p.requestId});
+                }catch{
+                    await call("Fetch.failRequest",{requestId:p.requestId,errorReason:"Failed"}).catch(()=>{});
+                }
+            }
+        });
+        await call("Fetch.enable",{patterns:[
+            {urlPattern:browserOrigin.href+"assets/css/*"},{urlPattern:browserOrigin.href+"assets/js/*"},
+            ...(devReplay?[{urlPattern:browserOrigin.href+"student/*"}]:[])
+        ]});
+        await call("Browser.setPermission",{permission:{name:"camera"},setting:"granted",origin:browserOrigin.origin});
+        await call("Page.navigate",{url:new URL("student/attempts?action=take&focus=1&id="+id,browserOrigin).href});
+        await until(()=>evaluate("document.readyState==='complete' && !!document.querySelector('[data-webcam] video')"),"runtime paper");
+        const versioned=await evaluate("!!new URL(document.querySelector('link[href*=attempt-focus]').href).searchParams.get('v')");
+        const screenshotDir="target/screenshots-exam-runtime";
+        await mkdir(screenshotDir,{recursive:true});
+        async function shot(name){
+            const {data}=await call("Page.captureScreenshot",{format:"png"});
+            await writeFile(join(screenshotDir,name+".png"),Buffer.from(data,"base64"));
+        }
+        if(versioned){
+            await evaluate(`(() => {
+                window.cameraEnds=0;
+                const panel=document.querySelector("[data-webcam]");
+                panel.addEventListener("webcam:permission-end",()=>cameraEnds++);
+                window.realCamera=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+                navigator.mediaDevices.getUserMedia=()=>new Promise((_,reject)=>{window.denyCamera=reject;});
+                panel.querySelector("[data-camera-start]").click();
+            })()`);
+            await until(()=>evaluate("document.querySelector('[data-camera-status]').textContent.includes('kiểm tra lời nhắc')"),"pending permission hint");
+            await evaluate("denyCamera(new DOMException('fixture','NotAllowedError'))");
+            await until(()=>evaluate("cameraEnds===1 && !document.querySelector('[data-camera-start]').disabled"),"denied request released");
+            await evaluate(`(() => {
+                navigator.mediaDevices.getUserMedia=realCamera;
+                const video=document.querySelector("video");
+                window.realFrame=video.requestVideoFrameCallback.bind(video);
+                video.requestVideoFrameCallback=()=>1;
+                document.querySelector("[data-camera-start]").click();
+            })()`);
+            await until(()=>evaluate("document.querySelector('[data-camera-status]').textContent.includes('chờ khung hình')"),"permission granted but no frame");
+            await until(()=>evaluate("cameraEnds===2 && !document.querySelector('video').srcObject && !document.querySelector('[data-camera-start]').disabled"),"frame timeout released track and permission guard",180);
+            await evaluate("document.querySelector('video').requestVideoFrameCallback=realFrame;document.querySelector('[data-camera-start]').click()");
+            const frame=await until(()=>evaluate(`(() => {
+                const video=document.querySelector("video"), track=video.srcObject?.getVideoTracks()[0];
+                const frames=video.getVideoPlaybackQuality().totalVideoFrames;
+                return frames>1 && video.videoWidth>0 && video.videoHeight>0 && track?.readyState==="live"
+                    && {width:video.videoWidth,height:video.videoHeight,frames,track:track.readyState};
+            })()`),"decoded real Edge fake-device frames");
+            console.log("PASS permission pending, denial, frame timeout, retry",frame);
+            await until(()=>evaluate("!!document.querySelector('#face-state')?.dataset.faceState"),"versioned worker receives frames",200);
+        }
+        const geometry = () => evaluate(`(() => {
+            const get=selector=>{
+                const n=document.querySelector(selector),r=n.getBoundingClientRect();
+                return {position:getComputedStyle(n).position,top:Math.round(r.top),bottom:Math.round(r.bottom),
+                    left:Math.round(r.left),right:Math.round(r.right)};
+            };
+            const grid=document.querySelector(".q-nav");
+            return {header:get("[data-exam-header]"),nav:get(".exam-navigator"),camera:get(".exam-camera"),
+                keyDisplay:getComputedStyle(document.querySelector(".exam-nav-key")).display,
+                gridOverflow:grid.scrollWidth-grid.clientWidth,
+                contact:document.querySelector("#contact-status").textContent,
+                monitor:document.querySelector("#monitor-status").textContent,
+                innerWidth,scrollWidth:document.documentElement.scrollWidth};
+        })()`);
+        for(const width of [390,768,1280]){
+            await call("Emulation.setDeviceMetricsOverride",{width,height:850,deviceScaleFactor:1,mobile:false});
+            await evaluate("document.querySelector('main').scrollTop=0;window.scrollTo(0,0)");
+            await pause(180);
+            const top=await geometry();
+            const label=devReplay?"dev":versioned?"fixed":"stale";
+            if(width!==768)await shot(label+"-"+width+"-top");
+            await evaluate("document.querySelector('main').scrollTop=999999;window.scrollTo(0,999999)");
+            await pause(180);
+            const end=await geometry();
+            if(width!==768)await shot(label+"-"+width+"-scrolled");
+            console.log("GEOMETRY",width,JSON.stringify({top,end}));
+            if(versioned && (end.header.position!=="sticky" || end.header.top>top.header.top+2 || end.header.top<0
+                || end.nav.position!=="sticky" || end.camera.position!=="fixed" || Math.abs(end.camera.top-top.camera.top)>2
+                || end.keyDisplay!=="flex" || end.gridOverflow>1 || end.scrollWidth>end.innerWidth || end.camera.right>end.innerWidth))
+                throw Error("runtime geometry "+width);
+            if(!versioned && width===1280 && (end.camera.position==="fixed" || end.nav.position==="sticky"))
+                throw Error("stale asset fixture did not reproduce the mismatch");
+        }
+        if(versioned){
+            if(cached.length)throw Error("versioned page reused stale bare asset");
+            await evaluate(`Promise.all(["css/attempt-focus.css","js/attempt-contact.js","js/browser-proctoring.js"]
+                .map(file=>fetch("../assets/"+file,{cache:"force-cache"}).then(r=>r.text())))`);
+            if(cached.length!==stale.size)throw Error("stale bare asset seed missing");
+            const enter=await call("Runtime.evaluate",{expression:"document.documentElement.requestFullscreen().then(()=>!!document.fullscreenElement)",awaitPromise:true,userGesture:true,returnByValue:true});
+            if(!enter.result.value || (await geometry()).camera.position!=="fixed")throw Error("fullscreen runtime");
+            await evaluate("document.scrollTop=0;document.querySelector('main').scrollTop=0");
+            await call("Page.reload");
+            await until(()=>evaluate("document.readyState==='complete' && !!new URL(document.querySelector('link[href*=attempt-focus]').href).searchParams.get('v')"),"reload assets");
+            if(cached.length!==stale.size || (await geometry()).camera.position!=="fixed")throw Error("reload picked stale CSS/JS");
+            if(!devReplay){
+                const signedOut=await evaluate(`(async()=>{
+                    const csrf=document.querySelector('#timeout').elements.csrf.value;
+                    const response=await fetch('../logout',{method:'POST',body:new URLSearchParams({csrf})});
+                    return response.redirected;
+                })()`);
+                if(!signedOut)throw Error("logout rejected");
+                await navigate("login");
+                await until(()=>evaluate("!!document.querySelector('input[type=password]')"),"fresh login page");
+                await evaluate("document.querySelector('input[name=email]').value='student@subject.invalid';document.querySelector('input[type=password]').value="+JSON.stringify(password)+";document.querySelector('input[name=email]').form.requestSubmit()");
+                await until(()=>evaluate("location.pathname.endsWith('/account')"),"fresh login");
+                await navigate("student/attempts?action=take&focus=1&id="+id);
+                await until(()=>evaluate("document.readyState==='complete' && getComputedStyle(document.querySelector('.exam-camera')).position==='fixed'"),"new session runtime");
+                console.log("PASS logout and new login retained the correct runtime");
+            }
+            console.log("PASS versioned assets bypass stale CSS/JS, computed geometry and fullscreen survive");
+        }else console.log("PASS reproduced mixed-release UI using prior assets under unversioned URLs",cached);
+        return;
+    }
+    if(process.argv.includes("--exam-compact-ui")){
+        await navigate("student/attempts?action=take&focus=1&id="+id);
+        await until(()=>evaluate("document.readyState==='complete' && !!document.querySelector('.answer')"),"exam paper");
+        const compact=await evaluate("!!document.querySelector('[data-exam-header]')");
+        const dir="target/screenshots-exam-compact";
+        await mkdir(dir,{recursive:true});
+        for(const width of [390,768,1280]){
+            await call("Emulation.setDeviceMetricsOverride",{width,height:850,deviceScaleFactor:1,mobile:false});
+            if(!await evaluate("document.documentElement.scrollWidth<=innerWidth"))throw Error("horizontal overflow "+width);
+            if(compact){
+                await evaluate(`(() => {
+                    const nav=document.querySelector('.exam-navigator');
+                    if (!nav.open) nav.querySelector('summary').click();
+                    if (!nav.open || nav.querySelectorAll('.q-pill').length!==${question})throw Error('navigation size');
+                    if (${question}>1)nav.querySelector('.q-pill:last-child').click();
+                })()`);
+                if(question>1){
+                    await until(()=>evaluate("document.querySelector('.q-pill:last-child').getAttribute('aria-current')==='location'"),"last question active");
+                    const geometry=await evaluate(`(() => {
+                        const h=document.querySelector('[data-exam-header]').getBoundingClientRect();
+                        const q=[...document.querySelectorAll('.answer')].at(-1).getBoundingClientRect();
+                        return {top:h.top,bottom:h.bottom,questionTop:q.top,questionBottom:q.bottom,height:innerHeight};
+                    })()`);
+                    if(geometry.top<-1 || geometry.bottom>=geometry.questionBottom || geometry.questionBottom>geometry.height+1)
+                        throw Error("sticky header or last question placement "+width+"px "+JSON.stringify(geometry));
+                }
+            }else if(question>1) await evaluate("window.scrollTo(0,document.documentElement.scrollHeight)");
+            if(question>1 && width!==768){
+                const {data}=await call("Page.captureScreenshot",{format:"png"});
+                await writeFile(join(dir,(compact?"after-":"before-")+width+".png"),Buffer.from(data,"base64"));
+            }
+        }
+        if(!compact)return;
+        await evaluate(`(() => {
+            const send=window.fetch.bind(window);
+            window.fetch=(...args)=>args[0]==="attempts" ? Promise.reject(TypeError("offline fixture")) : send(...args);
+            document.querySelector('.answer [name=option]').click();
+        })()`);
+        await until(()=>evaluate("document.querySelector('.q-pill').dataset.saveState==='failed' && document.querySelector('.exam-progress').textContent.includes('0 đã lưu')"),"failed save is not counted");
+        await call("Page.reload");
+        await until(()=>evaluate("document.querySelector('.q-pill')?.dataset.saveState==='pending' && document.querySelector('.answer [name=option]').checked"),"recovered draft is pending");
+        await evaluate("document.querySelector('.answer button').click()");
+        await until(()=>evaluate("document.querySelector('.q-pill').dataset.saveState==='saved' && document.querySelector('.exam-progress').textContent.includes('1 đã lưu')"),"confirmed retry");
+        await call("Page.reload");
+        await until(()=>evaluate("document.querySelector('.q-pill')?.dataset.saveState==='saved' && document.querySelector('#contact-status')?.dataset.state==='online'"),"saved state and heartbeat after reload");
+        await evaluate("window.dispatchEvent(new Event('offline'))");
+        await until(()=>evaluate("document.querySelector('#contact-status')?.dataset.state==='problem'"),"compact offline notice");
+        await evaluate("window.dispatchEvent(new Event('online'))");
+        await until(()=>evaluate("document.querySelector('#contact-status')?.dataset.state==='online' && document.querySelector('.q-pill')?.dataset.saveState==='saved'"),"heartbeat reconnect preserved confirmed answer");
+        console.log("PASS compact exam 390/768/1280, "+question+" questions, confirmed saved vs failed/restored pending, heartbeat reconnect");
+        return;
+    }
+    if(examViewport){
+        const phase=process.env.EXAM_VIEWPORT_TEST || "after";
+        const shotDir="target/screenshots-exam-viewport";
+        await mkdir(shotDir,{recursive:true});
+        await call("Browser.setPermission",{permission:{name:"camera"},setting:"granted",origin:origin.origin});
+        await call("Page.addScriptToEvaluateOnNewDocument",{source:`
+            window.vpCameraCalls=0;
+            const origCam=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+            navigator.mediaDevices.getUserMedia=(...a)=>{vpCameraCalls++;return origCam(...a);};
+            window.vpWorkers=0;
+            const OrigW=window.Worker;
+            window.Worker=class extends OrigW{
+                constructor(u,...a){super(u,...a);vpWorkers++;}
+                terminate(){vpWorkers--;super.terminate();}
+            };
+        `});
+        await navigate("student/attempts?action=take&focus=1&id="+id);
+        await until(()=>evaluate("document.readyState==='complete' && !!document.querySelector('[data-exam-header]') && document.querySelector('#contact-status')?.dataset.state==='online'"),"viewport paper ready");
+        await evaluate("document.querySelector('[data-camera-start]')?.click()");
+        await until(()=>evaluate("document.querySelector('[data-webcam] video')?.videoWidth>0 && !!document.querySelector('#face-state')?.dataset.faceState"),"viewport camera and AI ready",220);
+        if(question===20){
+            for(let idx=0;idx<8;idx++){
+                await evaluate(`(() => {
+                    const f=document.querySelectorAll('form.answer')[${idx}];
+                    const opt=f.querySelectorAll('input[name=option]')[1] || f.querySelector('input[name=option]');
+                    opt.click();
+                })()`);
+            }
+            await until(()=>evaluate("document.querySelectorAll('.q-pill[data-save-state=saved]').length===8"),"8/20 saved");
+        }
+        const inspect = () => evaluate(`(() => {
+            const box = el => {
+                if(!el)return null;
+                const r=el.getBoundingClientRect(), cs=getComputedStyle(el);
+                return {top:Math.round(r.top),bottom:Math.round(r.bottom),left:Math.round(r.left),right:Math.round(r.right),
+                    width:Math.round(r.width),height:Math.round(r.height),position:cs.position,overflowY:cs.overflowY,display:cs.display};
+            };
+            const overlap = (a,b) => a && b && a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+            const mainEl=document.querySelector('main');
+            const headerEl=document.querySelector('[data-exam-header]');
+            const navEl=document.querySelector('.exam-navigator');
+            const qNavEl=document.querySelector('.q-nav');
+            const qsEl=document.querySelector('.exam-questions');
+            const camEl=document.querySelector('.exam-camera');
+            const timerEl=document.querySelector('.timer-pill');
+            const submitEl=document.querySelector('#confirm');
+            const pills=[...document.querySelectorAll('.q-nav .q-pill')];
+            const p0=pills[0]?.getBoundingClientRect();
+            const uniformPills=pills.every(p=>{const r=p.getBoundingClientRect();return Math.abs(r.height-p0.height)<=1 && Math.abs(r.width-p0.width)<=2;});
+            const keys=[...document.querySelectorAll('.exam-nav-key span')].map(s=>s.getBoundingClientRect());
+            let legendGapOk=keys.length>=4;
+            for(let i=0;i<keys.length;i++){
+                for(let j=i+1;j<keys.length;j++){
+                    const sameRow=Math.abs(keys[i].top-keys[j].top)<4;
+                    if(sameRow && Math.min(Math.abs(keys[j].left-keys[i].right),Math.abs(keys[i].left-keys[j].right))<2) legendGapOk=false;
+                }
+            }
+            const lastFoot=box([...document.querySelectorAll('.answer .answer-foot')].at(-1));
+            const main=box(mainEl), header=box(headerEl), nav=box(navEl), questions=box(qsEl), camera=box(camEl);
+            const timer=box(timerEl), submit=box(submitEl);
+            return {
+                viewport:{width:innerWidth,height:innerHeight,docScrollWidth:document.documentElement.scrollWidth,docScrollHeight:document.scrollingElement.scrollHeight,docClientHeight:document.scrollingElement.clientHeight},
+                main:{...main,clientHeight:mainEl.clientHeight,scrollHeight:mainEl.scrollHeight,scrollTop:Math.round(mainEl.scrollTop)},
+                header,
+                timerVisible:!!timer && timer.top>=0 && timer.bottom<=innerHeight && timer.left>=0 && timer.right<=innerWidth,
+                submitVisible:!!submit && submit.top>=0 && submit.bottom<=innerHeight && submit.left>=0 && submit.right<=innerWidth,
+                monitorHeight:Math.round(document.querySelector('#monitor')?.getBoundingClientRect().height ?? 0),
+                nav:{...nav,open:!!navEl?.open,hasProgressBar:!!document.querySelector('[data-nav-fill]'),progressWidth:document.querySelector('[data-nav-fill]')?.style.width ?? null,uniformPills,legendGapOk},
+                qNav:qNavEl?{clientHeight:qNavEl.clientHeight,scrollHeight:qNavEl.scrollHeight,gridOverflow:qNavEl.scrollWidth-qNavEl.clientWidth}:null,
+                questions,
+                camera:{...camera,overlapsQuestions:overlap(camera,questions),overlapsNav:overlap(camera,nav),overlapsLastFoot:overlap(camera,lastFoot)},
+                lastFoot
+            };
+        })()`);
+        const viewports=[[390,844],[768,900],[1280,900],[1920,1080]];
+        for(const [width,height] of viewports){
+            await call("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
+            await pause(180);
+            if(question===20){
+                await evaluate("document.querySelectorAll('form.answer')[8]?.scrollIntoView({block:'start'})");
+            }else{
+                await evaluate("document.querySelector('main').scrollTop=0");
+            }
+            await pause(180);
+            const mid=await inspect();
+            console.log(`VIEWPORT_METRICS phase=${phase} q=${question} ${width}x${height} mid=`+JSON.stringify(mid));
+            if(question===20){
+                const {data}=await call("Page.captureScreenshot",{format:"png"});
+                await writeFile(join(shotDir,`${phase}-${width}.png`),Buffer.from(data,"base64"));
+            }else if(question===100 && width===1280){
+                const {data}=await call("Page.captureScreenshot",{format:"png"});
+                await writeFile(join(shotDir,`${phase}-100q-1280.png`),Buffer.from(data,"base64"));
+            }
+            await evaluate("document.querySelector('main').scrollTop=999999");
+            await pause(180);
+            const end=await inspect();
+            if(question===20 && (width===390 || width===1280)){
+                const {data}=await call("Page.captureScreenshot",{format:"png"});
+                await writeFile(join(shotDir,`${phase}-${width}-bottom.png`),Buffer.from(data,"base64"));
+            }
+            if(phase==="after"){
+                if(mid.viewport.docScrollWidth>width || end.viewport.docScrollWidth>width)
+                    throw Error(`Horizontal overflow at ${width}px q=${question}`);
+                if(mid.main.bottom<height-2 || mid.main.clientHeight<height-2 || mid.viewport.docScrollHeight>height+2)
+                    throw Error(`Main viewport height cutoff at ${width}x${height} q=${question}: `+JSON.stringify(mid.main));
+                if(mid.questions.overflowY!=="visible")
+                    throw Error(`Unexpected nested scrollbar on .exam-questions at ${width}px`);
+                if(end.header.position!=="sticky" || end.header.top<0 || end.header.top>12 || !end.timerVisible || !end.submitVisible)
+                    throw Error(`Sticky header/controls failed at ${width}px: `+JSON.stringify(end));
+                if(mid.camera.position!=="fixed" || end.camera.top!==mid.camera.top)
+                    throw Error(`Floating camera did not stay fixed at ${width}px`);
+                if(width>=1280){
+                    if(mid.nav.width<220 || mid.nav.width>264)
+                        throw Error(`Sidebar width out of 220-260px target at ${width}px: ${mid.nav.width}`);
+                    const minQWidth=width===1280?920:1240;
+                    if(mid.questions.width<minQWidth)
+                        throw Error(`Question area too narrow at ${width}px: ${mid.questions.width}`);
+                    if(!mid.nav.hasProgressBar || !mid.nav.uniformPills || !mid.nav.legendGapOk || mid.qNav.gridOverflow>1)
+                        throw Error(`Navigator polish check failed at ${width}px: `+JSON.stringify(mid.nav));
+                    if(question===20 && mid.nav.progressWidth!=="40%")
+                        throw Error(`Expected 40% progress bar on 8/20 saved, got ${mid.nav.progressWidth}`);
+                    if(Math.abs(mid.camera.left-mid.nav.left)>4 || mid.camera.right>mid.questions.left || mid.camera.overlapsQuestions || mid.camera.overlapsNav)
+                        throw Error(`Desktop camera placement/overlap failed at ${width}px q=${question}: `+JSON.stringify(mid.camera));
+                    if(question===100 && mid.qNav.scrollHeight<=mid.qNav.clientHeight)
+                        throw Error(`100-question sidebar q-nav did not cap height and scroll: `+JSON.stringify(mid.qNav));
+                }else{
+                    if(end.camera.overlapsLastFoot)
+                        throw Error(`Mobile/tablet camera covered last question controls at ${width}px: `+JSON.stringify({cam:end.camera,foot:end.lastFoot}));
+                }
+            }
+        }
+        if(phase==="after" && question===20){
+            await call("Emulation.setDeviceMetricsOverride",{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+            // Verify active pill state is independent of save state (Q9 is empty + current, Q1 is saved + not current)
+            await evaluate("document.querySelectorAll('.q-nav .q-pill')[8].click()");
+            await until(()=>evaluate("document.querySelectorAll('.q-nav .q-pill')[8].getAttribute('aria-current')==='location' && document.querySelectorAll('.q-nav .q-pill')[8].dataset.saveState==='empty' && document.querySelectorAll('.q-nav .q-pill')[0].dataset.saveState==='saved' && !document.querySelectorAll('.q-nav .q-pill')[0].hasAttribute('aria-current')"),"active question state independent of save state");
+            // Verify fullscreen utilizes 100% viewport height and preserves Warning Popup top layer + single MediaStream/Worker
+            const fsOk=await call("Runtime.evaluate",{expression:"document.documentElement.requestFullscreen().then(()=>!!document.fullscreenElement)",userGesture:true,awaitPromise:true,returnByValue:true});
+            if(!fsOk.result.value) throw Error("Fullscreen request failed");
+            await pause(150);
+            const fsMetrics=await inspect();
+            if(fsMetrics.main.bottom<900-2 || fsMetrics.camera.overlapsQuestions)
+                throw Error("Fullscreen viewport metrics failed: "+JSON.stringify(fsMetrics));
+            const modalAndStreamOk=await evaluate(`(() => {
+                const cam=document.querySelector('.exam-camera'), video=cam.querySelector('video'), stream=video.srcObject;
+                const dialog=document.querySelector('#attempt-warning');
+                dialog.hidden=false; dialog.showModal();
+                const camRect=cam.getBoundingClientRect();
+                const topLayer=dialog.matches(':modal') && !cam.contains(document.elementFromPoint(camRect.left+8,camRect.top+8));
+                dialog.close(); dialog.hidden=true;
+                cam.querySelector('[data-camera-toggle]').click();
+                const collapsedOk=cam.hasAttribute('data-collapsed') && video.srcObject===stream;
+                cam.querySelector('[data-camera-toggle]').click();
+                return topLayer && collapsedOk && vpCameraCalls===1 && vpWorkers===1 && video.srcObject===stream;
+            })()`);
+            if(!modalAndStreamOk) throw Error("Modal top-layer or single MediaStream/Worker invariant failed");
+            await evaluate("document.fullscreenElement ? document.exitFullscreen().then(()=>true) : true");
+        }
+        return;
+    }
+    if(process.argv.includes("--question-media-upload")){
+        await navigate("teacher/questions/new");
+        await until(()=>evaluate("document.readyState==='complete' && !!document.querySelector('.exam-toast')"),"upload form");
+        await evaluate(`(() => {
+            const f=document.querySelector("form[data-crud-write]");
+            const a=f.elements.questionAudio;
+            const choose=blob=>{
+                const dt=new DataTransfer();dt.items.add(new File([blob],"fixture.wav",{type:"audio/wav"}));
+                a.files=dt.files;a.dispatchEvent(new Event("change",{bubbles:true}));
+            };
+            choose(new Uint8Array(20*1024*1024+1));
+            if(!a.validationMessage.includes("20 MB"))throw Error("missing browser audio validation");
+            const wav=new Uint8Array(46);
+            const header=new DataView(wav.buffer);
+            for(const [at,text] of [[0,"RIFF"],[8,"WAVEfmt "],[36,"data"]])wav.set(new TextEncoder().encode(text),at);
+            for(const [offset,value] of [[4,38],[16,16],[24,8000],[28,8000],[40,2]])header.setUint32(offset,value,true);
+            for(const [offset,value] of [[20,1],[22,1],[32,1],[34,8]])header.setUint16(offset,value,true);
+            choose(wav);
+            f.elements.bank.value="1";
+            f.elements.content.value="Upload response recovery fixture";
+            f.querySelectorAll('[name=option]')[0].value="First";
+            f.querySelectorAll('[name=option]')[1].value="Second";
+            f.querySelector('[name=correct]').checked=true;
+            const request=window.fetch.bind(window), timeout=AbortSignal.timeout.bind(AbortSignal);
+            AbortSignal.timeout=ms=>{window.fixtureUploadTimeout=ms;return timeout(ms);};
+            window.fetch=async(url,options)=>{
+                if(options?.method?.toUpperCase()==="POST"){
+                    const postCount=Number(sessionStorage.getItem("uploadFixturePost")||0)+1;
+                    sessionStorage.setItem("uploadFixturePost",String(postCount));
+                    sessionStorage.setItem("uploadFixtureTimeout",String(window.fixtureUploadTimeout));
+                    const response=await request(url,options);
+                    if(response.status===204)throw new DOMException("Simulated lost upload response","TimeoutError");
+                    return response;
+                }
+                return request(url,options);
+            };
+            f.querySelector(".btn-primary").click();
+            if(!f.querySelector(".btn-primary").textContent.includes("Đang tải lên"))throw Error("missing upload state");
+            return true;
+        })()`);
+        await until(()=>evaluate("location.pathname.endsWith('/questions/detail') && document.querySelector('main')?.textContent.includes('Đã lưu thay đổi.')"),"upload acknowledged through GET receipt");
+        if(!await evaluate("sessionStorage.getItem('uploadFixturePost')==='1' && sessionStorage.getItem('uploadFixtureTimeout')==='120000'"))
+            throw Error("unexpected timeout budget or duplicate POST");
+        console.log("PASS Edge audio limit, uploading state, 120s budget and GET recovery after simulated lost upload response (one POST)");
+        return;
+    }
     if(process.argv.includes("--question-media")){
         await navigate("student/attempts?action=take&id="+id);
         await until(()=>evaluate("document.querySelector('.answer img')?.naturalWidth===2 && !!document.querySelector('.answer audio')"),"question image decoded");
         await evaluate("document.querySelector('.answer audio').load();true");
         await until(()=>evaluate("document.querySelector('.answer audio').duration>0"),"question WAV decoded");
+        const mediaDir="target/screenshots-question-media";
+        await mkdir(mediaDir,{recursive:true});
+        const mode=process.env.QUESTION_MEDIA_STORAGE==="S3"?"s3":"local";
+        if(mode==="s3"){
+            await evaluate(`(() => {
+                const now = Date.now;
+                const audio = document.querySelector('.answer audio');
+                audio.currentTime = 0.05;
+                Date.now = () => now() + 91000;
+                try { audio.dispatchEvent(new Event('seeking')); }
+                finally { Date.now = now; }
+                return true;
+            })()`);
+            await until(()=>evaluate("(() => {const a=document.querySelector('.answer audio');return new URL(a.src).searchParams.has('mediaRefresh') && a.duration>0 && Math.abs(a.currentTime-0.05)<0.02})()"),"renewed audio restores seek position");
+            console.log("PASS Edge renews stale question audio through its authorized endpoint and retains seek position");
+        }
+        for(const width of [390,1280]){
+            await call("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:width===390});
+            await until(()=>evaluate(`innerWidth===${width} && document.documentElement.scrollWidth<=${width}`),"responsive media paper");
+            const {data}=await call("Page.captureScreenshot",{format:"png"});
+            await writeFile(join(mediaDir,mode+"-"+width+".png"),Buffer.from(data,"base64"));
+        }
         console.log("PASS Edge decoded question image and audio");
         return;
     }
@@ -102,7 +548,7 @@ try{ await (async()=>{
         await until(()=>child("doc.readyState==='complete' && !!doc.querySelector('button[value=start]')"),"popup preparation");
         await child("(doc.querySelector('button[value=start]').click(),true)",sessionId,true);
         await until(()=>child("!!doc.querySelector('#remaining') && document.fullscreenElement===frame"),"fullscreen survived start navigation",220);
-        await until(()=>child("doc.querySelector('#contact-status').textContent.includes('vừa xác nhận')"),"focused heartbeat");
+        await until(()=>child("doc.querySelector('#contact-status').dataset.state==='online'"),"focused heartbeat");
         await until(()=>evaluate("document.querySelector('#exam-window-status').textContent.includes('đang mở')"),"main active status");
         const takeUrl=await child("win.location.href");
         await child("([...doc.querySelectorAll('.option-card')].find(e=>e.textContent.trim()==='A').querySelector('input').click(),true)");
@@ -212,7 +658,24 @@ try{ await (async()=>{
             await sample("OFF");
             await writeFile(marker,"ready");
             await until(()=>evaluate("peers[0]?.connectionState==='connected' && !!document.querySelector('[data-live-student]').textContent"),"student indicator",300);
+            await evaluate(`(() => {
+                const toggle=document.querySelector('[data-camera-toggle]');
+                if(!toggle)return;
+                window.foldedLive={peer:peers[0],source:document.querySelector('video').srcObject,cameraCalls,length:peers.length};
+                toggle.click();
+            })()`);
             await sample("ON");
+            if(await evaluate("!!window.foldedLive")){
+                if(!await evaluate(`(() => {
+                    const panel=document.querySelector('.exam-camera');
+                    const intact=panel.hasAttribute('data-collapsed') && !!panel.querySelector('[data-live-student]').textContent
+                        && peers[0]===foldedLive.peer && peers[0].connectionState==='connected' && peers.length===foldedLive.length
+                        && document.querySelector('video').srcObject===foldedLive.source && cameraCalls===foldedLive.cameraCalls;
+                    panel.querySelector('[data-camera-toggle]').click();
+                    return intact;
+                })()`))throw Error("Live camera changed while preview was folded");
+                console.log("PASS folded preview retained live indicator, source and existing WebRTC peer");
+            }
             console.log("Sender RTP",await evaluate(`(async()=>{
                 const stats=[...(await peers[0].getStats()).values()].find(s=>s.type==='outbound-rtp' && s.kind==='video');
                 return {width:stats.frameWidth,height:stats.frameHeight,fps:stats.framesPerSecond,bytesSent:stats.bytesSent,framesEncoded:stats.framesEncoded};
@@ -285,11 +748,15 @@ try{ await (async()=>{
     if(process.argv.includes("--webcam-device")){
         await call("Page.addScriptToEvaluateOnNewDocument",{source:`
             window.workerStats={samples:[],times:[],active:0};
+            window.previewCameraCalls=0;
+            const getCamera=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+            navigator.mediaDevices.getUserMedia=(...args)=>{previewCameraCalls++;return getCamera(...args);};
             const OriginalWorker=window.Worker;
             window.Worker=class extends OriginalWorker {
                 constructor(url,...args){
-                    super(window.missingModelWorker && String(url).endsWith("/face-worker.js")?window.missingModelWorker:url,...args);
-                    if(!String(url).endsWith("/face-worker.js"))return;
+                    const face=new URL(url,location.href).pathname.endsWith("/face-worker.js");
+                    super(window.missingModelWorker && face?window.missingModelWorker:url,...args);
+                    if(!face)return;
                     this.faceFixture=true;
                     workerStats.active++;
                     this.addEventListener("message",({data})=>{
@@ -334,7 +801,7 @@ try{ await (async()=>{
             if(dormant.panel!==optional || dormant.active || dormant.source || dormant.loaded)throw Error("dormant policy loaded camera or AI");
         }
         await navigate("student/attempts?action=start&focus=1&exam="+id);
-        const ready="document.querySelector('video')?.videoWidth>0 && !document.querySelector('[data-camera-stop]').hidden";
+        const ready="document.querySelector('video')?.videoWidth>0 && !!document.querySelector('video').srcObject";
         await until(()=>evaluate("document.readyState==='complete' && document.querySelector('button[value=start]')?.disabled"),"preflight");
         const permission=setting=>call("Browser.setPermission",{permission:{name:"camera"},setting,origin:origin.origin});
         await permission("denied");
@@ -356,6 +823,84 @@ try{ await (async()=>{
             await evaluate("document.querySelector('[data-camera-start]').click()");
         }
         try{await until(()=>evaluate("window.workerStats.samples.length>=8"),"real detector on generated camera frames",240);}catch(e){console.log(await evaluate("({state:document.querySelector('#face-state')?.textContent,frames:window.workerStats?.samples.length,camera:document.querySelector('[data-webcam] [role=status]')?.textContent,contact:document.querySelector('#contact-status')?.textContent,monitor:document.querySelector('#monitor-status')?.textContent})"));throw e;}
+        const previewDir="target/screenshots-webcam-floating";
+        await mkdir(previewDir,{recursive:true});
+        const floating=await evaluate("!!document.querySelector('.exam-camera')");
+        await evaluate(`(() => {
+            const original=document.querySelector('.answer');
+            for(let n=0;n<4;n++){
+                const copy=original.cloneNode(true);copy.removeAttribute("id");copy.dataset.previewFixture="";
+                copy.querySelector("legend").textContent="Câu "+(5-n);
+                original.after(copy);
+            }
+        })()`);
+        for(const width of [390,1280]){
+            await call("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:false});
+            if(floating)await until(()=>evaluate(`(() => {
+                const p=document.querySelector('.exam-camera'), main=p.closest('main');
+                const foot=[...document.querySelectorAll('.answer .answer-foot, .answer fieldset')].at(-1);
+                const y=p.getBoundingClientRect().top;
+                main.scrollTop=main.scrollHeight;
+                const pr=p.getBoundingClientRect(), mr=main.getBoundingClientRect(), fr=foot.getBoundingClientRect();
+                const overlaps=pr.left<fr.right-1 && pr.right>fr.left+1 && pr.top<fr.bottom-1 && pr.bottom>fr.top+1;
+                return innerWidth===${width} && main.scrollTop>0 && pr.top===y
+                    && mr.bottom>=innerHeight-2 && !overlaps && !p.querySelector('[data-camera-stop]');
+            })()`),"floating panel and clear scroll area "+width);
+            else await evaluate("window.scrollTo(0,document.documentElement.scrollHeight)");
+            const {data}=await call("Page.captureScreenshot",{format:"png"});
+            await writeFile(join(previewDir,(floating?"after-":"before-")+width+".png"),Buffer.from(data,"base64"));
+        }
+        await evaluate("document.querySelectorAll('[data-preview-fixture]').forEach(node=>node.remove())");
+        if(process.env.FLOATING_WEBCAM_BASELINE==="1"){console.log("PASS baseline capture");return;}
+        if(floating){
+            await evaluate(`(() => {
+                const p=document.querySelector('.exam-camera');
+                window.previewCheck={stream:p.querySelector('video').srcObject,calls:previewCameraCalls,samples:workerStats.samples.length};
+                p.querySelector('[data-camera-toggle]').click();
+                if(!p.hasAttribute('data-collapsed') || p.querySelector('[data-camera-status]').textContent==='')throw Error('collapse');
+            })()`);
+            await until(()=>evaluate("workerStats.samples.length>previewCheck.samples && workerStats.active===1"),"AI still gets frames folded");
+            const gesture=await until(()=>evaluate(`(() => {
+                const h=document.querySelector('[data-camera-drag]'), r=h.getBoundingClientRect();
+                const x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height/2);
+                return h===document.elementFromPoint(x,y) && {x,y};
+            })()`),"visible drag handle after collapse");
+            await call("Input.dispatchMouseEvent",{type:"mouseMoved",...gesture});
+            await call("Input.dispatchMouseEvent",{type:"mousePressed",...gesture,button:"left",buttons:1,clickCount:1});
+            await until(()=>evaluate("document.querySelector('.exam-camera').hasAttribute('data-dragging')"),"mouse capture");
+            await call("Input.dispatchMouseEvent",{type:"mouseMoved",x:320,y:85,button:"left",buttons:1});
+            await until(()=>evaluate("!!document.querySelector('.exam-camera').style.top"),"mouse position");
+            await call("Input.dispatchMouseEvent",{type:"mouseReleased",x:320,y:85,button:"left",buttons:0,clickCount:1});
+            const moved=await evaluate(`(() => {
+                const p=document.querySelector('.exam-camera'), r=p.getBoundingClientRect();
+                p.querySelector('[data-camera-toggle]').click();
+                return {dock:p.dataset.dock||"",left:r.left,right:r.right,width:innerWidth,
+                    same:p.querySelector('video').srcObject===previewCheck.stream,calls:previewCameraCalls,baseline:previewCheck.calls,workers:workerStats.active};
+            })()`);
+            if(moved.dock!=="top" || moved.left<0 || moved.right>moved.width || !moved.same
+                || moved.calls!==moved.baseline || moved.workers!==1)throw Error("drag/toggle "+JSON.stringify(moved));
+            const full=await call("Runtime.evaluate",{expression:"document.documentElement.requestFullscreen().then(()=>!!document.fullscreenElement)",userGesture:true,awaitPromise:true,returnByValue:true});
+            if(!full.result.value || !await evaluate("document.fullscreenElement.contains(document.querySelector('.exam-camera'))"))throw Error("fullscreen preview");
+            await evaluate("document.fullscreenElement ? document.exitFullscreen().then(()=>true) : true");
+            await call("Emulation.setDeviceMetricsOverride",{width:390,height:900,deviceScaleFactor:1,mobile:false});
+            await call("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:1});
+            const touch=await evaluate("(()=>{const h=document.querySelector('[data-camera-drag]').getBoundingClientRect();return {x:Math.round(h.left+8),y:Math.round(h.top+6)}})()");
+            await call("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[touch]});
+            await call("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:365,y:840}]});
+            await call("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+            if(!await evaluate("document.querySelector('.exam-camera').dataset.dock==='bottom' && document.querySelector('.exam-camera').getBoundingClientRect().right<=innerWidth"))throw Error("touch drag");
+            await call("Emulation.setTouchEmulationEnabled",{enabled:false});
+            if(!await evaluate(`(() => {
+                const dialog=document.querySelector("#attempt-warning"), p=document.querySelector(".exam-camera");
+                dialog.hidden=false;dialog.showModal();
+                const r=p.getBoundingClientRect();
+                const clear=dialog.matches(":modal") && !p.contains(document.elementFromPoint(r.left+5,r.top+5));
+                dialog.close();dialog.hidden=true;
+                return clear;
+            })()`))throw Error("warning must be above floating preview");
+            await call("Emulation.setDeviceMetricsOverride",{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+            console.log("PASS floating webcam 390/1280 scroll, drag, fullscreen, single source and Worker during collapse");
+        }
         // Feed known frames to the actual preview. The existing monitor, worker, event queue and upload remain active.
         const sample=await readFile("scripts/fixtures/astronaut.png");
         await evaluate(`(async()=>{
@@ -466,19 +1011,19 @@ try{ await (async()=>{
         await until(()=>evaluate(ready),"restored stream");
         for(const width of [390,1280]){
             await call("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:false});
-            if(!await evaluate("document.documentElement.scrollWidth<=innerWidth && document.querySelector('video').getBoundingClientRect().width<=220"))throw Error("preview layout");
+            if(!await evaluate("document.documentElement.scrollWidth<=innerWidth && document.querySelector('video').getBoundingClientRect().width<=250"))throw Error("preview layout");
         }
         await evaluate("window.cam=document.querySelector('video').srcObject;cam.getVideoTracks()[0].dispatchEvent(new Event('ended'))");
         await until(()=>evaluate("cam.getTracks().every(t=>t.readyState==='ended') && !document.querySelector('video').srcObject"),"track ended");
         await evaluate("document.querySelector('[data-camera-start]').click()");
         await until(()=>evaluate(ready),"restart camera");
         await until(()=>evaluate("workerStats.active===1"),"single worker after interruption");
-        await evaluate("document.querySelector('[data-camera-stop]').click()");
+        await evaluate("document.querySelector('video').srcObject.getVideoTracks()[0].dispatchEvent(new Event('ended'))");
         await until(()=>evaluate("workerStats.active===0"),"released worker");
         const failing=await evaluate("(async()=>{const path=new URL('../assets/js/face-worker.js',location.href);const src=(await(await fetch(path)).text()).replace('self.location.href',JSON.stringify(path.href));const fail='const realFetch=self.fetch.bind(self);self.fetch=(url,...args)=>String(url).includes(\".tflite\")?Promise.reject(TypeError(\"missing fixture model\")):realFetch(url,...args);';return URL.createObjectURL(new Blob([fail,src],{type:'text/javascript'}))})()");
         await evaluate("window.missingModelWorker="+JSON.stringify(failing)+";document.querySelector('[data-camera-start]').click()");
         await until(()=>evaluate("document.querySelector('#face-state').textContent.includes('không khả dụng') && workerStats.active===0"),"missing model");
-        await evaluate("URL.revokeObjectURL(window.missingModelWorker);delete window.missingModelWorker;document.querySelector('[data-camera-stop]').click();document.querySelector('[data-camera-start]').click()");
+        await evaluate("URL.revokeObjectURL(window.missingModelWorker);delete window.missingModelWorker;document.querySelector('video').srcObject.getVideoTracks()[0].dispatchEvent(new Event('ended'));document.querySelector('[data-camera-start]').click()");
         await until(()=>evaluate(ready),"camera after model failure");
         await evaluate("window.cam=document.querySelector('video').srcObject;window.dispatchEvent(new Event('attempt:leaving'))");
         if(!await evaluate("cam.getAudioTracks().length===0 && cam.getTracks().every(t=>t.readyState==='ended')"))throw Error("camera cleanup");
@@ -936,11 +1481,26 @@ try{ await (async()=>{
         if(!await evaluate("document.querySelector('[name=title]').value==='Unsaved fixture'"))throw Error("409 lost draft");
         await evaluate("(()=>{const f=document.querySelector('[value=edit]').form;f.elements.stamp.value=window.uxStamp;f.elements.title.value=f.elements.title.defaultValue})()");
         await submit("customizePolicy",{policyName:"UI 2/1",focus:true,tabs:2,fullscreen:true,exits:1,paste:true},"document.querySelector('#anti-cheat')?.textContent.includes('UI 2/1')");
+        await evaluate(`(() => {
+            const filter=document.querySelector("[data-exam-question-filter]");
+            filter.scrollIntoView({block:"center"});
+            window.pickerView={time:performance.timeOrigin,top:filter.getBoundingClientRect().top};
+            document.querySelector('[data-exam-region="picker"] [name="position"]').value="9";
+            filter.elements.bank.value="no-filter-fixture-matches";
+            filter.requestSubmit();
+        })()`);
+        await until(()=>evaluate("location.search.includes('bank=no-filter-fixture-matches') && document.querySelector('[data-exam-region=picker] select').options.length===0"),"filtered picker");
+        if(!await evaluate(`performance.timeOrigin===window.pickerView.time
+            && Math.abs(document.querySelector('[data-exam-question-filter]').getBoundingClientRect().top-window.pickerView.top)<4
+            && document.querySelector('[data-exam-region=picker] [name=position]').value==='9'`))throw Error("filter moved scroll or lost draft");
+        await evaluate("(()=>{const f=document.querySelector('[data-exam-question-filter]');f.elements.bank.value='';f.requestSubmit()})()");
+        await until(()=>evaluate("document.querySelector('[data-exam-region=picker] select').options.length>0"),"reset picker filter");
+        console.log("PASS question filter preserves document, scroll and manual position");
         await evaluate("window.uxDocument=performance.timeOrigin;window.uxShift=0;window.uxErrors=0;addEventListener('error',()=>window.uxErrors++);new PerformanceObserver(list=>{for(const e of list.getEntries())if(!e.hadRecentInput)window.uxShift+=e.value}).observe({type:'layout-shift'});document.querySelector('[name=title]').value='Bản nhập chưa lưu'");
         await evaluate("(()=>{const b=document.querySelector('button[value=add]');b.scrollIntoView({block:'center'});b.focus({preventScroll:true});window.uxTop=b.getBoundingClientRect().top;window.uxStart=performance.now()})()");
         const initialRequests=await evaluate("performance.getEntriesByType('resource').length");
         const chosenVersion=await evaluate("document.querySelector('[data-exam-region=picker] select').value");
-        await submit("add",{position:1,points:10},"!!document.querySelector('button[value=remove]')");
+        await submit("add",{position:"",points:""},"document.querySelector('.exam-item-form [name=position]')?.value==='1'");
         const anchorMetric=await evaluate("({delta:Math.round(document.querySelector('button[value=add]').getBoundingClientRect().top-window.uxTop),ms:Math.round(performance.now()-window.uxStart),focus:document.activeElement.value})");
         console.log("METRIC UX.1 add",JSON.stringify(anchorMetric));
         if(Math.abs(anchorMetric.delta)>3 || anchorMetric.focus!=="add")throw Error("add scroll/focus");
@@ -1207,7 +1767,7 @@ try{ await (async()=>{
     const choice=n=>form+".querySelector('input[value=\""+Number(n)+"\"][name=option]')";
     await call("Page.bringToFront");
     await until(()=>evaluate("document.readyState==='complete' && !!"+form),"paper");
-    const confirmed=()=>evaluate("document.querySelector('#contact-status')?.textContent.includes('vừa xác nhận')");
+    const confirmed=()=>evaluate("document.querySelector('#contact-status')?.dataset.state==='online'");
     await until(confirmed,"server heartbeat on paper");
     if(process.argv.includes("--force")){
         await evaluate(form+".requestSubmit()");
@@ -1237,7 +1797,7 @@ try{ await (async()=>{
         });
         await call("Fetch.enable",{patterns:[{urlPattern:"*/student/proctoring/heartbeat"}]});
         await evaluate("window.dispatchEvent(new Event('online'))");
-        await until(()=>evaluate("document.querySelector('#contact-status').textContent.includes('thử kết nối lại')"),"503 feedback");
+        await until(()=>evaluate("document.querySelector('#contact-status').dataset.state==='problem'"),"503 feedback");
         await evaluate("window.dispatchEvent(new Event('online'))");
         await until(()=>pending===2,"heartbeat withheld");
         await evaluate(form+".requestSubmit()");
@@ -1295,7 +1855,7 @@ try{ await (async()=>{
         }
         if(unexpectedField)throw Error("Unexpected proctoring payload field");
         await call("Runtime.evaluate",{expression:"window.contactTab=window.open(location.href,'_blank');true",userGesture:true});
-        await until(()=>evaluate("window.contactTab?.document.querySelector('#contact-status')?.textContent.includes('vừa xác nhận')"),"second tab shared login");
+        await until(()=>evaluate("window.contactTab?.document.querySelector('#contact-status')?.dataset.state==='online'"),"second tab shared login");
         if(process.env.ONLINE_EXAM_WARNINGS_FROM_UTC){
             await pause(8500);
             if(!await evaluate("document.querySelector('#attempt-warning').textContent.includes('rời trang thi') && window.contactTab.document.querySelector('#attempt-warning').hidden"))throw Error("Warning banner repeated between tabs");
@@ -1317,7 +1877,7 @@ try{ await (async()=>{
         if(!await evaluate("document.documentElement.scrollWidth<=innerWidth"))throw Error("Paper overflow");
     }
     await call("Network.emulateNetworkConditions",{offline:true,latency:0,downloadThroughput:-1,uploadThroughput:-1});
-    await until(()=>evaluate("document.querySelector('#contact-status').textContent.includes('ngoại tuyến')"),"browser offline indication");
+    await until(()=>evaluate("document.querySelector('#contact-status').textContent.toLowerCase().includes('ngoại tuyến')"),"browser offline indication");
     if(monitored)await evaluate(form+".dispatchEvent(new Event('paste',{bubbles:true}))");
     await evaluate(choice(wrong)+".click()");
     await until(()=>evaluate(form+".querySelector('output').textContent.includes('kết nối')"),"offline feedback");

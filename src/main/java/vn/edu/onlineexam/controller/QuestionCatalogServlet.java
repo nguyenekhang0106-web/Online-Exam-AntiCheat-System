@@ -15,12 +15,18 @@ import vn.edu.onlineexam.service.QuestionBankService.Access;
 import vn.edu.onlineexam.util.ConnectionFactory;
 
 @WebServlet({"/admin/topics/*","/teacher/topics/*","/admin/banks/*","/teacher/banks/*","/admin/questions/*","/teacher/questions/*"})
-@jakarta.servlet.annotation.MultipartConfig(maxFileSize=QuestionMedia.MAX_FILE,maxRequestSize=11L*1024*1024)
+@jakarta.servlet.annotation.MultipartConfig(fileSizeThreshold=0,maxFileSize=QuestionMedia.MAX_REQUEST_BYTES,maxRequestSize=QuestionMedia.MAX_REQUEST_BYTES)
 public final class QuestionCatalogServlet extends HttpServlet {
     private final QuestionBankService catalog=new QuestionBankService(new JdbcUnitOfWork(()->ConnectionFactory.fromEnvironment().open()));
     private static String p(HttpServletRequest r,String key,String def){return Objects.requireNonNullElse(r.getParameter(key),def);}
     private static long num(HttpServletRequest r,String key,long def){String s=r.getParameter(key);return s==null || s.isBlank()?def:Long.parseLong(s);}
     private static long id(HttpServletRequest r){long id=num(r,"id",0);if(id<=0)throw new IllegalArgumentException();return id;}
+    private static String saveKey(HttpServletRequest r){
+        String key=r.getParameter("saveKey");
+        if(key!=null && !key.matches("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))
+            throw new IllegalArgumentException("Mã lần lưu không hợp lệ.");
+        return key;
+    }
     private static Draft draft(HttpServletRequest r){
         var lines=r.getParameterValues("option");if(lines==null)throw new IllegalArgumentException("Thiếu phương án.");
         var correct=new HashSet<Integer>();
@@ -48,6 +54,16 @@ public final class QuestionCatalogServlet extends HttpServlet {
         boolean manage=m==Module.topics || "TEACHER".equals(a.role());
         r.setAttribute("base",base);r.setAttribute("module",m.name());r.setAttribute("manage",manage);
         try{
+            if(!post && m==Module.questions && op.equals("/save-result")){
+                String key=saveKey(r);
+                if(key==null)throw new IllegalArgumentException("Thiếu mã lần lưu.");
+                var receipt=catalog.questionSaveReceipt(a,key);
+                if(receipt.isEmpty()){s.setStatus(404);return;}
+                s.setStatus(204);
+                s.setHeader("X-CRUD-Location",base+"/detail?id="+receipt.get().questionId());
+                session.setAttribute("catalogNotice","Đã lưu thay đổi.");
+                return;
+            }
             if(!post && m==Module.questions && op.equals("/media")){
                 QuestionMediaResponse.send(r,s,catalog.media(a,id(r),num(r,"attachment",0)));
                 return;
@@ -76,6 +92,7 @@ public final class QuestionCatalogServlet extends HttpServlet {
                         if(op.equals("/edit"))r.setAttribute("detail",catalog.detail(a,m,id(r)));
                         if(m==Module.questions){
                             r.setAttribute("topicChoices",catalog.questionTopics(a));
+                            r.setAttribute("questionSaveKey",UUID.randomUUID().toString());
                             if(op.equals("/new") && r.getParameter("copy")!=null)
                                 r.setAttribute("copySource",catalog.detail(a,m,num(r,"copy",0)));
                         }
@@ -104,14 +121,18 @@ public final class QuestionCatalogServlet extends HttpServlet {
                 case banks -> catalog.bank(a,id,stamp,num(r,"subject",0),p(r,"name",""),p(r,"description",""),p(r,"visibility","PRIVATE"));
                 case questions -> {
                     boolean multipart=r.getContentType()!=null && r.getContentType().startsWith("multipart/form-data");
-                    yield catalog.question(a,id,stamp,draft(r),r.getParameter("topicCode"),
-                        multipart?QuestionMedia.upload(r.getPart("questionImage"),true):null,
-                        multipart?QuestionMedia.upload(r.getPart("questionAudio"),false):null);
+                    try(var image=multipart?QuestionMedia.upload(r.getPart("questionImage"),true):null;
+                        var audio=multipart?QuestionMedia.upload(r.getPart("questionAudio"),false):null){
+                        yield catalog.question(a,id,stamp,draft(r),r.getParameter("topicCode"),image,audio,saveKey(r));
+                    }
                 }
             };
             if(partial){
                 s.setStatus(204);
-                if(op.equals("/new"))s.setHeader("X-CRUD-Location",base+"/detail?id="+id);
+                if(op.equals("/new")){
+                    s.setHeader("X-CRUD-Location",base+"/detail?id="+id);
+                    if(m==Module.questions)session.setAttribute("catalogNotice","Đã lưu thay đổi.");
+                }
                 return;
             }
             session.setAttribute("catalogNotice","Đã lưu thay đổi.");s.setStatus(303);s.setHeader("Location",base+"/detail?id="+id);
@@ -125,11 +146,32 @@ public final class QuestionCatalogServlet extends HttpServlet {
             if(partial){s.setStatus(400);s.setContentType("text/plain;charset=UTF-8");s.getWriter().print("Giá trị số không hợp lệ.");return;}
             s.sendError(400,"Giá trị số không hợp lệ.");
         }
+        catch(QuestionMedia.TooLarge e){
+            s.setStatus(413);s.setContentType("text/plain;charset=UTF-8");s.getWriter().print(e.getMessage());
+        }
         catch(IllegalArgumentException e){
             String msg=e.getMessage()==null?"Dữ liệu không hợp lệ.":e.getMessage();
             if(partial){s.setStatus(400);s.setContentType("text/plain;charset=UTF-8");s.getWriter().print(msg);return;}
             s.sendError(400,msg);
         }
-        catch(SQLException|IllegalStateException e){s.sendError(503);}
+        catch(QuestionBankService.MediaUnavailable e){
+            if(partial){s.setStatus(503);s.setContentType("text/plain;charset=UTF-8");s.getWriter().print(e.getMessage());return;}
+            s.sendError(503,e.getMessage());
+        }
+        catch(QuestionBankService.SaveUncertain e){
+            s.setHeader("X-CRUD-Save-Uncertain","1");
+            s.setStatus(503);
+            s.setContentType("text/plain;charset=UTF-8");
+            s.getWriter().print(e.getMessage());
+        }
+        catch(SQLException|IllegalStateException e){
+            if(partial && post && m==Module.questions){
+                s.setStatus(503);
+                s.setContentType("text/plain;charset=UTF-8");
+                s.getWriter().print("Không lưu được câu hỏi. Dữ liệu nhập vẫn còn trên form, vui lòng thử lại.");
+                return;
+            }
+            s.sendError(503);
+        }
     }
 }

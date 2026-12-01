@@ -66,6 +66,7 @@
             }
             if (r.status === 201 || r.status === 204) {
                 const item=queue.shift(); failures = 0;
+                message.textContent = "";
                 if(item && ["TAB_HIDDEN","FULLSCREEN_EXIT"].includes(item.code))
                     window.dispatchEvent(new Event("attempt:warning-check"));
                 if(item && photos.has(item.key)){const photo=photos.get(item.key);photos.delete(item.key);void upload(item.key,photo).catch(()=>{});}
@@ -87,7 +88,7 @@
             clearTimeout(timeout); busy = false; schedule();
         }
     }
-    function report(code, note, debounceMs=1500) {
+    function report(code, debounceMs=1500) {
         const now = performance.now();
         if (!active || now >= deadline || now - (last.get(code) ?? -Infinity) < debounceMs) return;
         last.set(code,now);
@@ -98,7 +99,6 @@
         const hex = Array.from(bytes,b => b.toString(16).padStart(2,"0")).join("");
         const key = [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
         queue.push({code,key,occurred:new Date().toISOString()});
-        message.textContent = note;
         schedule();return key;
     }
     const webcam=document.querySelector("[data-webcam]");
@@ -107,12 +107,12 @@
     webcam?.addEventListener("webcam:permission-end",()=>{cameraRequests=Math.max(0,cameraRequests-1);});
     for(const [event,code] of [["webcam:ready","CAMERA_READY"],["webcam:off","CAMERA_OFF"],
         ["webcam:interrupted","CAMERA_INTERRUPTED"],["webcam:ai-unavailable","AI_UNAVAILABLE"]]){
-        webcam?.addEventListener(event,()=>report(code,"Đã ghi nhận trạng thái webcam cục bộ.",0));
+        webcam?.addEventListener(event,()=>report(code,0));
     }
-    if(webcam?.dataset.webcam==="OPTIONAL")report("CAMERA_OFF","Webcam tùy chọn chưa bật.",0);
+    if(webcam?.dataset.webcam==="OPTIONAL")report("CAMERA_OFF",0);
     webcam?.addEventListener("face:state",({detail})=>{
         if(detail?.version===1 && ["NO_FACE","MULTIPLE_FACES"].includes(detail.state))
-            capture(report(detail.state,"Đã ghi nhận tín hiệu nhận diện để giảng viên xem xét."));
+            capture(report(detail.state));
     });
     let blurTimer;
     if (monitor.dataset.focus === "true") {
@@ -125,7 +125,7 @@
                 // Browser close/reload can signal hidden just before pagehide.
                 clearTimeout(visibilityTimer);
                 visibilityTimer = setTimeout(() => {
-                    if (!cameraRequests) report("TAB_HIDDEN","Trang thi vừa bị ẩn. Hãy quay lại tab thi để tiếp tục.");
+                    if (!cameraRequests) report("TAB_HIDDEN");
                 },350);
             }
         });
@@ -133,7 +133,7 @@
             if (blurred) return;
             blurred = true;
             blurTimer = setTimeout(() => {
-                if (blurred && !document.hidden && !cameraRequests) report("WINDOW_BLUR","Cửa sổ thi vừa mất focus. Hãy quay lại để tiếp tục.");
+                if (blurred && !document.hidden && !cameraRequests) report("WINDOW_BLUR");
             },350);
         });
         window.addEventListener("focus", () => { blurred = false; clearTimeout(blurTimer); });
@@ -146,8 +146,7 @@
         let full = !!owner.fullscreenElement;
         function render() {
             button.hidden = full || !owner.fullscreenEnabled;
-            state.textContent = !owner.fullscreenEnabled ? "Trình duyệt không hỗ trợ toàn màn hình. Bạn có thể tiếp tục làm bài trong cửa sổ này." :
-                full ? "Đang toàn màn hình." : "Chưa ở toàn màn hình. Chọn nút bên cạnh nếu trình duyệt không tự mở hoặc vừa tải lại trang.";
+            state.textContent = !owner.fullscreenEnabled ? "Không hỗ trợ toàn màn hình" : full ? "Đang toàn màn hình" : "";
         }
         button.addEventListener("click",async () => {
             try { await surface.requestFullscreen(); }
@@ -166,7 +165,7 @@
                 clearTimeout(fullscreenTimer);
                 fullscreenTimer = setTimeout(() => {
                     if (!active || cameraRequests) return;
-                    report("FULLSCREEN_EXIT","Bạn vừa thoát toàn màn hình.");
+                    report("FULLSCREEN_EXIT");
                     if (!full) window.dispatchEvent(new Event("attempt:fullscreen-exit"));
                 },350);
             }
@@ -181,10 +180,10 @@
             (anchor instanceof Element ? anchor : anchor?.parentElement)?.closest("form.answer");
         if (!e.target?.closest?.("form.answer") && !selectedQuestion) return;
         if (event === "paste" && monitor.dataset.paste !== "true") return;
-        report(event === "copy" ? "COPY_ATTEMPT" : "PASTE_ATTEMPT","Đã quan sát thao tác " + (event === "copy" ? "sao chép." : "dán."));
+        report(event === "copy" ? "COPY_ATTEMPT" : "PASTE_ATTEMPT");
     });
-    window.addEventListener("offline",() => report("CONNECTION_LOST","Trình duyệt báo ngoại tuyến."));
-    window.addEventListener("online",() => { report("CONNECTION_RESTORED","Trình duyệt báo mạng khả dụng trở lại."); schedule(); });
+    window.addEventListener("offline",() => report("CONNECTION_LOST"));
+    window.addEventListener("online",() => { report("CONNECTION_RESTORED"); schedule(); });
     window.addEventListener("attempt:contact-ended",stop);
     window.addEventListener("pagehide",stop);
     window.addEventListener("attempt:leaving",stop);

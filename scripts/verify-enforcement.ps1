@@ -2,12 +2,24 @@
 param(
     [string]$MysqlBin='C:\Program Files\MySQL\MySQL Server 9.6\bin',
     [string]$TomcatHome='C:\Program Files\Apache Software Foundation\Tomcat 10.1',
+    [string]$ArtifactDirectory='target',
     [switch]$ExamUiOnly,
-    [switch]$CatalogRegression
+    [switch]$CatalogRegression,
+    [switch]$ExamRegression
 )
 $ErrorActionPreference='Stop'
 if(!$env:JAVA_HOME -or !(Test-Path "$env:JAVA_HOME/bin/javac.exe")){throw 'Set JAVA_HOME to JDK 21+ first'}
-if(!(Test-Path 'target/online-exam.war')){throw 'Build WAR first'}
+if(!(Test-Path (Join-Path $ArtifactDirectory 'online-exam.war'))){throw 'Build WAR first'}
+if ($env:QUESTION_MEDIA_STORAGE -eq 'S3') {
+    if ($env:QUESTION_MEDIA_TEST -ne '1' -or $env:QUESTION_MEDIA_S3_VALIDATION_ID -notmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$') {
+        throw 'S3 test must use a unique question media validation prefix.'
+    }
+    if ($env:QUESTION_MEDIA_FAIL_TEST -eq '1') {
+        if ($env:AWS_S3_BUCKET) { throw 'S3 configuration failure fixture must have no bucket.' }
+    } elseif ($env:AWS_S3_BUCKET -ne 'dut-online-exam-media' -or $env:AWS_REGION -ne 'ap-southeast-1') {
+        throw 'S3 test must use the authorized fixture bucket and region.'
+    }
+}
 $env:ONLINE_EXAM_WS_ORIGINS="http://127.0.0.1:18085"
 $env:ONLINE_EXAM_WARNINGS_FROM_UTC=[datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
 $dir=Join-Path (Resolve-Path target) ('scratch-'+[guid]::NewGuid().ToString('N'))
@@ -32,14 +44,18 @@ try{
  $env:ATTEMPT_FIXTURE_PASSWORD=[guid]::NewGuid().ToString('N')
  $env:EXAM_UI_ONLY=if($ExamUiOnly){'1'}else{'0'}
  if($CatalogRegression){
-    & scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -CatalogMysql
+    & scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -ArtifactDirectory $ArtifactDirectory -CatalogMysql
     return
  }
- & scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -AttemptMysql
+ if($ExamRegression){
+    & scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -ArtifactDirectory $ArtifactDirectory -ExamMysql
+    return
+ }
+ & scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -ArtifactDirectory $ArtifactDirectory -AttemptMysql
  if($ExamUiOnly){
-    if($env:WEBCAM_UI_ONLY -eq '1' -and $env:LIVE_CAMERA_TEST -ne '1'){& scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -AttemptMysql -VerifyRestart}
+    if($env:WEBCAM_UI_ONLY -eq '1' -and $env:LIVE_CAMERA_TEST -ne '1' -and $env:FLOATING_WEBCAM_BASELINE -ne '1'){& scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -ArtifactDirectory $ArtifactDirectory -AttemptMysql -VerifyRestart}
     return
  }
- & scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -AttemptMysql -VerifyRestart
+ & scripts/smoke-test.ps1 -TomcatHome $TomcatHome -Port 18085 -ArtifactDirectory $ArtifactDirectory -AttemptMysql -VerifyRestart
  & scripts/verify-exam-layout.ps1 -Attempts
 }finally{ & "$MysqlBin\mysqladmin.exe" --no-defaults '--host=127.0.0.1' '--port=13367' --user=root shutdown }

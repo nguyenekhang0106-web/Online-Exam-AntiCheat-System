@@ -187,9 +187,9 @@
   </p>
 
   <% } if(draft){ if(part==null){ %>
-  <div style="margin-top:1.25rem;padding-top:1.15rem;border-top:1px solid var(--border-subtle)">
+  <div id="chon-cau-hoi" style="margin-top:1.25rem;padding-top:1.15rem;border-top:1px solid var(--border-subtle)">
     <h3 style="margin-bottom:.75rem">Chọn câu đã công bố</h3>
-    <form class="filters" style="margin-bottom:1rem">
+    <form data-exam-question-filter action="exams#chon-cau-hoi" class="filters" style="margin-bottom:1rem">
       <input type="hidden" name="id" value="<%=e.get("id")%>">
        <label>Ngân hàng <input name="bank" list="exam-bank-suggestions" autocomplete="off" value="<%=escape(Objects.toString(request.getParameter("bank"),""))%>"></label>
        <label>Chủ đề <input name="topic" list="exam-topic-suggestions" autocomplete="off" value="<%=escape(Objects.toString(request.getParameter("topic"),""))%>"></label>
@@ -212,7 +212,7 @@
       <button class="btn">Lọc</button>
     </form>
 
-<% } if(part==null || Set.of("add","remove").contains(part)){ %>
+<% } if(part==null || Set.of("add","remove","filterQuestions").contains(part)){ %>
 <div data-exam-region="picker">
     <form data-exam-write class="filters" method="post">
       <%@ include file="keys.jspf" %>
@@ -223,8 +223,8 @@
              for(var v:detail.choices()){ if(includedVersions.contains(v.get("id"))) continue; %><option value="<%=v.get("id")%>"><%=escape(v.get("bank_name"))%> · <%=escape(v.get("content"))%></option><% } %>
         </select>
       </label>
-      <label style="flex:0 1 120px">Thứ tự <input required type="number" min="0" name="position"></label>
-      <label style="flex:0 1 120px">Điểm <input required type="number" min="0" max="99999.99" step=".01" name="points"></label>
+      <label style="flex:0 1 120px">Thứ tự <input type="number" min="0" max="2147483647" name="position" placeholder="Cuối danh sách"></label>
+      <label style="flex:0 1 120px">Điểm <input type="number" min="0" max="99999.99" step=".01" name="points" placeholder="Theo câu hỏi"></label>
       <button class="btn-primary" name="action" value="add">+ Thêm vào đề</button>
     </form>
 

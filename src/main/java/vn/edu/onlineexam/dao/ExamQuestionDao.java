@@ -27,8 +27,11 @@ public final class ExamQuestionDao extends QuestionCatalogDao {
         return rows(c,"SELECT DISTINCT b.bank_name,(SELECT t.topic_name FROM topics t WHERE t.id=q.topic_id) topic_name "
                 +SOURCE+" ORDER BY b.bank_name,topic_name",subject,owner,owner);
     }
-    public void validate(Connection c,long subject,long owner,long version) throws SQLException {
-        one(c,"SELECT v.id "+SOURCE+" AND v.id=? FOR UPDATE",subject,owner,owner,version);
+    public BigDecimal validate(Connection c,long subject,long owner,long version) throws SQLException {
+        return (BigDecimal)one(c,"SELECT v.default_points "+SOURCE+" AND v.id=? FOR UPDATE",subject,owner,owner,version).get("default_points");
+    }
+    public long nextPosition(Connection c,long exam) throws SQLException {
+        return ((Number)one(c,"SELECT COALESCE(MAX(fixed_order),0)+1 AS position FROM exam_questions WHERE exam_id=?",exam).get("position")).longValue();
     }
     public List<Map<String,Object>> items(Connection c,long exam) throws SQLException {
         return rows(c,"SELECT x.id,v.question_id,x.question_version_id,x.fixed_order,x.points,v.content,v.version_no FROM exam_questions x JOIN question_versions v ON v.id=x.question_version_id WHERE x.exam_id=? ORDER BY x.fixed_order",exam);

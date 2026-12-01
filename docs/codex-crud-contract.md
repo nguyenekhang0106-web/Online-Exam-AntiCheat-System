@@ -60,4 +60,4 @@ Mỗi dòng mô tả thao tác nghiệp vụ được phép. “Phụ trách” 
 
 Form tạo và sửa câu hỏi nháp cho chọn một ảnh PNG/JPEG và một đoạn MP3/WAV, mỗi tệp tối đa 5 MiB. Form gửi multipart khi có tệp. Server nhận diện loại theo chữ ký tệp và tạo khóa lưu riêng dưới catalina.base/private/question-media. Khi sửa nháp, bỏ trống ô tệp sẽ giữ tệp của phiên bản trước; chọn tệp mới thay riêng loại đó trong phiên bản mới.
 
-Metadata dùng question_attachments hiện có. Câu hỏi hợp lệ có tệp kiểu này được đưa vào đề. Giảng viên sở hữu câu hỏi xem ở trang chi tiết. Sinh viên tải qua endpoint kiểm tra phiên, quyền dự thi, hạn và tệp thuộc phiên bản được giao. Trình phát âm thanh hỗ trợ HTTP Range. Cần sao lưu thư mục media cùng database khi chuyển Tomcat.
+Metadata dùng question_attachments hiện có. Câu hỏi hợp lệ có tệp kiểu này được đưa vào đề. Giảng viên sở hữu câu hỏi xem ở trang chi tiết. Sinh viên tải qua endpoint kiểm tra phiên, quyền dự thi, hạn và tệp thuộc phiên bản được giao. Trình phát âm thanh hỗ trợ HTTP Range. [Kho LOCAL/S3, sao lưu và hướng dẫn EC2](question-media-storage.md)

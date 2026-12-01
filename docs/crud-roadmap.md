@@ -37,3 +37,5 @@ Giai đoạn 1 chuẩn bị DataSource từ cấu hình ngoài WAR, Filter phiê
 7D.5B bổ sung tab xem tối đa bốn camera theo yêu cầu. 7D.5C kiểm thử thời gian phát liên tục, tải, quyền và vòng đời trên bản WAR cô lập. Nghiệm thu camera vật lý và WAN/TURN thực tế chuyển sang 7G. [Contract và checklist nghiệm thu](webrtc-live-contract.md)
 
 Trước 7G.1, luồng tài khoản bổ sung đăng ký sinh viên, xác thực email, hàng đợi ADMIN duyệt và khôi phục mật khẩu. V12 là thay đổi schema độc lập đã được phê duyệt, dùng lại users, quyền, ghi danh học vụ và token reset hiện có. [Contract và cách bật SMTP](account-registration-contract.md)
+
+Ảnh và âm thanh câu hỏi trước 7G.1 hỗ trợ ghi LOCAL hoặc S3 riêng tư. Question version, đề và lượt thi tiếp tục dùng khóa lưu trữ từ schema hiện tại. [Contract và cấu hình EC2](question-media-storage.md)

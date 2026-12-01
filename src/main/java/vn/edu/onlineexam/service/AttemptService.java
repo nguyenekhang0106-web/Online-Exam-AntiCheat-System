@@ -135,7 +135,9 @@ public final class AttemptService {
             var now=dao.now(c);
             if(!"IN_PROGRESS".equals(row.get("status")) || expired(row,now))throw new SecurityException();
             entitled(c,row,a.actor().id(),now,false);
-            return dao.questionMedia(c,attempt,attachment);
+            var media = dao.questionMedia(c,attempt,attachment);
+            media.put("media_deadline", ((LocalDateTime) row.get("deadline_at")).toInstant(java.time.ZoneOffset.UTC));
+            return media;
         });
     }
     public static final class ForcedSubmission extends IllegalStateException {

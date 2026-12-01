@@ -79,3 +79,11 @@ Khi công bố metadata, upload khóa hàng sự kiện rồi xác nhận JPEG v
 ## 7D.5A · Xem camera theo yêu cầu
 
 Sau khi công bố đề, quyền xem trực tiếp lấy từ snapshot webcam. Trang làm bài tái sử dụng video track của preview; khi có giảng viên hợp lệ yêu cầu xem, trình duyệt chỉ gửi clone của track này. Luồng AI và hạn mức ảnh 7D.3 tiếp tục độc lập. [Contract WebRTC](webrtc-live-contract.md)
+
+## Preview nổi trên trang làm bài
+
+Với đề OPTIONAL hoặc REQUIRED, cùng phần tử video và trạng thái hiển thị trong panel cố định: mặc định đặt ở góc dưới bên trái cùng cột với Question Navigator trên desktop và góc dưới bên phải dạng gọn trên màn hình hẹp. Kéo tiêu đề bằng chuột hoặc cảm ứng để đổi vị trí ngang và neo ở mép trên hoặc dưới. Panel không làm giảm chiều cao vùng cuộn chính `100dvh`; khoảng đệm tránh chồng lấp chỉ áp dụng cho danh sách câu hỏi khi panel giao nhau theo chiều ngang với cột câu hỏi, và giới hạn chiều cao `.q-nav` của sidebar khi panel nằm cùng cột trái. Warning Popup dùng lớp modal cao hơn. Thu gọn chỉ ẩn hình ảnh về mặt trình bày, vẫn giữ camera, AI và kết nối xem trực tiếp đang hoạt động. Trạng thái camera và tín hiệu AI hiển thị dạng chip gọn; tín hiệu nhận diện không phải cảnh báo chính thức. Đề REQUIRED giữ nút thử lại khi gặp sự cố và không hiện nút tắt camera trong lượt thi. Preflight giữ giao diện kiểm tra camera riêng. Đề OFF không render panel.
+
+Camera, AI và chỉ báo giảng viên quan sát hiển thị trong panel webcam. [Contract trang thi và cảnh báo](anti-cheat-configuration.md#focus-mode-và-cảnh-báo-trong-trang-thi)
+
+Preview phân biệt chờ trình duyệt cấp quyền với đã có quyền nhưng đang chờ khung hình. Một yêu cầu quyền đang chờ chỉ hiện hướng dẫn thêm. Sau khi có track, tối đa 10 giây để nhận khung hình đầu tiên. Chỉ báo sẵn sàng yêu cầu track còn sống và video có kích thước đã giải mã. Hết hạn chờ khung hình giải phóng track và trạng thái chờ quyền, rồi bật lại nút thử. Thu gọn và đổi vị trí giữ nguyên luồng camera.

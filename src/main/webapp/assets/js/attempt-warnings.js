@@ -83,9 +83,10 @@
             if (stopped) return;
             const count=response.headers.get('X-Warning-Count'), limit=response.headers.get('X-Warning-Limit');
             const penalty=response.headers.get('X-Warning-Penalty');
-            if(count!==null)document.querySelector('#warning-count').textContent='Cảnh báo đã ghi nhận: '+count+(limit?' / '+limit:'');
+            if(count!==null)document.querySelector('#warning-count').textContent='Cảnh báo: '+count+(limit?' / '+limit:'');
             else if(response.headers.get('X-Warning-Availability')==='LEGACY_INACTIVE')
-                document.querySelector('#warning-count').textContent='Lượt này ghi nhận tín hiệu giám sát. Cảnh báo chính thức chưa được kích hoạt cho lượt theo chính sách cũ.';
+                document.querySelector('#warning-count').textContent='Cảnh báo: chính sách cũ';
+                document.querySelector('#warning-count').title='Lượt này ghi nhận tín hiệu giám sát. Cảnh báo chính thức chưa được kích hoạt cho lượt theo chính sách cũ.';
             if (response.headers.get('X-Attempt-State') === 'FORCED_SUBMITTED') {
                 window.dispatchEvent(new Event('attempt:terminal'));
                 location.reload();

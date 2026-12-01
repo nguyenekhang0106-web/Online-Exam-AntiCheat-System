@@ -126,6 +126,28 @@ class VerifyQuestionCatalog {
         check(copyForm.statusCode()==200 && copyForm.body().contains("Revised") && copyForm.body().contains("value=\"T3\""),"published copy prefills options and topic");
         long copied=save(teacher,questions+"/new",multi.replace("&topic="+topic,"&topicCode=T3"));
         check(copied!=second && teacher.send(questions+"/detail?id="+copied,null).body().contains("DRAFT"),"independent draft");
+        String saveKey=UUID.randomUUID().toString(), receipt=questions+"/save-result?saveKey="+saveKey;
+        check(teacher.send(receipt,null).statusCode()==404,"uncommitted save has no receipt");
+        long questionCount=count(factory,"questions"), versionCount=count(factory,"question_versions");
+        long saved;
+        try(var pool=Executors.newFixedThreadPool(2)){
+            var barrier=new CyclicBarrier(2);
+            Callable<Long> attempt=()->{
+                barrier.await();
+                return save(teacher,questions+"/new",multi+"&saveKey="+saveKey);
+            };
+            var first=pool.submit(attempt);
+            var same=pool.submit(attempt);
+            saved=first.get(25,TimeUnit.SECONDS);
+            check(same.get(25,TimeUnit.SECONDS)==saved,"concurrent create replay returns original question");
+        }
+        var outcome=teacher.send(receipt,null);
+        check(outcome.statusCode()==204 && outcome.body().isEmpty()
+                && outcome.headers().firstValue("X-CRUD-Location").orElse("").endsWith("/detail?id="+saved),"durable save receipt");
+        check(count(factory,"questions")==questionCount+1 && count(factory,"question_versions")==versionCount+1,"exactly one question version on retry");
+        check(service.questionSaveReceipt(new Access(other,"TEACHER",otherRef),saveKey).isEmpty()
+                && student.send(receipt,null).statusCode()==403,"save receipt restricted to author");
+        System.out.println("PASS concurrent question save replay and scoped receipt");
         var refused=teacher.send(questions+"/archive",csrf+"&id="+question+"&stamp="+stamp(teacher,questions,question));
         check(refused.statusCode()==409 && refused.body().contains("Tạo bản nháp để chỉnh sửa") && !refused.body().contains("/questions/archive\""),"referenced archive renders detail");
         save(teacher,questions+"/archive",csrf+"&id="+second+"&stamp="+stamp(teacher,questions,second));

@@ -1062,3 +1062,79 @@ Launcher cũ chỉ chuyển đường dẫn `.env` cho JDBC, còn tính năng t�
 `online_exam_dev` đã có V12. Backup `.local/backups/dev-v12-20261130-224916/online_exam_dev.sql` có SHA-256 lưu cạnh dump. Phục hồi thử trên MySQL scratch khớp số dòng của cả 40 bảng và định nghĩa ba bảng V12 khớp DDL trong repo. Không áp lại migration và không chạy seed. Số dòng DEV sau restart và smoke test vẫn khớp baseline backup.
 
 Tomcat local cổng 18080 đã triển khai WAR mới. Login có hai liên kết đúng vị trí và nút mắt có nhãn trợ năng. GET login, register và forgot-password trả 200. POST gửi OTP với placeholder Gmail trả 503 kèm thông báo cấu hình, trước khi ghi hồ sơ hay OTP. Kiểm tra Edge 390/1280 trên DEV có ảnh ở `target/screenshots-account-local-dev`. GET route ADMIN khi chưa đăng nhập chuyển về login. Luồng ADMIN đã đăng nhập PASS trên fixture dùng cùng WAR (`target/account-v12-local-regression-final.log`). Nghiệm thu trực tiếp phía ADMIN đã đăng nhập trên DEV và gửi Gmail thật ở trạng thái NOT RUN.
+
+## Question Media · LOCAL và Amazon S3 trước 7G.1
+
+`QuestionMedia` chọn backend ghi theo cấu hình và đọc theo namespace của khóa. `QuestionMediaS3` dùng AWS SDK 2.x, DefaultCredentialsProvider, SSE-S3 và Presigned GET. `QuestionBankService` kiểm tra quyền và stamp trước/sau khi upload. Upload diễn ra ngoài JDBC. Khi ghi thất bại, khóa mới chỉ được xóa sau khi xác nhận không có tham chiếu. Với commit không chắc chắn, giữ object để đối soát. `QuestionMediaResponse` cấp chữ ký từ endpoint có phân quyền; `question-media.js` dùng lại endpoint này để gia hạn nguồn phát. V3 đủ cột metadata nên không cần V13. [Contract lưu trữ và deploy EC2](question-media-storage.md)
+
+Build sạch thành công trong `target/question-media-war-aa75c9ae`, WAR SHA-256 `E405C97FF3CD379B4F366142F1EF69B03AFA5363F03C06DEC61854D9F2D9B820`. `verify-enforcement.ps1` nhận thư mục WAR và chạy trên MySQL scratch cổng 13367, Tomcat cổng 18085. Runner lượt thi thêm `SocketPublisherFixture` vào bản sao triển khai. Đối chiếu SHA-256 từng entry xác nhận toàn bộ nội dung của WAR gốc khớp bản sao. Hồ sơ Edge dùng dữ liệu fixture.
+
+| Nghiệm thu | Kết quả và bằng chứng |
+|---|---|
+| S3 thật và đọc LOCAL cũ | PASS. Upload PNG/WAV vào prefix fixture riêng. Kiểm tra metadata, xem trước, giữ khóa khi sửa nháp, phiên bản gắn với đề/lượt, quyền sinh viên và từ chối khi lượt đã nộp. Edge 390/1280 px giải mã media. Range trả 206, URL ký hết hạn bị S3 từ chối, endpoint cấp URL mới và giữ vị trí tua. Runner đã xóa đúng hai object của lần chạy. `target/question-media-s3-verified.log`. |
+| LOCAL và rollback | PASS. PNG/WAV, xem trước và lượt thi trong Edge 390/1280 px. Từ chối ảnh sai chữ ký. Trigger lỗi ghi metadata làm rollback phiên bản và metadata, sau đó hai file do request tạo được dọn. `target/question-media-local.log`. |
+| Lỗi cấu hình S3 | PASS. Thiếu bucket trả 503 có hướng dẫn thử lại, không lưu phiên bản/metadata và không chuyển sang LOCAL. `target/question-media-unavailable.log`. |
+| Ngân hàng câu hỏi và đề thi | PASS. Ownership, question version, giữ lịch sử có tham chiếu, đề công bố, lịch thi UTC và cập nhật đồng thời. `target/question-media-catalog.log`, `target/question-media-exams.log`. |
+| Bộ lượt thi đầy đủ | PASS. Phiên độc lập, lưu/thử lại, heartbeat, quyền, hết giờ, chấm điểm, rollback, WebSocket Dashboard và giữ kết quả sau restart. Năm trang lượt thi đạt kiểm tra bố cục Edge ở 390/1280 px. `target/question-media-attempts.log`. |
+| Môi trường vận hành | NOT RUN. IAM Role trên EC2 thật, DEV, thiết bị vật lý, gián đoạn mạng S3 và mất xác nhận commit; JPEG/MP3 chưa được đưa qua luồng browser fixture. |
+
+Ảnh trang thi thu trong `target/screenshots-question-media`. Giữ nguyên `.env`, schema V1–V12, dữ liệu DEV và các phần lưu Evidence, WebRTC, Avatar, Account Lifecycle. Dừng trước 7G.1.
+
+## Exam UI · Preview webcam nổi
+
+Trang làm bài giữ nguyên video nguồn trong panel cố định, mặc định ở góc dưới phải. Kéo bằng chuột hoặc cảm ứng, thả để neo mép trên/dưới. Vùng cuộn dành riêng chỗ cho panel. Thu gọn giữ trạng thái và các khung hình cho AI. Đề REQUIRED chỉ có nút thử lại, không hiện nút tắt trong lượt. Preflight giữ chức năng kiểm tra camera riêng. [Contract webcam](webcam-proctoring-contract.md)
+
+Ảnh Edge 390/1280 px từ WAR trước và sau sửa nằm trong `target/screenshots-webcam-floating`. Build sạch ở `target/floating-webcam-final-build.log`. WAR kiểm thử và WAR triển khai DEV cổng 18080 có 427 entry trùng nội dung. Kiểm thử dùng camera giả lập và DB cô lập. Camera vật lý, cảm ứng trên thiết bị thật và production WAN/TURN ở trạng thái NOT RUN.
+
+Edge PASS cuộn, kéo chuột/cảm ứng giả lập, thu gọn/mở rộng, fullscreen và lớp modal của Warning Popup. MediaPipe vẫn nhận khung hình khi thu gọn. Kiểm tra autosave, heartbeat, JPEG Evidence qua restart và giải phóng camera/Worker khi hết giờ, buộc nộp và logout PASS trong `target/floating-webcam-device-verified.log`. Live Camera qua loopback HTTPS/WSS xác nhận chỉ báo vẫn hiện, số peer và số lần xin camera giữ nguyên khi thu gọn trong `target/floating-webcam-live-verified.log`.
+
+### Header ghim và lưới câu hỏi
+
+Header hiển thị tên đề, đồng hồ hiện có, tiến độ, trạng thái kết nối và fullscreen, cảnh báo từ server cùng nút nộp. Lưới ghim bên trái ở desktop và mở khi cần trên màn hình hẹp. Trang lấy chiều cao header làm offset khi đi tới câu. Chỉ lựa chọn hiện tại đã được server xác nhận mới có trạng thái đã lưu. Bản nháp khôi phục vẫn chờ xác nhận. Thông tin giám sát chuyển sang phần thu gọn, còn sự kiện và cảnh báo tiếp tục theo policy hiện có. Panel webcam giữ nguồn hình và vùng tránh chồng lấp. [Contract Focus Mode](anti-cheat-configuration.md#focus-mode-và-cảnh-báo-trong-trang-thi)
+
+Ảnh Edge trước và sau ở `target/screenshots-exam-compact`. 7D.4 giữ PARTIAL, chưa triển khai 7G.1.
+
+Build sạch PASS trong `target/exam-compact-delivery-build.log`. Edge trên MySQL/Tomcat cô lập PASS ở 390/768/1280 px với đề 1 và 100 câu, gồm cuộn, chọn câu cuối, lưu lỗi, khôi phục bản nháp, thử lưu lại, giữ đáp án sau reload và heartbeat nối lại. Nộp bài thường thành công và thao tác lưới không sinh sự kiện chuyển tab, mất focus hoặc thoát fullscreen. `target/exam-compact-delivery-compact.log`.
+
+Hồi quy cùng WAR PASS cho fullscreen, Warning Popup, hết giờ, buộc nộp/chấm điểm, ảnh và âm thanh LOCAL, camera giả lập, MediaPipe, Evidence và Live Camera qua HTTPS/WSS loopback. Log trong `target/exam-compact-delivery-{focus,media,webcam,live}.log`. S3 thật, camera vật lý và TURN production ở trạng thái NOT RUN trong lượt UI này.
+
+Kiểm tra chỉ đọc ngay trước restart phát hiện 0 lượt thi còn hiệu lực. DEV cổng 18080 phục vụ WAR có đủ 428 entry trùng bản nghiệm thu và trả HTTP 200. `target/exam-compact-dev-verification.log`.
+
+### Kiểm tra runtime và phiên bản asset trên Edge
+
+Trước sửa, HTTP ở DEV trả CSS/JS đúng MIME và nội dung trùng WAR, không có thư mục bung WAR cạnh deployment. Tệp tĩnh dùng URL không có revision và phản hồi có `Last-Modified`. Tái hiện có kiểm soát bằng cách phục vụ CSS/JS trước lần cải tiến tại các URL cũ cho JSP mới. Edge cho thấy webcam và navigator là `static`, header ra khỏi viewport sau cuộn, chú thích không có flex và banner cũ quay lại. Bằng chứng trong `target/exam-runtime-dev-before-assets.log` và `target/exam-runtime-baseline.log`. Cache của phiên Edge người dùng chưa được quan sát trực tiếp.
+
+`ExamAssets` tạo revision theo nội dung CSS/JS (`?v=084d2e569f6372ca772a0887`) và các JSP dùng URL theo context. Webcam truyền revision tới Face Monitor và Worker. CSS lưới bỏ chiều rộng tối thiểu kế thừa gây thanh cuộn ngang trong panel (`gridOverflow = 0`). Webcam phân biệt chờ quyền với chờ khung hình; timeout 10 giây kết thúc trạng thái chờ quyền, giải phóng track và cho thử lại. [Contract trang thi](anti-cheat-configuration.md) · [Contract webcam](webcam-proctoring-contract.md)
+
+Build sạch trong `target/exam-runtime-delivery-build.log` tạo `target/exam-runtime-delivery-war/online-exam.war` (SHA-256 `447078D58DFFE3ACF134BE33B6383B3CFED48A707573417B5EBE6942067BC196`, 392 entry). Đối chiếu trước/sau tại 390 và 1280 px (đầu trang và sau cuộn) nằm trong `target/screenshots-exam-runtime`.
+
+| Hạng mục nghiệm thu | Kết quả và bằng chứng |
+|---|---|
+| Edge headless & headful (390/768/1280 px, cache cũ, reload, logout/login) | PASS. Tài liệu HTML trả `Cache-Control: no-store` và `Content-Security-Policy: frame-ancestors 'self'`; toàn bộ CSS/JS/Worker trang thi tải với `?v=084d2e569f6372ca772a0887` đúng MIME `text/css`, `text/javascript`. Computed styles đạt `header: sticky`, `nav: sticky`, `camera: fixed`, `keyDisplay: flex`, `gridOverflow: 0` cả đầu trang và sau cuộn. Cache trình duyệt chứa tệp cũ (`max-age=3600`) bị bỏ qua khi tải URL có revision. `target/exam-runtime-delivery-runtime.log`, `target/exam-runtime-headful.log`. |
+| Hồi quy Compact UI, Focus Mode, nộp bài và chấm điểm | PASS. Đề 1 và 100 câu ở 390/768/1280 px, trạng thái lưu/lỗi/khôi phục bản nháp, heartbeat nối lại, cửa sổ thi có tên, fullscreen qua POST/reload, Warning Popup không chồng lấp webcam, hết giờ, buộc nộp và nộp thường, giờ UTC+7. `target/exam-runtime-delivery-compact.log`, `target/exam-runtime-delivery-focus.log`. |
+| Question Media LOCAL và Amazon S3 trên UI mới | PASS. Giải mã ảnh PNG và âm thanh WAV từ LOCAL và S3 thật (`QUESTION_MEDIA_STORAGE=S3`, bucket fixture `dut-online-exam-media`), HTTP `206` Range, gia hạn Presigned URL giữ vị trí tua, chặn truy cập sau khi nộp bài và tự dọn đúng 2 object fixture của lần chạy. Ảnh 390/1280 px cập nhật trong `target/screenshots-question-media`, log `target/exam-runtime-delivery-media.log`, `target/exam-runtime-delivery-s3.log`. |
+| Camera giả lập, MediaPipe AI, Evidence và WebRTC Live Camera | PASS. Xin quyền chờ, từ chối, hết hạn khung hình và thử lại giải mã `640×480`; MediaPipe Worker chạy cùng revision; ảnh JPEG Evidence giữ qua restart Tomcat; giải phóng camera/Worker khi hết giờ, buộc nộp và logout; 7D.5A/7D.5B xem đồng thời 4 luồng và thu gọn panel vẫn giữ stream/chỉ báo/peer. `target/exam-runtime-delivery-webcam.log`, `target/exam-runtime-delivery-live.log`. |
+| Triển khai DEV cổng 18080 và kiểm tra cache cũ | PASS. Kiểm tra chỉ đọc trên `online_exam_dev` xác nhận `0` lượt thi `IN_PROGRESS` trước khi restart. `scripts/run-local.ps1` (khớp VS Code Task `Ctrl+Shift+B`) triển khai `.local/tomcat-vscode/webapps/online-exam.war` (SHA-256 `5D2075CAE480F07104DE08BC448BAD99D384218E0DF521DBA6E2A650F9E441E8`, 392/392 entry khớp tuyệt đối WAR nghiệm thu, không bung thư mục). Toàn bộ 14 asset `?v=084d2e569f6372ca772a0887` trả HTTP 200 khớp byte với workspace; Edge có cache cũ tải từ `http://127.0.0.1:18080` đạt đầy đủ computed styles. `target/exam-runtime-dev-http.log`, `target/exam-runtime-dev-after-assets.log`. |
+| Phần cứng và môi trường ngoài phạm vi | NOT RUN. Camera vật lý thật (7D.4 giữ `PARTIAL`), cảm ứng trên thiết bị di động thật và mạng WAN/HTTPS/TURN production. |
+
+7D.4 giữ nguyên `PARTIAL`. Dừng trước 7G.1.
+
+### Xác nhận kết quả lưu câu hỏi trên DEV
+
+Edge tái hiện lỗi trên cổng 18080. POST multipart JPEG với `X-Partial-Update: crud-form` bị hủy (`net::ERR_ABORTED`). Ảnh giao diện cảnh báo được ghi lúc 13:19:17.209, thời điểm tạo phiên bản fixture trong giao dịch ghi là 13:19:24.563 (UTC+7). Các POST được nhận trong thời hạn vẫn trả HTTP 204 và `X-CRUD-Location`. Cùng WAR sau sửa, giữ phản hồi 204 tại Edge DevTools tái tạo `TimeoutError` sau 30.003 giây. Trình duyệt tra cứu kết quả bằng GET, nhận 204, mở trang chi tiết và hiện thông báo thành công.
+
+Form gắn mã lần lưu và ghi mã trong audit sẵn có. Kiểm tra lại bằng GET và chặn replay trong transaction. Không phát lại POST tự động. Trường hợp commit chưa xác định tiếp tục giữ object để đối soát. Validation và rollback đã xác định giữ form và trả lỗi. [Contract và trạng thái HTTP](question-media-storage.md)
+
+Build qua launcher và triển khai DEV cổng 18080 PASS. Edge trên DEV PASS cho tạo không media, JPEG, WAV, PNG + WAV, thay ảnh bản nháp giữ phiên bản cũ, lỗi validation giữ form, double-click, lỗi mạng sau commit và timeout 30 giây. Hai POST cùng mã trả đúng bản ghi cũ. JDBC fault injection nối DB DEV và S3 thật PASS cho rollback metadata và mất phản hồi COMMIT khi đối chiếu receipt, số bản ghi và object. Hồi quy catalog và UX.2–UX.5 chạy MySQL cô lập. Bằng chứng trong `target/question-save-*.log`, ảnh thành công `target/question-save-after-combined.png` và `target/question-save-after-timeout.png`. Fixture có tài khoản/ngân hàng riêng. Chỉ dọn hàng và object thuộc các fixture đó. Giữ nguyên câu hỏi #28, attachment #1, schema, `.env` và TTL cấp URL ký.
+
+### Exam UI · Full Viewport Layout & Visual Polish
+
+Khảo sát số đo baseline (`target/exam-viewport-before.log`) chỉ ra ba nguyên nhân khiến giao diện thi hẹp và cắt sớm vùng cuộn: `.exam-focus .page-content` giới hạn `max-width: 1120px` để trống 800 px ngang ở màn 1920 px; `.page-content:has(.exam-camera)` đặt `margin-bottom: var(--camera-space)` làm chiều cao vùng cuộn chính giảm còn 569/900 px ở 1280×900 và 749/1080 px ở 1920×1080; cột điều hướng 161 px thiếu thanh tiến độ và camera nổi mặc định góc dưới phải.
+
+Bản cải tiến giữ nguyên toàn bộ nghiệp vụ thi, Anti-Cheat, AI, Evidence và WebRTC, chỉ tinh chỉnh lớp giao diện:
+- **Full Viewport Single-Scroll (`100dvh`):** bỏ `max-width` nhỏ và `margin-bottom` trên `main.page-content:has([data-exam-header])`, đạt `clientHeight = innerHeight` (844 px ở 390×844, 900 px ở 768/1280×900, 1080 px ở 1920×1080), một thanh cuộn chính sát mép phải cửa sổ.
+- **Sticky Header & Popover giám sát:** ghim sát đỉnh (`top: 0`), phân nhóm rõ tiêu đề/tiến độ, trạng thái kết nối có chấm màu, số cảnh báo, nút toàn màn hình, popover thông tin giám sát thu gọn, đồng hồ đếm ngược và nút nộp bài luôn hiển thị.
+- **Question Navigator (228–256 px trên desktop):** hiển thị tiêu đề, phần trăm và thanh tiến độ lưu bài, lưới 5 cột kích thước đồng nhất, giới hạn chiều cao cuộn riêng cho `.q-nav` với đề 100 câu (`clientHeight = 370 px / scrollHeight = 808 px` ở 1280×900), chú thích 4 trạng thái tách rời không dính chữ và giữ trạng thái câu đang xem độc lập với trạng thái lưu.
+- **Floating Webcam & Thẻ câu hỏi:** mặc định đặt ở góc dưới bên trái cùng cột sidebar trên desktop (`overlapsQuestions = false`, `overlapsNav = false`) và góc dưới phải dạng gọn trên mobile; chỉ thêm đệm cuộn cho `.exam-questions` khi panel giao nhau ngang với cột câu hỏi. Trạng thái Camera/AI rút gọn thành chip; chân thẻ câu hỏi thu gọn trạng thái autosave và làm nổi nút thử lại khi `pending`/`failed`.
+
+Build sạch trong `target/exam-viewport-build.log` tạo `target/exam-viewport-war/online-exam.war` (SHA-256 `FA6455EDB51D309C91D1377C005873F2FDCEB8510E256985C9EC2573EDEDD149`, 392 entry, revision `?v=f80dc640d829b87ef8d74b76`). Ảnh đối chiếu trước/sau tại 390, 768, 1280, 1920 px và đề 100 câu lưu trong `target/screenshots-exam-viewport`. Toàn bộ 8 bộ kiểm thử tự động (`target/exam-viewport-suite-{viewport,runtime,compact,focus,media-local,media-s3,webcam,live}.log`) đều PASS. Kiểm tra chỉ đọc `online_exam_dev` xác nhận `0` lượt `IN_PROGRESS` trước khi triển khai `.local/tomcat-vscode/webapps/online-exam.war` (SHA-256 `ABAA6925168C574DB6F71418828C9F9339D65F32BC9C597DC867B98D4D36800C`, 392/392 entry khớp tuyệt đối) lên cổng `18080`; kiểm tra HTTP 14 asset mới và trình duyệt có cache cũ trên `18080` đều PASS (`target/exam-viewport-dev-http.log`, `target/exam-viewport-dev-replay.log`). Camera vật lý, thiết bị di động thật và WAN/TURN production ở trạng thái `NOT RUN`; 7D.4 giữ nguyên `PARTIAL`; dừng trước 7G.1.

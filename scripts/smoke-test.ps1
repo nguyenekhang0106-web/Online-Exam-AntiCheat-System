@@ -1,6 +1,7 @@
 ﻿param(
     [Parameter(Mandatory = $true)][string]$TomcatHome,
     [int]$Port = 18080,
+    [string]$ArtifactDirectory,
     [switch]$AuthMysql,
     [switch]$RoleMysql,
     [switch]$SubjectMysql,
@@ -18,7 +19,11 @@ $ErrorActionPreference = 'Stop'
 if ($ExamMysql) { $CatalogMysql = $true }
 $root = Split-Path $PSScriptRoot -Parent
 $base = Join-Path $root 'target/tomcat-smoke'
-$war = Join-Path $root 'target/online-exam.war'
+if (!$ArtifactDirectory) { $ArtifactDirectory = Join-Path $root 'target' }
+$artifact = (Resolve-Path -LiteralPath $ArtifactDirectory).Path
+$war = Join-Path $artifact 'online-exam.war'
+$warClasses = Join-Path $artifact 'online-exam/WEB-INF/classes'
+$warLib = Join-Path $artifact 'online-exam/WEB-INF/lib'
 if (!(Test-Path $war)) { throw 'Build WAR first: .\mvnw.cmd clean verify' }
 if (!$env:JAVA_HOME) { throw 'Set JAVA_HOME to a JDK 21+ directory first.' }
 if (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue) {
@@ -61,13 +66,13 @@ if ($AttemptMysql -and $env:DB_URL -match '^jdbc:mysql://127\.0\.0\.1:13367/role
     $fixture=Join-Path $base 'fixture'
     $classes=Join-Path $fixture 'WEB-INF/classes'
     New-Item -ItemType Directory -Force $classes | Out-Null
-    & "$env:JAVA_HOME/bin/javac.exe" -cp "$TomcatHome/lib/*;$root/target/classes" -d $classes "$root/scripts/SocketPublisherFixture.java"
+    & "$env:JAVA_HOME/bin/javac.exe" -cp "$TomcatHome/lib/*;$warClasses" -d $classes "$root/scripts/SocketPublisherFixture.java"
     if($LASTEXITCODE){throw 'Cannot compile socket fixture'}
     & "$env:JAVA_HOME/bin/jar.exe" uf "$base/webapps/online-exam.war" -C $fixture WEB-INF
     if($LASTEXITCODE){throw 'Cannot package scratch socket fixture'}
 }
 $classpath = (Join-Path $TomcatHome 'bin/bootstrap.jar') + ';' + (Join-Path $TomcatHome 'bin/tomcat-juli.jar')
-$classpath += ";$root/target/online-exam/WEB-INF/lib/*"
+$classpath += ";$warLib/*"
 $javaArgs = @('-Djdbc.drivers=com.mysql.cj.jdbc.Driver', "-Dcatalina.home=`"$TomcatHome`"", "-Dcatalina.base=`"$base`"",
     "-Djava.io.tmpdir=`"$base/temp`"", '-cp', "`"$classpath`"", 'org.apache.catalina.startup.Bootstrap', 'start')
 $process = Start-Process -FilePath (Join-Path $env:JAVA_HOME 'bin/java.exe') -ArgumentList $javaArgs `
@@ -123,7 +128,7 @@ try {
     if ($AttemptMysql -or $RoleMysql -or $SubjectMysql -or $OfferingMysql -or $EnrollmentMysql -or $ClassMysql -or $CatalogMysql) {
         $classes = Join-Path $root 'target/role-check'
         New-Item -ItemType Directory -Force $classes | Out-Null
-        $cp = "$root/target/classes;$root/target/online-exam/WEB-INF/lib/*;$classes"
+        $cp = "$warClasses;$warLib/*;$classes"
         & "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 -cp $cp -d $classes "$root/scripts/VerifyRoles.java" "$root/scripts/AcceptAuth.java" "$root/scripts/VerifySubjects.java" "$root/scripts/VerifyOfferings.java" "$root/scripts/VerifyEnrollments.java" "$root/scripts/VerifyClasses.java" "$root/scripts/VerifyQuestionCatalog.java" "$root/scripts/VerifyExams.java" "$root/scripts/VerifyAttempts.java" "$root/scripts/VerifyDashboardSocket.java" "$root/scripts/VerifyNestedCommit.java"
         if ($LASTEXITCODE) { throw 'Role test compilation failed' }
         $suite = if ($SubjectMysql -or $OfferingMysql -or $EnrollmentMysql -or $ClassMysql -or $CatalogMysql) { 'VerifySubjects' } else { 'VerifyRoles' }
@@ -138,13 +143,20 @@ try {
             if ($VerifyRestart) { $options += 'restart' }
         }
         $env:WS_FIXTURE_TOMCAT_PID=$process.Id.ToString()
-        & "$env:JAVA_HOME/bin/java.exe" -cp $cp $suite @options
-        if ($LASTEXITCODE) { throw 'Role acceptance failed' }
+        # Java's logger writes routine diagnostics to stderr. Windows PowerShell
+        # must use the suite's exit code, rather than treating those lines as failures.
+        $previousErrorAction = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            & "$env:JAVA_HOME/bin/java.exe" -cp $cp $suite @options 2>&1 | ForEach-Object { $_.ToString() }
+            $suiteExit = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $previousErrorAction }
+        if ($suiteExit) { throw 'Role acceptance failed' }
     }
     if ($AuthMysql) {
         $options = @("$Port")
         if ($InteractivePasswords) { $options += 'interactive' }
-        & "$env:JAVA_HOME/bin/java.exe" -cp "$root/target/classes;$root/target/online-exam/WEB-INF/lib/*" "$root/scripts/AcceptAuth.java" @options
+        & "$env:JAVA_HOME/bin/java.exe" -cp "$warClasses;$warLib/*" "$root/scripts/AcceptAuth.java" @options
         if ($LASTEXITCODE) { throw 'Auth acceptance failed' }
     }
 } finally {

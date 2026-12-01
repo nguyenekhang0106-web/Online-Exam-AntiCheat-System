@@ -131,7 +131,7 @@ try {
                     window.Worker = class extends NativeWorker {
                         constructor(...args) {
                             super(...args);
-                            if (String(args[0]).endsWith("/face-worker.js"))
+                            if (new URL(args[0],location.href).pathname.endsWith("/face-worker.js"))
                                 this.addEventListener("message",({data})=>{if(data.type==="count")window.__aiResults++;});
                         }
                     };

@@ -5,7 +5,13 @@ export function attachWebcam(panel) {
     const stop = panel.querySelector("[data-camera-stop]");
     const notice = panel.querySelector("[role=status]");
     const confirmation = document.querySelector("input[name=cameraReady]");
-    let stream, generation = 0;
+    let stream, generation = 0, permissionToken;
+
+    function finishPermission(token) {
+        if (permissionToken !== token) return;
+        permissionToken = undefined;
+        panel.dispatchEvent(new Event("webcam:permission-end"));
+    }
 
     function ready(value) {
         if (confirmation) {
@@ -14,13 +20,16 @@ export function attachWebcam(panel) {
         }
     }
     function release(message) {
+        if (permissionToken !== undefined) finishPermission(permissionToken);
         generation++;
         panel.dispatchEvent(new Event("webcam:stopped"));
         ready(false);
         if (stream) for (const track of stream.getTracks()) track.stop();
         stream = null;
         video.srcObject = null;
-        video.hidden = stop.hidden = true;
+        video.hidden = true;
+        if (stop) stop.hidden = true;
+        panel.dataset.cameraState = "interrupted";
         start.disabled = false;
         start.textContent = "Thử lại webcam";
         notice.textContent = message;
@@ -33,8 +42,14 @@ export function attachWebcam(panel) {
         }
         const token = ++generation;
         start.disabled = true;
-        notice.textContent = "Đang chờ quyền và hình ảnh từ camera…";
+        panel.dataset.cameraState = "starting";
+        notice.textContent = "Đang chờ trình duyệt cấp quyền camera…";
+        permissionToken = token;
         panel.dispatchEvent(new Event("webcam:permission-start"));
+        const permissionHint = setTimeout(() => {
+            if (token === generation && !stream)
+                notice.textContent = "Webcam đang chờ cấp quyền. Hãy kiểm tra lời nhắc hoặc quyền Camera cạnh thanh địa chỉ.";
+        }, 5000);
         try {
             const media = await navigator.mediaDevices.getUserMedia({video:true, audio:false});
             if (token !== generation) { media.getTracks().forEach(track=>track.stop()); return; }
@@ -49,33 +64,48 @@ export function attachWebcam(panel) {
             track.addEventListener("mute", interrupted);
             video.srcObject = media;
             video.hidden = false;
-            const limit = setTimeout(interrupted, 10000);
+            notice.textContent = "Đã có quyền camera. Đang chờ khung hình…";
+            let frame, limit;
             try {
-                await video.play();
+                const decoded = video.play().then(() => {
+                    if (token !== generation) return;
+                    return new Promise(resolve => { frame = video.requestVideoFrameCallback(resolve); });
+                });
+                const deadline = new Promise(resolve => { limit = setTimeout(() => resolve(false), 10000); });
+                const received = await Promise.race([decoded.then(() => true),deadline]);
                 if (token !== generation) return;
-                await new Promise(resolve => video.requestVideoFrameCallback(resolve));
-                if (token !== generation) return;
-                if (track.readyState !== "live" || track.muted || !video.videoWidth) { interrupted(); return; }
+                if (!received || track.readyState !== "live" || track.muted || !video.videoWidth || !video.videoHeight) { interrupted(); return; }
                 ready(true);
-                stop.hidden = false;
+                if (stop) stop.hidden = false;
+                panel.dataset.cameraState = "ready";
                 notice.textContent = "Camera sẵn sàng.";
                 panel.dispatchEvent(new Event("webcam:ready"));
                 const status=document.getElementById("face-state");
-                if(status) import("./face-monitor.js").then(({monitorFaces})=>{
+                const monitor = new URL("./face-monitor.js",import.meta.url);
+                monitor.search = new URL(import.meta.url).search;
+                if(status) import(monitor.href).then(({monitorFaces})=>{
                     if(token===generation)monitorFaces(panel,video,status);
                 }).catch(()=>{if(token===generation){status.textContent="AI không khả dụng.";panel.dispatchEvent(new Event("webcam:ai-unavailable"));}});
-            } finally { clearTimeout(limit); }
+            } finally {
+                clearTimeout(limit);
+                if (frame !== undefined) video.cancelVideoFrameCallback?.(frame);
+            }
         } catch (error) {
             if (token !== generation) return;
             const messages = {NotAllowedError:"Bạn chưa cấp quyền camera. Hãy kiểm tra quyền của trang rồi thử lại.",
                 NotFoundError:"Không tìm thấy camera.",NotReadableError:"Camera đang bận hoặc thiết bị không đọc được."};
             release(messages[error.name] || "Không thể kiểm tra hình ảnh từ webcam.");
         } finally {
-            panel.dispatchEvent(new Event("webcam:permission-end"));
+            clearTimeout(permissionHint);
+            finishPermission(token);
         }
     }
     start.addEventListener("click",activate);
-    stop.addEventListener("click",()=>{release("Đã tắt webcam.");panel.dispatchEvent(new Event("webcam:off"));});
+    stop?.addEventListener("click",()=>{
+        release("Đã tắt webcam.");
+        delete panel.dataset.cameraState;
+        panel.dispatchEvent(new Event("webcam:off"));
+    });
     const leave = ()=>release("Đã dừng webcam.");
     for (const name of ["pagehide","attempt:leaving","attempt:contact-ended","attempt:terminal"]) window.addEventListener(name,leave);
     document.querySelector("#timeout")?.addEventListener("submit",leave);

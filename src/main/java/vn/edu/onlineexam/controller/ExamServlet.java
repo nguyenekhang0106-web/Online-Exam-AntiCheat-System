@@ -73,7 +73,8 @@ public final class ExamServlet extends HttpServlet {
                             }
                         }
                         case "add","revise","remove" -> nextStamp=service.item(access,id,stamp,action,number(r,"version"),
-                            action.equals("remove")?0:Integer.parseInt(p(r,"position")),action.equals("remove")?BigDecimal.ZERO:new BigDecimal(p(r,"points")));
+                            action.equals("remove") || p(r,"position").isBlank()?null:Integer.valueOf(p(r,"position")),
+                            action.equals("remove") || p(r,"points").isBlank()?null:new BigDecimal(p(r,"points")));
                         case "assign","reschedule","cancel" -> nextStamp=service.assign(access,id,stamp,action,Scope.valueOf(p(r,"scope")),number(r,"target"),
                             action.equals("cancel")?null:assignmentTime(r,"opens"),action.equals("cancel")?null:assignmentTime(r,"closes"),
                             p(r,"limit").isBlank()?null:Integer.valueOf(p(r,"limit")),"yes".equals(p(r,"confirmOverlap")));
@@ -101,8 +102,8 @@ public final class ExamServlet extends HttpServlet {
                 if(async){
                     if(!"TEACHER".equals(access.role()))throw new SecurityException();
                     String part=p(r,"part");
-                    if(!Set.of("edit","webcam","enforcement","customizePolicy","add","remove","revise","assign","reschedule","cancel").contains(part))throw new IllegalArgumentException();
-                    if(number(r,"expected")!=((Number)detail.exam().get("stamp")).longValue())throw new IllegalStateException();
+                    if(!Set.of("edit","webcam","enforcement","customizePolicy","add","remove","revise","assign","reschedule","cancel","filterQuestions").contains(part))throw new IllegalArgumentException();
+                    if(!part.equals("filterQuestions") && number(r,"expected")!=((Number)detail.exam().get("stamp")).longValue())throw new IllegalStateException();
                     r.setAttribute("part",part);
                     s.setHeader("X-Exam-Fragment",part);
                 }

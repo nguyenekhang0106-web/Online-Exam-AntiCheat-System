@@ -97,9 +97,9 @@
   <div class="card">
     <p><%=h(file.get("original_filename"))%></p>
     <% if(String.valueOf(file.get("media_type")).startsWith("image/")){ %>
-      <img style="max-width:100%;height:auto" alt="Ảnh minh họa câu hỏi" src="<%=url%>">
+      <img data-question-media referrerpolicy="no-referrer" style="max-width:100%;height:auto" alt="Ảnh minh họa câu hỏi" src="<%=url%>">
     <% }else{ %>
-      <audio controls preload="none" aria-label="Âm thanh câu hỏi" src="<%=url%>"></audio>
+      <audio data-question-media controls preload="none" aria-label="Âm thanh câu hỏi" src="<%=url%>"></audio>
     <% } %>
   </div>
 <% } %>
@@ -126,6 +126,7 @@
 
 <%@ include file="../layout/app-shell-end.jspf" %>
 <script src="<%=root%>/assets/js/async-form.js"></script>
+<script src="<%=root%>/assets/js/question-media.js" defer></script>
 </body>
 </html>
 <% } %>

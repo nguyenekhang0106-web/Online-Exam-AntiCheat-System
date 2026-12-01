@@ -7,6 +7,165 @@ import vn.edu.onlineexam.util.ConnectionFactory;
 /** Independent, synthetic fixtures on the dedicated loopback MySQL instance. */
 class VerifyAttempts {
     static final String route="student/attempts";
+    static long mediaCount(java.nio.file.Path directory)throws java.io.IOException {
+        if (!java.nio.file.Files.exists(directory)) return 0;
+        try(var files=java.nio.file.Files.list(directory)){return files.count();}
+    }
+    static long mediaCount(Connection c,String query,Object... args)throws SQLException {
+        try(var q=c.prepareStatement(query)){
+            for(int i=0;i<args.length;i++)q.setObject(i+1,args[i]);
+            try(var rows=q.executeQuery()){rows.next();return rows.getLong(1);}
+        }
+    }
+    static void verifyMediaLimits(AcceptAuth teacher,String token,byte[] png,Connection c,boolean s3)throws Exception {
+        int imageLimit=5*1024*1024,audioLimit=20*1024*1024;
+        var fixture=java.nio.file.Files.createTempFile("question-size-",".media");
+        var image=java.nio.file.Files.createTempFile("question-size-",".png");
+        try {
+            // Insert one ancillary PNG chunk before IEND, with a valid checksum.
+            try(var out=new java.io.DataOutputStream(java.nio.file.Files.newOutputStream(image))){
+                int end=png.length-12;
+                byte[] type={'p','a','D','d'},payload=new byte[8192];
+                var crc=new java.util.zip.CRC32();crc.update(type);
+                out.write(png,0,end);
+                int chunk=imageLimit-png.length-12;
+                out.writeInt(chunk);out.write(type);
+                while(chunk>0){int n=Math.min(chunk,payload.length);out.write(payload,0,n);crc.update(payload,0,n);chunk-=n;}
+                out.writeInt((int)crc.getValue());out.write(png,end,12);
+            }
+            try(var wave=new java.io.RandomAccessFile(fixture.toFile(),"rw")){
+                int samples=audioLimit-44;
+                wave.setLength(audioLimit);
+                wave.write(java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    .put("RIFF".getBytes()).putInt(audioLimit-8).put("WAVEfmt ".getBytes()).putInt(16)
+                    .putShort((short)1).putShort((short)1).putInt(8000).putInt(8000).putShort((short)1)
+                    .putShort((short)8).put("data".getBytes()).putInt(samples).array());
+            }
+            var accepted=postMediaLimits(teacher,token,image,fixture);
+            check(accepted.statusCode()==303,"files exactly 5/20 MiB accepted, HTTP "+accepted.statusCode());
+            long version=mediaCount(c,"SELECT id FROM question_versions WHERE content='Media size limits'");
+            check(mediaCount(c,"SELECT COUNT(*) FROM question_attachments WHERE question_version_id=? AND (size_bytes=? OR size_bytes=?)",version,imageLimit,audioLimit)==2,
+                  "exact sizes persisted");
+            long question=mediaCount(c,"SELECT question_id FROM question_versions WHERE id=?",version);
+            long audio=mediaCount(c,"SELECT id FROM question_attachments WHERE question_version_id=? AND size_bytes=?",version,audioLimit);
+            var range=mediaGet(teacher,"teacher/questions/media?id="+question+"&attachment="+audio,"bytes="+(audioLimit-1)+"-",s3);
+            check(range.statusCode()==206 && range.body().length==1,"last byte of 20 MiB audio");
+            java.nio.file.Files.write(image,new byte[1],java.nio.file.StandardOpenOption.APPEND);
+            var badImage=postMediaLimits(teacher,token,image,null);
+            check(badImage.statusCode()==413 && badImage.body().contains("Ảnh câu hỏi tối đa 5 MB"),"image +1 byte HTTP "+badImage.statusCode());
+            java.nio.file.Files.write(fixture,new byte[1],java.nio.file.StandardOpenOption.APPEND);
+            var badAudio=postMediaLimits(teacher,token,null,fixture);
+            check(badAudio.statusCode()==413 && badAudio.body().contains("Âm thanh câu hỏi tối đa 20 MB"),"audio +1 byte HTTP "+badAudio.statusCode());
+            // Send only headers: the request must be rejected by its declared size before reading the body.
+            try(var socket=new java.net.Socket("127.0.0.1",AcceptAuth.base.getPort())){
+                socket.setSoTimeout(10000);
+                var head="POST "+AcceptAuth.base.resolve("teacher/questions/new").getPath()+" HTTP/1.1\r\n"
+                    +"Host: 127.0.0.1:"+AcceptAuth.base.getPort()+"\r\nConnection: close\r\n"
+                    +"Cookie: JSESSIONID="+teacher.id()+"\r\nContent-Type: multipart/form-data; boundary=fixture\r\n"
+                    +"Content-Length: "+(30L*1024*1024+1)+"\r\n\r\n";
+                socket.getOutputStream().write(head.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                socket.shutdownOutput();
+                var response=new String(socket.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+                check(response.startsWith("HTTP/1.1 413") && response.contains("Tổng dung lượng"),"aggregate multipart rejected before body");
+            }
+            check(mediaCount(c,"SELECT COUNT(*) FROM question_versions WHERE content='Media size limits'")==1,"rejected requests wrote no versions");
+            System.out.println("PASS 5 MiB PNG + 20 MiB WAV, final audio range, +1-byte per-file and 30 MiB multipart rejection, no rejected writes");
+            if(!s3){
+                try(var p=c.prepareStatement("SELECT storage_key FROM question_attachments WHERE question_version_id=?")){
+                    p.setLong(1,version);
+                    try(var rows=p.executeQuery()){
+                        while(rows.next()){
+                            String key=rows.getString(1);
+                            check(key.matches("question-media/[a-f0-9-]{36}"),"scratch local cleanup scope");
+                            java.nio.file.Files.deleteIfExists(java.nio.file.Path.of("target","tomcat-smoke","private").resolve(key));
+                        }
+                    }
+                }
+            }
+        } finally {
+            for(var file:List.of(fixture,image)){
+                try{java.nio.file.Files.deleteIfExists(file);}
+                catch(java.io.IOException inUse){file.toFile().deleteOnExit();}
+            }
+        }
+    }
+    static java.net.http.HttpResponse<String> postMediaLimits(AcceptAuth teacher,String token,
+            java.nio.file.Path image,java.nio.file.Path audio)throws Exception {
+        String boundary="media-size-"+UUID.randomUUID();
+        var parts=new ArrayList<java.net.http.HttpRequest.BodyPublisher>();
+        var fields=Map.of("csrf",token,"bank","1","type","SINGLE_CHOICE","difficulty","EASY","content","Media size limits","points","2","correct","0");
+        for(var field:fields.entrySet())parts.add(java.net.http.HttpRequest.BodyPublishers.ofString("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+field.getKey()+"\"\r\n\r\n"+field.getValue()+"\r\n"));
+        for(String option:List.of("First","Second"))parts.add(java.net.http.HttpRequest.BodyPublishers.ofString("--"+boundary+"\r\nContent-Disposition: form-data; name=\"option\"\r\n\r\n"+option+"\r\n"));
+        for(String field:List.of("questionImage","questionAudio")){
+            var file=field.equals("questionImage")?image:audio;
+            if(file==null)continue;
+            parts.add(java.net.http.HttpRequest.BodyPublishers.ofString("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+field+"\"; filename=\"limit.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n"));
+            parts.add(java.net.http.HttpRequest.BodyPublishers.ofFile(file));
+            parts.add(java.net.http.HttpRequest.BodyPublishers.ofString("\r\n"));
+        }
+        parts.add(java.net.http.HttpRequest.BodyPublishers.ofString("--"+boundary+"--\r\n"));
+        return teacher.http.send(java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("teacher/questions/new"))
+            .header("Content-Type","multipart/form-data; boundary="+boundary).version(java.net.http.HttpClient.Version.HTTP_1_1)
+            .timeout(java.time.Duration.ofSeconds(120)).POST(java.net.http.HttpRequest.BodyPublishers.concat(parts.toArray(java.net.http.HttpRequest.BodyPublisher[]::new))).build(),
+            java.net.http.HttpResponse.BodyHandlers.ofString());
+    }
+    static java.net.http.HttpResponse<byte[]> mediaGet(AcceptAuth actor,String route,String range,boolean s3)throws Exception {
+        var request=java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve(route));
+        if(range!=null)request.header("Range",range);
+        var response=actor.http.send(request.build(),java.net.http.HttpResponse.BodyHandlers.ofByteArray());
+        if (!s3) return response;
+        check(response.statusCode()==307,"question media redirect HTTP "+response.statusCode());
+        return fixtureS3Get(response.headers().firstValue("Location").orElseThrow(),range);
+    }
+    static java.net.http.HttpResponse<byte[]> fixtureS3Get(String signed,String range)throws Exception {
+        var uri=java.net.URI.create(signed);
+        String expected="s3.ap-southeast-1.amazonaws.com";
+        String bucket="dut-online-exam-media";
+        check("https".equals(uri.getScheme()) && ((bucket+"."+expected).equals(uri.getHost())
+                || expected.equals(uri.getHost()) && uri.getPath().startsWith("/"+bucket+"/")),
+                "signed fixture uses the configured AWS HTTPS origin");
+        check(uri.getPath().contains("/questions/_validation/"+System.getenv("QUESTION_MEDIA_S3_VALIDATION_ID")+"/"),"isolated S3 object prefix");
+        var request=java.net.http.HttpRequest.newBuilder(uri).timeout(java.time.Duration.ofSeconds(15));
+        if(range!=null)request.header("Range",range);
+        try { return java.net.http.HttpClient.newHttpClient().send(request.build(),java.net.http.HttpResponse.BodyHandlers.ofByteArray()); }
+        catch(java.io.IOException failure){throw new java.io.IOException("Signed S3 fixture fetch failed ("+failure.getClass().getSimpleName()+")");}
+    }
+    static void cleanupS3Media(ConnectionFactory factory)throws Exception {
+        String run=System.getenv("QUESTION_MEDIA_S3_VALIDATION_ID");
+        check(run!=null && run.matches("[a-f0-9-]{36}") && "dut-online-exam-media".equals(System.getenv("AWS_S3_BUCKET"))
+                && "ap-southeast-1".equals(System.getenv("AWS_REGION")),"S3 fixture cleanup scope");
+        String prefix="question-media/s3/questions/_validation/"+run+"/";
+        var references=new ArrayList<String>();
+        try(var c=factory.open();var q=c.prepareStatement("SELECT DISTINCT storage_key FROM question_attachments WHERE LEFT(storage_key,?)=?")){
+            q.setInt(1,prefix.length());q.setString(2,prefix);
+            try(var rows=q.executeQuery()){while(rows.next())references.add(rows.getString(1));}
+        }
+        if(references.isEmpty())return;
+        try(var credentials=software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider.builder().build();
+            var client=software.amazon.awssdk.services.s3.S3Client.builder()
+                .region(software.amazon.awssdk.regions.Region.AP_SOUTHEAST_1).credentialsProvider(credentials)
+                .endpointOverride(java.net.URI.create("https://s3.ap-southeast-1.amazonaws.com"))
+                .overrideConfiguration(c->c.apiCallTimeout(java.time.Duration.ofSeconds(20))).build()){
+            for(String ref:references){
+                check(ref.startsWith(prefix) && ref.substring(prefix.length()).matches("[a-f0-9-]{36}"),"cleanup key belongs to this run");
+                client.deleteObject(d->d.bucket("dut-online-exam-media").key(ref.substring("question-media/s3/".length())));
+            }
+            System.out.println("PASS cleanup removed "+references.size()+" S3 fixture objects from this run only");
+        } catch(software.amazon.awssdk.core.exception.SdkException failure) {
+            System.err.println("S3 fixture cleanup failed for run "+run+" ("+failure.getClass().getSimpleName()+")");
+            throw new AssertionError("S3 fixture cleanup requires reconciliation");
+        }
+    }
+    static void expiredMediaSignature(String objectKey)throws Exception {
+        try(var credentials=software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider.builder().build();
+            var signer=software.amazon.awssdk.services.s3.presigner.S3Presigner.builder()
+                .credentialsProvider(credentials).region(software.amazon.awssdk.regions.Region.AP_SOUTHEAST_1).build()){
+            var signed=signer.presignGetObject(r->r.signatureDuration(java.time.Duration.ofSeconds(1))
+                    .getObjectRequest(o->o.bucket("dut-online-exam-media").key(objectKey)));
+            Thread.sleep(2800);
+            check(fixtureS3Get(signed.url().toExternalForm(),null).statusCode()==403,"S3 rejects an expired signature");
+        }
+    }
     static void verifySingleFlight(ConnectionFactory factory) throws Exception {
         var opens = new java.util.concurrent.atomic.AtomicInteger();
         var entered = new CountDownLatch(1);
@@ -452,7 +611,89 @@ class VerifyAttempts {
         AcceptAuth.base=java.net.URI.create("http://127.0.0.1:"+Integer.parseInt(args[0])+"/online-exam/");
         verifySingleFlight(factory);
 
+        if("1".equals(System.getenv("EXAM_RUNTIME_TEST"))){
+            var student=VerifyRoles.login("student@subject.invalid");
+            try(var c=factory.open()){
+                sql(c,"UPDATE exams SET status='PUBLISHED',policy_snapshot_json=JSON_OBJECT('warn_on_focus_loss',1,'require_fullscreen',1,'webcam',JSON_OBJECT('version',2,'mode','OPTIONAL','no_face',1,'no_seconds',2)) WHERE id=1");
+                for(int pos=1;pos<=24;pos++){
+                    if(pos>2){
+                        sql(c,"INSERT INTO questions(id,bank_id,author_id,question_type,difficulty,status) VALUES(?,1,2,'SINGLE_CHOICE','EASY','PUBLISHED')",pos);
+                        sql(c,"INSERT INTO question_versions(id,question_id,version_no,content,default_points,created_by) VALUES(?,?,1,?,1,2)",pos,pos,"Câu hỏi kiểm tra giao diện "+pos);
+                        sql(c,"INSERT INTO question_version_options(question_version_id,option_content,is_correct,display_order) VALUES(?,'Đáp án A',1,1),(?,'Đáp án B',0,2)",pos,pos);
+                    }
+                    sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(1,?,1,?)",pos,pos);
+                }
+                sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(1,3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)");
+                status(student,csrf(student)+"&action=start&exam=1&previous=0",303);
+                browser(scalar(c,"SELECT id FROM exam_attempts WHERE exam_id=?",1),0,0,0,student,"--exam-runtime");
+            }
+            return;
+        }
+        if(System.getenv("EXAM_VIEWPORT_TEST")!=null){
+            var student=VerifyRoles.login("student@subject.invalid");
+            String[][] sample={
+                {"Phương thức JDBC nào thực thi câu lệnh SELECT và trả về ResultSet?","commit()","executeQuery()","rollback()","close()"},
+                {"Ràng buộc nào trong cơ sở dữ liệu quan hệ bảo đảm tính toàn vẹn tham chiếu?","DISTINCT","LIMIT","FOREIGN KEY","ORDER BY"},
+                {"Giao thức tầng giao vận nào cung cấp khả năng truyền dữ liệu tin cậy, hướng kết nối?","UDP","TCP","ICMP","ARP"},
+                {"Mức cô lập giao dịch nào ngăn chặn đọc bẩn (Dirty Read) trong chuẩn SQL?","READ UNCOMMITTED","READ COMMITTED","NONE","SNAPSHOT HINT"}
+            };
+            try(var c=factory.open()){
+                for(int pos=1;pos<=100;pos++){
+                    long qid=100+pos;
+                    String[] row=sample[(pos-1)%sample.length];
+                    sql(c,"INSERT INTO questions(id,bank_id,author_id,question_type,difficulty,status) VALUES(?,1,2,'SINGLE_CHOICE','EASY','PUBLISHED')",qid);
+                    sql(c,"INSERT INTO question_versions(id,question_id,version_no,content,default_points,created_by) VALUES(?,?,1,?,2,2)",qid,qid,row[0]+" (Mã câu "+pos+")");
+                    sql(c,"INSERT INTO question_version_options(question_version_id,option_content,is_correct,display_order) VALUES(?,?,0,1),(?,?,1,2),(?,?,0,3),(?,?,0,4)",
+                        qid,row[1],qid,row[2],qid,row[3],qid,row[4]);
+                }
+                for(int size:List.of(1,20,100)){
+                    sql(c,"INSERT INTO exams(subject_id,created_by,title,status,duration_minutes,pass_percentage,policy_snapshot_json) VALUES(1,2,?,'PUBLISHED',45,50,JSON_OBJECT('warn_on_focus_loss',1,'require_fullscreen',1,'webcam',JSON_OBJECT('version',2,'mode','OPTIONAL','no_face',1,'no_seconds',3)))",
+                        size==20?"Kiểm tra giữa kỳ · Lập trình mạng & CSDL":"Đề kiểm tra bố cục · "+size+" câu");
+                    long exam=scalar(c,"SELECT MAX(id) FROM exams WHERE created_by=?",2);
+                    for(int pos=1;pos<=size;pos++){
+                        sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(?,?,2,?)",exam,100+pos,pos);
+                    }
+                    sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(?,3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)",exam);
+                    var token=csrf(student);
+                    status(student,token+"&action=start&exam="+exam+"&previous=0&focus=1",303);
+                    long attempt=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",exam);
+                    browser(attempt,size,0,0,student,"--exam-viewport");
+                    status(student,token+"&action=submit&id="+attempt+"&focus=1",303);
+                    check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE id=? AND status='SUBMITTED'",attempt)==1,"viewport submit "+size);
+                }
+            }
+            System.out.println("PASS exam viewport check for 1/20/100 questions ("+System.getenv("EXAM_VIEWPORT_TEST")+")");
+            return;
+        }
+        if(System.getenv("EXAM_COMPACT_UI")!=null){
+            var student=VerifyRoles.login("student@subject.invalid");
+            try(var c=factory.open()){
+                for(int size:List.of(1,100)){
+                    sql(c,"INSERT INTO exams(subject_id,created_by,title,status,duration_minutes,pass_percentage,policy_snapshot_json) VALUES(1,2,?,'PUBLISHED',20,50,JSON_OBJECT('warn_on_focus_loss',1))","Bài thi mẫu · "+size+" câu");
+                    long exam=scalar(c,"SELECT MAX(id) FROM exams WHERE created_by=?",2);
+                    for(int pos=1;pos<=size;pos++){
+                        if(pos>2){
+                            sql(c,"INSERT INTO questions(id,bank_id,author_id,question_type,difficulty,status) VALUES(?,1,2,'SINGLE_CHOICE','EASY','PUBLISHED')",pos);
+                            sql(c,"INSERT INTO question_versions(id,question_id,version_no,content,default_points,created_by) VALUES(?,?,1,?,1,2)",pos,pos,"Nội dung câu hỏi mẫu "+pos);
+                            sql(c,"INSERT INTO question_version_options(question_version_id,option_content,is_correct,display_order) VALUES(?,'Đáp án A',1,1),(?,'Đáp án B',0,2)",pos,pos);
+                        }
+                        sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(?,?,1,?)",exam,pos,pos);
+                    }
+                    sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(?,3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)",exam);
+                    var token=csrf(student);
+                    status(student,token+"&action=start&exam="+exam+"&previous=0",303);
+                    long attempt=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",exam);
+                    browser(attempt,size,0,0,student,"--exam-compact-ui");
+                    check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=? AND event_code IN ('TAB_HIDDEN','WINDOW_BLUR','FULLSCREEN_EXIT')",attempt)==0,"navigation produced no false violations");
+                    status(student,token+"&action=submit&id="+attempt,303);
+                    check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE id=? AND status='SUBMITTED'",attempt)==1,"regular submit");
+                }
+            }
+            System.out.println("PASS normal submit and no false anti-cheat events for 1/100-question exam");
+            return;
+        }
         if("1".equals(System.getenv("QUESTION_MEDIA_TEST"))){
+            boolean s3 = "S3".equals(System.getenv("QUESTION_MEDIA_STORAGE"));
             var teacher=VerifyRoles.login("teacher@attempt.invalid");
             var student=VerifyRoles.login("student@subject.invalid");
             String token=AcceptAuth.csrf(teacher.send("teacher/account",null).body());
@@ -477,7 +718,48 @@ class VerifyAttempts {
             var req=java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("teacher/questions/new"))
                 .header("Content-Type","multipart/form-data; boundary="+boundary)
                 .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build();
+            if (!s3) {
+                var privateMedia=java.nio.file.Path.of("target","tomcat-smoke","private","question-media");
+                long before=mediaCount(privateMedia);
+                byte[] invalid=body.toByteArray();
+                byte[] imageBytes=png.toByteArray();
+                int offset=-1;
+                for (int i=0; i <= invalid.length-imageBytes.length; i++) {
+                    if (invalid[i]==imageBytes[0] && java.util.Arrays.equals(invalid,i,i+imageBytes.length,imageBytes,0,imageBytes.length)) {
+                        offset=i;
+                        break;
+                    }
+                }
+                check(offset>=0,"multipart image fixture bytes found");
+                invalid[offset]=0;
+                var broken=java.net.http.HttpRequest.newBuilder(req.uri())
+                        .header("Content-Type","multipart/form-data; boundary="+boundary)
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(invalid)).build();
+                check(teacher.http.send(broken,java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode()==400,
+                        "modified image fails signature validation");
+                try(var c=factory.open()){
+                    sql(c,"CREATE TRIGGER reject_media_fixture BEFORE INSERT ON question_attachments FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture rollback'");
+                    try {
+                        check(teacher.http.send(req,java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode()==503,
+                                "attachment write failure propagates");
+                    } finally {sql(c,"DROP TRIGGER reject_media_fixture");}
+                    check(mediaCount(c,"SELECT COUNT(*) FROM question_versions WHERE content='Media fixture'")==0
+                            && mediaCount(c,"SELECT COUNT(*) FROM question_attachments")==0,"question version and metadata rolled back");
+                }
+                check(mediaCount(privateMedia)==before,"transaction rollback removes only request's new media");
+                System.out.println("PASS file validation and injected metadata rollback with LOCAL cleanup");
+            }
+            try {
             var saved=teacher.http.send(req,java.net.http.HttpResponse.BodyHandlers.ofString());
+            if ("1".equals(System.getenv("QUESTION_MEDIA_FAIL_TEST"))) {
+                check(saved.statusCode()==503 && saved.body().contains("Vui lòng thử lại"),"explicit storage failure without fallback");
+                try(var c=factory.open()){
+                    check(mediaCount(c,"SELECT COUNT(*) FROM question_attachments")==0,"failed upload stores no metadata");
+                    check(mediaCount(c,"SELECT COUNT(*) FROM question_versions WHERE content='Media fixture'")==0,"failed upload stores no version");
+                }
+                System.out.println("PASS unavailable S3 configuration returns 503 with no fallback or metadata");
+                return;
+            }
             check(saved.statusCode()==303,"multipart question "+saved.statusCode());
             try(var c=factory.open()){
                 long question=scalar(c,"SELECT MAX(id) FROM questions WHERE author_id=?",2);
@@ -485,7 +767,33 @@ class VerifyAttempts {
                 long version=scalar(c,"SELECT id FROM question_versions WHERE question_id=?",question);
                 long image=scalar(c,"SELECT id FROM question_attachments WHERE question_version_id=? AND media_type='image/png'",version);
                 long audio=scalar(c,"SELECT id FROM question_attachments WHERE question_version_id=? AND media_type='audio/wav'",version);
-                check(teacher.send("teacher/questions/media?id="+question+"&attachment="+image,null).statusCode()==200,"teacher image read");
+                String teacherMedia = "teacher/questions/media?id="+question+"&attachment="+image;
+                check(mediaGet(teacher,teacherMedia,null,s3).statusCode()==200,"teacher image read");
+                if (s3) {
+                    check(mediaCount(c,"SELECT COUNT(*) FROM question_attachments WHERE question_version_id=? AND storage_key LIKE ? AND LENGTH(sha256)=64 AND size_bytes>0",
+                            version,"question-media/s3/questions/_validation/"+System.getenv("QUESTION_MEDIA_S3_VALIDATION_ID")+"/%")==2,"S3 metadata only");
+                    String legacyId=UUID.randomUUID().toString();
+                    var legacyDir=java.nio.file.Path.of("target","tomcat-smoke","private","question-media");
+                    java.nio.file.Files.createDirectories(legacyDir);
+                    var legacy=legacyDir.resolve(legacyId);
+                    try {
+                        java.nio.file.Files.write(legacy,png.toByteArray(),java.nio.file.StandardOpenOption.CREATE_NEW);
+                        sql(c,"INSERT INTO question_attachments(question_version_id,storage_key,original_filename,media_type,size_bytes,sha256) VALUES(1,?,'legacy.png','image/png',?,SHA2('legacy fixture',256))",
+                                "question-media/"+legacyId,png.size());
+                        long legacyAttachment=scalar(c,"SELECT MAX(id) FROM question_attachments WHERE question_version_id=?",1);
+                        check(teacher.send("teacher/questions/media?id=1&attachment="+legacyAttachment,null).statusCode()==200,"legacy LOCAL media works while S3 writes are enabled");
+                    } finally {
+                        sql(c,"DELETE FROM question_attachments WHERE storage_key=?","question-media/"+legacyId);
+                        java.nio.file.Files.deleteIfExists(legacy);
+                    }
+                }
+                String edit = "csrf="+token+"&bank=1&type=SINGLE_CHOICE&difficulty=EASY&content=Media+fixture+revised&points=2&correct=0"
+                        +"&option=First&option=Second&id="+question+"&stamp="+VerifyQuestionCatalog.stamp(teacher,"teacher/questions",question);
+                check(teacher.send("teacher/questions/edit",edit).statusCode()==303,"revise draft and retain media");
+                long nextVersion=scalar(c,"SELECT MAX(id) FROM question_versions WHERE question_id=?",question);
+                check(nextVersion!=version && mediaCount(c,"SELECT COUNT(*) FROM question_attachments old JOIN question_attachments next USING(storage_key) WHERE old.question_version_id=? AND next.question_version_id=?",version,nextVersion)==2,
+                        "old version keeps both references and new version carries both keys");
+                check(teacher.send(teacherMedia,null).statusCode()==404,"earlier version attachment ID is not accepted by draft endpoint");
                 sql(c,"UPDATE questions SET status='PUBLISHED' WHERE id=?",question);
                 check(teacher.send("teacher/exams?id=1",null).body().contains("Media fixture"),"media question eligible for exam");
                 sql(c,"UPDATE exams SET status='PUBLISHED',policy_snapshot_json=JSON_OBJECT() WHERE id=?",1);
@@ -496,20 +804,38 @@ class VerifyAttempts {
                 long attempt=scalar(c,"SELECT id FROM exam_attempts WHERE exam_id=?",1);
                 check(student.send("student/attempts?action=take&id="+attempt,null).body().contains("<audio"),"student media in paper");
                 String media="student/attempts?action=media&id="+attempt+"&attachment=";
-                var imageResponse=student.send(media+image,null);
-                var audioResponse=student.send(media+audio,null);
+                check(student.send(media+"999999",null).statusCode()==404,"attachment outside the assigned version is denied");
+                if (s3) {
+                    var first=student.send(media+image,null);
+                    check(first.statusCode()==307 && first.headers().firstValue("Cache-Control").orElse("").contains("no-store"),"authorized signed redirect");
+                    Thread.sleep(1200);
+                    var renewed=student.send(media+image+"&mediaRefresh=1",null);
+                    check(renewed.statusCode()==307 && !first.headers().firstValue("Location").equals(renewed.headers().firstValue("Location")),"media endpoint renews expired or stale URL");
+                    String fixturePath=java.net.URI.create(first.headers().firstValue("Location").orElseThrow()).getPath();
+                    expiredMediaSignature(fixturePath.substring(fixturePath.indexOf("/questions/")+1));
+                    System.out.println("PASS private S3 expiry, signed URL renewal and legacy LOCAL read");
+                }
+                var imageResponse=mediaGet(student,media+image,null,s3);
+                var audioResponse=mediaGet(student,media+audio,null,s3);
                 String imageType=imageResponse.headers().firstValue("Content-Type").orElse("");
                 String audioType=audioResponse.headers().firstValue("Content-Type").orElse("");
                 check(imageResponse.statusCode()==200 && imageType.split(";")[0].equals("image/png"),"student image HTTP "+imageResponse.statusCode()+" "+imageType);
                 check(audioResponse.statusCode()==200 && audioType.split(";")[0].equals("audio/wav"),"student audio HTTP "+audioResponse.statusCode()+" "+audioType);
-                var range=student.http.send(java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve(media+audio))
-                    .header("Range","bytes=0-43").build(),java.net.http.HttpResponse.BodyHandlers.ofByteArray());
+                var range=mediaGet(student,media+audio,"bytes=0-43",s3);
                 check(range.statusCode()==206 && range.body().length==44,"audio seek response");
                 browser(attempt,0,0,0,student,"--question-media");
                 status(student,csrf+"&action=submit&id="+attempt,303);
                 check(student.send(media+image,null).statusCode()==403,"terminal media denied");
+                check(scalar(c,"SELECT COUNT(*) FROM question_attachments WHERE question_version_id=?",version)==2,"historical version media metadata retained");
+                if("1".equals(System.getenv("QUESTION_MEDIA_LIMIT_TEST"))){
+                    verifyMediaLimits(teacher,token,png.toByteArray(),c,s3);
+                    browser(0,0,0,0,teacher,"--question-media-upload");
+                    check(mediaCount(c,"SELECT COUNT(*) FROM question_versions WHERE content='Upload response recovery fixture'")==1,
+                          "receipt recovery persisted one question");
+                }
             }
             System.out.println("PASS multipart image/audio, teacher preview, exam eligibility, student media and terminal access denial");
+            } finally { if(s3 && !"1".equals(System.getenv("QUESTION_MEDIA_FAIL_TEST"))) cleanupS3Media(factory); }
             return;
         }
 
@@ -681,6 +1007,7 @@ class VerifyAttempts {
                     wire.expect("CONNECTED");
                     wire.command("SUBSCRIBE",1,"SUBSCRIBED");
                     browser(1,dormant[0],dormant[1],0,student,"--webcam-device");
+                    if("1".equals(System.getenv("FLOATING_WEBCAM_BASELINE")))return;
                     long attempt=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",1);
                     long event=scalar(c,"SELECT MAX(v.id) FROM proctoring_evidence x JOIN proctoring_events v ON v.id=x.event_id WHERE v.attempt_id=? AND v.event_code IN ('NO_FACE','MULTIPLE_FACES')",attempt);
                     check(event>0 && wire.replies.stream().anyMatch(msg -> msg.contains("PROCTORING_EVENT_CREATED") && msg.contains("\"attemptId\":"+attempt+",")),"same attempt WebSocket event invalidation");
@@ -819,7 +1146,7 @@ class VerifyAttempts {
             String cookie=existing==null?"":",\"fixtureCookie\":\""+existing.id()+"\"";
             out.write("{\"base\":\""+AcceptAuth.base+"\",\"id\":"+id+",\"question\":"+question+",\"correct\":"+correct+",\"wrong\":"+wrong+",\"password\":\""+VerifyRoles.password+"\""+cookie+"}");
         }
-        if(!process.waitFor(mode.equals("--webcam-device")?180:90,TimeUnit.SECONDS)){
+        if(!process.waitFor(Set.of("--webcam-device","--exam-runtime").contains(mode)?180:90,TimeUnit.SECONDS)){
             var descendants=process.descendants().toList();
             process.destroyForcibly();
             descendants.forEach(ProcessHandle::destroyForcibly);

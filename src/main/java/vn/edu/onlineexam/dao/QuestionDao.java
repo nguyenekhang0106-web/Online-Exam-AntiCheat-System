@@ -3,6 +3,7 @@ package vn.edu.onlineexam.dao;
 import java.sql.*;
 import java.util.*;
 import vn.edu.onlineexam.model.QuestionCatalog.*;
+import vn.edu.onlineexam.model.QuestionCatalog.Module;
 
 public final class QuestionDao extends QuestionCatalogDao {
     private static final String META="q.id,q.bank_id,q.topic_id,q.author_id,q.question_type,q.difficulty,q.status,b.subject_id,b.bank_name,s.subject_code,s.subject_name,t.topic_code,t.topic_name,u.full_name AS author_name,q.created_at,q.updated_at";
@@ -39,6 +40,34 @@ public final class QuestionDao extends QuestionCatalogDao {
         return List.copyOf(answers);
     }
     public void lock(Connection c,long id)throws SQLException{one(c,"SELECT id FROM questions WHERE id=? FOR UPDATE",id);}
+    public record SaveReceipt(long questionId, boolean create) {}
+    public void lockAuthor(Connection c,long actor)throws SQLException {
+        one(c,"SELECT id FROM users WHERE id=? FOR UPDATE",actor);
+    }
+    public Optional<SaveReceipt> saveReceipt(Connection c,long actor,String key)throws SQLException {
+        var receipts=rows(c,"""
+            SELECT q.id,l.action_code
+            FROM audit_logs l JOIN questions q ON q.id=l.target_id
+            JOIN question_banks b ON b.id=q.bank_id
+            WHERE l.actor_user_id=? AND b.owner_id=? AND l.target_type='questions'
+              AND l.action_code IN ('QUESTION_CREATE','QUESTION_REVISE')
+              AND JSON_UNQUOTE(JSON_EXTRACT(l.detail_json,'$.saveKey'))=?
+            ORDER BY l.id DESC LIMIT 1
+            """,actor,actor,key);
+        return receipts.stream().findFirst().map(row -> new SaveReceipt(
+            ((Number)row.get("id")).longValue(),"QUESTION_CREATE".equals(row.get("action_code"))));
+    }
+    public void auditSave(Connection c,long actor,long id,boolean create,String key)throws SQLException {
+        String action=create?"QUESTION_CREATE":"QUESTION_REVISE";
+        if(key==null) {
+            audit(c,Module.questions,actor,id,action);
+            return;
+        }
+        update(c,"""
+            INSERT INTO audit_logs(actor_user_id,target_type,target_id,action_code,detail_json)
+            VALUES(?,'questions',?,?,JSON_OBJECT('saveKey',?))
+            """,actor,id,action,key);
+    }
     public boolean used(Connection c,long id)throws SQLException{
         return exists(c,"SELECT 1 FROM question_versions v JOIN exam_questions e ON e.question_version_id=v.id WHERE v.question_id=? LIMIT 1",id);
     }
@@ -48,6 +77,9 @@ public final class QuestionDao extends QuestionCatalogDao {
     public void attach(Connection c,long version,vn.edu.onlineexam.service.QuestionMedia.Stored media)throws SQLException{
         update(c,"INSERT INTO question_attachments(question_version_id,storage_key,original_filename,media_type,size_bytes,sha256) VALUES(?,?,?,?,?,?)",
             version,media.key(),media.filename(),media.type(),media.size(),media.hash());
+    }
+    public boolean referencesMedia(Connection c,String key)throws SQLException{
+        return exists(c,"SELECT 1 FROM question_attachments WHERE storage_key=? LIMIT 1",key);
     }
     public void carryMedia(Connection c,long from,long to,boolean image,boolean audio)throws SQLException{
         update(c,"""

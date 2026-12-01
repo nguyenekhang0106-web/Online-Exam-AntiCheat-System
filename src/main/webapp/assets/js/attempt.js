@@ -2,6 +2,13 @@
 const forms = Array.from(document.querySelectorAll("form.answer"));
 const pending = new Map();
 const dirty = new Set();
+const serverAnswers = new Map(forms.map(form => [form, JSON.stringify(selectedOptions(form))]));
+const links = new Map([...document.querySelectorAll(".q-nav .q-pill")].map(link => [link.hash.slice(1),link]));
+const progress = document.querySelector(".exam-progress");
+const navPercent = document.querySelector("[data-nav-percent]");
+const navPctText = document.querySelector("[data-nav-pct-text]");
+const navFill = document.querySelector("[data-nav-fill]");
+const navSavedSummary = document.querySelector("[data-nav-saved-summary]");
 const timer = document.querySelector("#remaining");
 const end = performance.now() + Number(timer.dataset.seconds) * 1000;
 const draftExpiry = Date.now() + Number(timer.dataset.seconds) * 1000;
@@ -45,9 +52,29 @@ function restoreDraft(form) {
             : "Máy chủ có phiên bản mới. Kiểm tra lựa chọn đã khôi phục rồi bấm Lưu nếu muốn dùng lựa chọn này.";
     } catch { /* Restore remains optional when storage is blocked. */ }
 }
-function syncNav(form) {
-    const pill = document.querySelector('.q-pill[href="#' + form.id + '"]');
-    if (pill) pill.classList.toggle("is-answered", Boolean(form.querySelector(":checked")));
+function syncNav(form, state) {
+    const pill = links.get(form.getAttribute("id"));
+    if (!pill) return;
+    const answered = selectedOptions(form).length > 0;
+    state ??= JSON.stringify(selectedOptions(form)) === serverAnswers.get(form) ? (answered ? "saved" : "empty") : "pending";
+    pill.dataset.saveState = state;
+    pill.dataset.answered = String(answered);
+    const labels = {empty:"Chưa trả lời", saved:"Đã lưu", pending:"Chưa đồng bộ", failed:"Lưu lỗi"};
+    pill.title = labels[state];
+    pill.setAttribute("aria-label", "Câu " + pill.textContent + " · " + labels[state]);
+    form.querySelector(".answer-foot")?.setAttribute("data-foot-state", state);
+    const all = [...links.values()];
+    const chosen = all.filter(link => link.dataset.answered === "true").length;
+    const saved = all.filter(link => link.dataset.saveState === "saved").length;
+    const pct = forms.length ? Math.round((saved / forms.length) * 100) : 0;
+    if (progress) progress.textContent = "Đã trả lời " + chosen + "/" + forms.length + " · " + saved + " đã lưu";
+    if (navPercent) navPercent.textContent = pct + "%";
+    if (navPctText) navPctText.textContent = pct + "%";
+    if (navFill) {
+        navFill.style.width = pct + "%";
+        navFill.parentElement?.setAttribute("aria-valuenow", String(pct));
+    }
+    if (navSavedSummary) navSavedSummary.textContent = saved + "/" + forms.length + " câu đã lưu";
 }
 async function save(form) {
     if (pending.has(form)) return pending.get(form);
@@ -57,6 +84,8 @@ async function save(form) {
             dirty.delete(form);
             output.textContent = "Đang lưu…";
             const draft = remember(form);
+            const sent = selectedOptions(form);
+            syncNav(form,"pending");
             try {
                 const response = await fetch("attempts", {
                     method: "POST", headers: {Accept: "application/json"},
@@ -72,12 +101,14 @@ async function save(form) {
                     throw new Error(response.status === 409 ? "Dữ liệu đã thay đổi hoặc hết giờ. Hãy tải lại." : "Chưa lưu được. Kiểm tra kết nối và phiên đăng nhập.");
                 }
                 form.elements.revision.value = (await response.json()).revision;
+                serverAnswers.set(form,JSON.stringify(sent));
                 if (draft !== null) clearDraft(form,draft);
-                const answered = Boolean(form.querySelector(":checked"));
-                syncNav(form);
+                const answered = sent.length>0;
+                syncNav(form,dirty.has(form)?"pending":answered?"saved":"empty");
                 output.textContent = answered ? "Đã lưu" : "Đã lưu · Chưa trả lời";
             } catch (error) {
                 dirty.add(form);
+                syncNav(form,"failed");
                 output.textContent = error instanceof TypeError
                     ? (draft ? "Mất kết nối. Lựa chọn tạm giữ trên thiết bị. Bấm Lưu để thử lại." : "Mất kết nối. Hãy bấm Lưu để thử lại.")
                     : error.message;
@@ -91,7 +122,7 @@ async function save(form) {
 for (const form of forms) {
     restoreDraft(form);
     syncNav(form);
-    form.addEventListener("change", () => { syncNav(form); dirty.add(form); remember(form); save(form); });
+    form.addEventListener("change", () => { syncNav(form,"pending"); dirty.add(form); remember(form); save(form); });
     form.addEventListener("submit", event => { event.preventDefault(); save(form); });
 }
 window.addEventListener("attempt:terminal", clearAttemptDrafts);
@@ -101,7 +132,7 @@ document.querySelector("#confirm").addEventListener("click", async event => {
     const target = event.currentTarget.href;
     await Promise.all([...pending.values()]);
     if (dirty.size) {
-        dirty.values().next().value.scrollIntoView();
+        dirty.values().next().value.scrollIntoView({block:"start"});
         return;
     }
     window.dispatchEvent(new Event("attempt:leaving"));
@@ -110,5 +141,6 @@ document.querySelector("#confirm").addEventListener("click", async event => {
 const tick = setInterval(() => {
     const seconds = Math.max(0, Math.ceil((end - performance.now()) / 1000));
     timer.textContent = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2,"0");
+    timer.closest(".timer-pill").dataset.urgency = seconds <= 60 ? "critical" : seconds <= 300 ? "soon" : "normal";
     if (!seconds) { clearInterval(tick); document.querySelector("#timeout").requestSubmit(); }
 }, 250);

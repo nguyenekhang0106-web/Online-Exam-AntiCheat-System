@@ -141,14 +141,17 @@ public final class ExamService {
         exams.selection(c,id,cfg.mode,cfg.count);
         exams.options(c,id,cfg.instructions,cfg.shuffleQuestions,cfg.shuffleOptions,cfg.scorePolicy,cfg.resultRelease,cfg.answerRelease);
     }
-    public long item(Access a,long id,long stamp,String action,long version,int order,BigDecimal points)throws SQLException{
-        if(!Set.of("add","remove","revise").contains(action) || order<0)throw new IllegalArgumentException();
-        decimal(points,new BigDecimal("99999.99"));
+    public long item(Access a,long id,long stamp,String action,long version,Integer order,BigDecimal points)throws SQLException{
+        if(!Set.of("add","remove","revise").contains(action) || order!=null && order<0
+                || action.equals("revise") && (order==null || points==null))throw new IllegalArgumentException();
+        if(points!=null)decimal(points,new BigDecimal("99999.99"));
         return change(a,id,stamp,"DRAFT","EXAM_ITEM_"+action.toUpperCase(Locale.ROOT),(c,e)->{
             if(action.equals("remove"))questions.remove(c,id,version);
             else {
-                questions.validate(c,number(e,"subject_id"),a.actor().id(),version);
-                questions.save(c,id,version,order,points,action.equals("revise"));
+                BigDecimal defaultPoints=questions.validate(c,number(e,"subject_id"),a.actor().id(),version);
+                long position=order==null?questions.nextPosition(c,id):order;
+                if(position>Integer.MAX_VALUE)throw new SelectionError("Không thể tự đánh số tiếp. Hãy nhập thứ tự còn trống.");
+                questions.save(c,id,version,(int)position,points==null?defaultPoints:points,action.equals("revise"));
             }
         });
     }
