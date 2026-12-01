@@ -4,6 +4,7 @@ import java.sql.*;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.math.BigDecimal;
+import vn.edu.onlineexam.model.StudentExamList;
 
 /** All locks and writes belong to the service transaction. */
 public final class AttemptDao extends QuestionCatalogDao {
@@ -257,6 +258,34 @@ public final class AttemptDao extends QuestionCatalogDao {
         }
     }
     public List<Map<String,Object>> history(Connection c,String role,long actor)throws SQLException{
+        return history(c,role,List.of(actor),"scored","scored.id DESC");
+    }
+
+    public StudentExamList studentHistory(Connection c,long actor,StudentExamList.Query query)throws SQLException{
+        String ownAttempts=" FROM exam_attempts a JOIN exams e ON e.id=a.exam_id WHERE a.student_id=?";
+        String statusFilter=query.status().isEmpty()?"":" AND a.status=?";
+        List<Object> args=new ArrayList<>();
+        args.add(actor);
+        if(!statusFilter.isEmpty())args.add(query.status());
+        var suggestions=rows(c,"SELECT DISTINCT e.title"+ownAttempts+statusFilter+" ORDER BY e.title",args.toArray())
+            .stream().map(row -> (String)row.get("title")).toList();
+        String search=" AND LOCATE(?,title)>0";
+        args.add(query.term());
+        long total=num(one(c,"SELECT COUNT(*) total"+ownAttempts+statusFilter+search,args.toArray()),"total");
+        long page=query.pageFor(total);
+        if(total==0)return new StudentExamList(query,List.of(),suggestions,total,page);
+
+        String order="COALESCE(submitted_at,started_at) DESC, id DESC";
+        String selected="(SELECT * FROM scored a WHERE 1=1"+statusFilter+search
+            +" ORDER BY "+order+" LIMIT ? OFFSET ?) scored";
+        args.add(StudentExamList.PAGE_SIZE);
+        args.add((page-1)*StudentExamList.PAGE_SIZE);
+        // Apply the view filters after ranking the student's full attempt history.
+        var pageRows=history(c,"STUDENT",args,selected,"COALESCE(scored.submitted_at,scored.started_at) DESC, scored.id DESC");
+        return new StudentExamList(query,pageRows,suggestions,total,page);
+    }
+
+    private List<Map<String,Object>> history(Connection c,String role,List<?> args,String source,String order)throws SQLException{
         String release=role.equals("STUDENT")?"""
             (e.result_release_mode='IMMEDIATE' OR (e.result_release_mode='AFTER_CLOSE'
              AND NOT EXISTS(SELECT 1 FROM exam_student_assignments p WHERE p.exam_id=e.id AND p.student_id=a.student_id AND p.closes_at>UTC_TIMESTAMP(3))
@@ -284,8 +313,8 @@ public final class AttemptDao extends QuestionCatalogDao {
              WHERE cs.student_id=scored.student_id AND cs.status='ACTIVE') AS current_classes,
             IF(visible AND eligible,total_score,NULL) score,
             IF(visible AND eligible,max_score,NULL) maximum,IF(visible AND eligible,percentage,NULL) percentage,
-            IF(visible AND eligible,passed,NULL) passed,IF(visible AND eligible AND ranking=1,1,0) chosen FROM scored JOIN users u ON u.id=scored.student_id ORDER BY scored.id DESC
-            """;
-        return rows(c,sql,actor);
+            IF(visible AND eligible,passed,NULL) passed,IF(visible AND eligible AND ranking=1,1,0) chosen FROM
+            """+source+" JOIN users u ON u.id=scored.student_id ORDER BY "+order;
+        return rows(c,sql,args.toArray());
     }
 }

@@ -39,3 +39,5 @@ Giai đoạn 1 chuẩn bị DataSource từ cấu hình ngoài WAR, Filter phiê
 Trước 7G.1, luồng tài khoản bổ sung đăng ký sinh viên, xác thực email, hàng đợi ADMIN duyệt và khôi phục mật khẩu. V12 là thay đổi schema độc lập đã được phê duyệt, dùng lại users, quyền, ghi danh học vụ và token reset hiện có. [Contract và cách bật SMTP](account-registration-contract.md)
 
 Ảnh và âm thanh câu hỏi trước 7G.1 hỗ trợ ghi LOCAL hoặc S3 riêng tư. Question version, đề và lượt thi tiếp tục dùng khóa lưu trữ từ schema hiện tại. [Contract và cấu hình EC2](question-media-storage.md)
+
+Trước 7G.1, bổ sung nhắc nhở riêng cho NO_FACE và MULTIPLE_FACES theo ngưỡng đã công bố. [Ma trận Anti-Cheat và giới hạn](anti-cheat-warning-audit.md)

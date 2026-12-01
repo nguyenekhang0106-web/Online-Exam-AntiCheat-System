@@ -6,6 +6,7 @@ import java.sql.*;
 import java.time.*;
 import java.util.*;
 import vn.edu.onlineexam.dao.*;
+import vn.edu.onlineexam.model.StudentExamList;
 import vn.edu.onlineexam.service.QuestionBankService.Access;
 import static vn.edu.onlineexam.dao.AttemptDao.num;
 
@@ -177,6 +178,9 @@ public final class AttemptService {
         });
     }
     public List<Map<String,Object>> history(Access a)throws SQLException{return run(a,false,c->dao.history(c,a.role(),a.actor().id()));}
+    public StudentExamList studentHistory(Access a,StudentExamList.Query query)throws SQLException{
+        return run(a,true,c->dao.studentHistory(c,a.actor().id(),query));
+    }
     /** The container invokes this independently of a student's browser or login session. */
     public long expireBatch(long cursor)throws SQLException{
         var due=jdbc.read(c->dao.due(c,cursor));

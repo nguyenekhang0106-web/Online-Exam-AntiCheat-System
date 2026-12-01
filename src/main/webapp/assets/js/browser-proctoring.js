@@ -67,6 +67,8 @@
             if (r.status === 201 || r.status === 204) {
                 const item=queue.shift(); failures = 0;
                 message.textContent = "";
+                if(item?.code==="FULLSCREEN_EXIT")
+                    window.dispatchEvent(new CustomEvent("attempt:fullscreen-checked",{detail:item.key}));
                 if(item && ["TAB_HIDDEN","FULLSCREEN_EXIT"].includes(item.code))
                     window.dispatchEvent(new Event("attempt:warning-check"));
                 if(item && photos.has(item.key)){const photo=photos.get(item.key);photos.delete(item.key);void upload(item.key,photo).catch(()=>{});}
@@ -148,14 +150,17 @@
             button.hidden = full || !owner.fullscreenEnabled;
             state.textContent = !owner.fullscreenEnabled ? "Không hỗ trợ toàn màn hình" : full ? "Đang toàn màn hình" : "";
         }
-        button.addEventListener("click",async () => {
-            try { await surface.requestFullscreen(); }
-            catch {
-                const text = "Trình duyệt từ chối toàn màn hình. Bạn có thể tiếp tục làm bài và thử lại.";
-                state.textContent = text;
-                const notice = document.querySelector("#fullscreen-notice");
-                if (notice && !notice.hidden) notice.textContent = text;
-            }
+        const requestFullscreen = () => owner.fullscreenElement === surface
+            ? Promise.resolve()
+            : surface.requestFullscreen();
+        window.addEventListener("attempt:request-fullscreen", ({detail}) => {
+            if (active && performance.now() < deadline && owner.fullscreenEnabled)
+                detail.result = requestFullscreen();
+        });
+        button.addEventListener("click", () => {
+            requestFullscreen().catch(() => {
+                state.textContent = "Trình duyệt từ chối toàn màn hình. Bạn có thể thử lại.";
+            });
         });
         const changes = new AbortController();
         owner.addEventListener("fullscreenchange",() => {
@@ -165,8 +170,8 @@
                 clearTimeout(fullscreenTimer);
                 fullscreenTimer = setTimeout(() => {
                     if (!active || cameraRequests) return;
-                    report("FULLSCREEN_EXIT");
-                    if (!full) window.dispatchEvent(new Event("attempt:fullscreen-exit"));
+                    const key = report("FULLSCREEN_EXIT");
+                    if (!full) window.dispatchEvent(new CustomEvent("attempt:fullscreen-exit",{detail:key}));
                 },350);
             }
         },{signal:changes.signal});

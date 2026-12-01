@@ -60,10 +60,23 @@
   <p id="warning-policy" aria-live="polite"></p>
   <p id="fullscreen-notice" hidden></p>
   <div class="exam-warning-actions">
-    <button type="button" id="restore-fullscreen" hidden>Quay lại toàn màn hình</button>
+    <button type="button" id="restore-fullscreen" hidden>Thử lại toàn màn hình</button>
     <button type="button" id="dismiss-warning" class="btn-primary" autofocus>Tôi đã hiểu, tiếp tục làm bài</button>
   </div>
 </dialog>
+<% if(!"OFF".equals(p.webcam()) && (p.noFaceSeconds()>0 || p.manyFaceSeconds()>0)){ %>
+<dialog id="attempt-ai-reminder" aria-labelledby="ai-reminder-title">
+  <div class="exam-warning-heading">
+    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 2v2"/></svg>
+    <h2 id="ai-reminder-title">Nhắc nhở từ camera</h2>
+  </div>
+  <p id="ai-reminder-message"></p>
+  <p>Nhắc nhở này không tính vào số cảnh báo vi phạm và không ảnh hưởng đến điểm.</p>
+  <div class="exam-warning-actions">
+    <button type="button" id="dismiss-ai-reminder" class="btn-primary" autofocus>Tôi đã hiểu</button>
+  </div>
+</dialog>
+<% } %>
 
 <div class="exam-paper">
 <details class="exam-navigator" open>

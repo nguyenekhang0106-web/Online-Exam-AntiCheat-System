@@ -18,11 +18,14 @@
   <% } %>
 </div>
 
+<% boolean studentSchedule=false; %>
+<%@ include file="../exam/student-list-filters.jspf" %>
+
 <%
   var history=(List<Map<String,Object>>)request.getAttribute("history");
   boolean student="STUDENT".equals(request.getAttribute("roleLabel"));
   if(history.isEmpty()){ %>
-  <div class="empty-state">Chưa có lượt thi.</div>
+  <div class="empty-state"><%=student?"Không có lượt thi phù hợp.":"Chưa có lượt thi."%></div>
 <% } else if(!student){
    var exams=new LinkedHashMap<Object,List<Map<String,Object>>>();
    for(var attempt:history) exams.computeIfAbsent(attempt.get("exam_id"), key->new ArrayList<>()).add(attempt); %>
@@ -68,7 +71,7 @@
     </div>
     <h2 style="font-size:1.05rem;margin-bottom:.35rem"><%=escape(a.get("title"))%></h2>
     <p class="cell-sub" style="margin-bottom:.65rem">
-      Lượt <%=a.get("attempt_no")%> · <%=escape(a.get("status"))%><% if(!student){ %> · <%=escape(a.get("full_name"))%><% } %>
+      Lượt <%=a.get("attempt_no")%> · <%=vn.edu.onlineexam.util.VietnamTime.display(Objects.requireNonNullElse(a.get("submitted_at"),a.get("started_at")))%>
     </p>
     <% if(a.get("score")!=null){ %>
       <p style="font-size:.95rem;font-weight:600;margin-bottom:0">
@@ -101,6 +104,7 @@
 </div>
 <% } %>
 
+<%@ include file="../exam/student-list-pagination.jspf" %>
 <%@ include file="../layout/app-shell-end.jspf" %>
 <script>
 for (const button of document.querySelectorAll("[data-history-dialog]")) {

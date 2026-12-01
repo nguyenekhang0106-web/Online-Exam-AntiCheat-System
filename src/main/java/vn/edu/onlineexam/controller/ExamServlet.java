@@ -11,6 +11,7 @@ import java.time.format.DateTimeParseException;
 import java.util.*;
 import vn.edu.onlineexam.dao.ExamAssignmentDao.Scope;
 import vn.edu.onlineexam.model.AuthUser;
+import vn.edu.onlineexam.model.StudentExamList;
 import vn.edu.onlineexam.service.*;
 import vn.edu.onlineexam.service.QuestionBankService.Access;
 import vn.edu.onlineexam.util.ConnectionFactory;
@@ -96,7 +97,10 @@ public final class ExamServlet extends HttpServlet {
                 return;
             }
             if("STUDENT".equals(access.role())){
-                r.setAttribute("schedule",service.calendar(access));view="schedule";
+                var query=StudentExamList.Query.schedule(r.getParameter("q"),r.getParameter("status"),r.getParameter("page"));
+                var calendar=service.calendar(access,query);
+                r.setAttribute("studentExamList",calendar);
+                r.setAttribute("schedule",calendar.rows());view="schedule";
             }else if(!p(r,"id").isEmpty()){
                 var detail=service.detail(access,number(r,"id"),p(r,"difficulty"),p(r,"bank"),p(r,"topic"));
                 if(async){

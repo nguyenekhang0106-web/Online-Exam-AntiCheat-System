@@ -1,0 +1,15 @@
+<%@ page pageEncoding="UTF-8" %>
+<% if(studentList!=null && studentList.total()>0){ %>
+<nav class="pagination" aria-label="Phân trang">
+  <p><%=studentList.offset()+1%>–<%=studentList.offset()+studentList.rows().size()%> / <%=studentList.total()%>
+    · Trang <%=studentList.page()%>/<%=studentList.pages()%></p>
+  <div class="pagination-btns">
+    <% if(studentList.page()>1){ %>
+      <button class="btn btn-sm" type="submit" form="student-exam-filters" name="page" value="<%=studentList.page()-1%>">← Trang trước</button>
+    <% } %>
+    <% if(studentList.page()<studentList.pages()){ %>
+      <button class="btn btn-sm" type="submit" form="student-exam-filters" name="page" value="<%=studentList.page()+1%>">Trang sau →</button>
+    <% } %>
+  </div>
+</nav>
+<% } %>

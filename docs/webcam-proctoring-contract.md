@@ -51,6 +51,8 @@ Chạy lại bằng lệnh kiểm thử webcam 7D.1 ở trên. Các biến thể
 
 Trang làm bài gửi metadata qua hàng đợi browser-proctoring và POST student/proctoring/events. NO_FACE và MULTIPLE_FACES dùng thời gian bất thường liên tục trong snapshot 7D.2. NORMAL chỉ kết thúc chuỗi nhận diện cục bộ. CAMERA_READY cũng biểu thị khôi phục; CAMERA_OFF biểu thị chưa bật hoặc đã chủ động tắt; CAMERA_INTERRUPTED và AI_UNAVAILABLE là thông tin kỹ thuật. Giới hạn hàng đợi và chính sách bỏ sự kiện khi rời trang của 7A áp dụng cả cho webcam.
 
+Hai tín hiệu AI đủ ngưỡng hiển thị popup nhắc nhở màu hổ phách với hướng điều chỉnh camera. Xác nhận nhắc nhở chỉ có tác dụng trên giao diện. Việc gửi sự kiện và lưu ảnh tuân theo cơ chế hiện có. Popup đỏ chính thức và kết thúc lượt thi có ưu tiên cao hơn. Xem [ma trận cảnh báo](anti-cheat-warning-audit.md).
+
 Mỗi bản tin mới có UUID. Retry dùng lại UUID. Máy chủ kiểm tra phiên, chủ lượt, thời hạn, trạng thái và snapshot trước khi thêm bản ghi mới với source BROWSER, severity INFO. Server không thể xác minh số khuôn mặt hay thời gian quan sát từ một báo cáo client. Giảng viên dùng Violation Review và quyết định FALSE_POSITIVE để bác bỏ nghi vấn. Các mã webcam không tham gia tạo proctoring_warnings hoặc chấm điểm.
 
 ## 7D.3B · Lưu ảnh bằng chứng khi có tín hiệu AI

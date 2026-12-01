@@ -111,6 +111,8 @@
 <span class="badge badge-purple"><%=escape(code)%></span>
 <span class="badge"><%=escape(event.get("severity"))%></span>
 <% if(officialWarning){ %><span class="badge badge-purple">Đã tạo cảnh báo chính thức</span><% } %>
+<% if(Set.of("NO_FACE","MULTIPLE_FACES").contains(code)){ %><span class="badge">Bất thường AI</span>
+<% } else if(Set.of("CAMERA_READY","CAMERA_OFF","CAMERA_INTERRUPTED","AI_UNAVAILABLE","HEARTBEAT_TIMEOUT","CONNECTION_LOST","CONNECTION_RESTORED","SESSION_REVOKED","SESSION_EXPIRED","SESSION_ACCESS_CHANGED").contains(code)){ %><span class="badge">Trạng thái kỹ thuật</span><% } %>
 <span><%=vn.edu.onlineexam.util.VietnamTime.display(event.get("server_received_at"))%></span>
 <% if (alreadyReviewed) { %><span class="badge badge-green">Đã xem xét</span>
 <% } else { %><span class="badge badge-red">Chưa xem xét</span><% } %>

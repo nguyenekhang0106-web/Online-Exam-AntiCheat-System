@@ -15,8 +15,10 @@ const profile=await mkdtemp(join(process.cwd(),"target","attempt-edge-"));
 const liveTest=process.argv.some(arg=>arg.startsWith("--live-"));
 const examRuntime=process.argv.includes("--exam-runtime");
 const examViewport=process.argv.includes("--exam-viewport");
-const headful=examRuntime && process.env.EXAM_RUNTIME_HEADFUL==="1";
-const fakeCamera=examRuntime || examViewport || process.argv.includes("--webcam-device") || liveTest;
+const headful=examRuntime && process.env.EXAM_RUNTIME_HEADFUL==="1"
+    || process.argv.includes("--webcam-device") && process.env.EXAM_WARNING_HEADFUL==="1"
+    || process.argv.includes("--focus-window") && process.env.EXAM_FOCUS_HEADFUL==="1";
+const fakeCamera=examRuntime || examViewport || process.argv.includes("--focus-window") || process.argv.includes("--webcam-device") || liveTest;
 if(liveTest){origin.protocol="https:";origin.port="18445";}
 const edge=spawn(join(process.env["ProgramFiles(x86)"],"Microsoft","Edge","Application","msedge.exe"),[
     ...(liveTest?["--ignore-certificate-errors"]:[]),...(fakeCamera?["--use-fake-device-for-media-stream","--enable-unsafe-swiftshader"]:["--disable-gpu"]),
@@ -68,6 +70,33 @@ try{ await (async()=>{
     await until(()=>evaluate("!!document.querySelector('input[type=password]')"),"login form");
     await evaluate("document.querySelector('input[name=email]').value='student@subject.invalid';document.querySelector('input[type=password]').value="+JSON.stringify(password)+";document.querySelector('form').requestSubmit()");
     await until(()=>evaluate("location.pathname.endsWith('/account')"),"student login");
+    }
+    if(process.argv.includes("--student-exam-lists")){
+        const screenshots=join("target","screenshots-student-exam-lists");
+        await mkdir(screenshots,{recursive:true});
+        for(const width of [390,1280]){
+            await call("Emulation.setDeviceMetricsOverride",{width,height:950,deviceScaleFactor:1,mobile:false});
+            for(const [route,selector,defaultStatus] of [["schedule",".schedule-list","OPEN"],["attempts",".attempt-list",""]]){
+                await navigate("student/"+route);
+                await until(()=>evaluate(`location.pathname.endsWith('/${route}') && document.querySelectorAll('${selector} > article').length===9`),route+" cards");
+                const layout=await evaluate(`({
+                    overflow:document.documentElement.scrollWidth > innerWidth,
+                    status:document.querySelector('select[name=status]').value,
+                    suggestions:document.querySelector('input[name=q]').list.options.length
+                })`);
+                if(layout.overflow || layout.status!==defaultStatus || layout.suggestions!==12)throw Error(route+" layout/filter "+JSON.stringify(layout));
+                const image=await call("Page.captureScreenshot",{format:"png"});
+                await writeFile(join(screenshots,`${route}-${width}.png`),Buffer.from(image.data,"base64"));
+                await evaluate(`document.querySelector('input[name=q]').value='kiem tra';document.querySelector('button[name=page][value="2"]').click()`);
+                await until(()=>evaluate(`new URLSearchParams(location.search).get('q')==='kiem tra' && document.querySelectorAll('${selector} > article').length===3`),route+" second page with search");
+                if(route==="attempts"){
+                    await evaluate("document.querySelector('[data-history-dialog]').click()");
+                    await until(()=>evaluate("!!document.querySelector('dialog[open]')"),"attempt details dialog");
+                }
+            }
+        }
+        console.log("PASS Edge 390/1280, no horizontal overflow, suggestion lists, pagination preserves search and history detail dialog");
+        return;
     }
     if(examRuntime){
         const devReplay=process.env.EXAM_RUNTIME_ASSETS_DEV==="1";
@@ -519,7 +548,7 @@ try{ await (async()=>{
         return;
     }
     if(process.argv.includes("--focus-before") || process.argv.includes("--focus-window")){
-        const dir="target/screenshots-exam-focus";
+        const dir=process.argv.includes("--focus-before")?"target/screenshots-exam-focus":"target/screenshots-fullscreen-recovery";
         await mkdir(dir,{recursive:true});
         const shot=async(name,session)=>{
             const {data}=await call("Page.captureScreenshot",{format:"png"},session);
@@ -550,13 +579,28 @@ try{ await (async()=>{
         await until(()=>child("!!doc.querySelector('#remaining') && document.fullscreenElement===frame"),"fullscreen survived start navigation",220);
         await until(()=>child("doc.querySelector('#contact-status').dataset.state==='online'"),"focused heartbeat");
         await until(()=>evaluate("document.querySelector('#exam-window-status').textContent.includes('đang mở')"),"main active status");
+        await call("Browser.setPermission",{permission:{name:"camera"},setting:"granted",origin:origin.origin});
+        await child("(doc.querySelector('[data-camera-start]').click(),true)",sessionId,true);
+        await until(()=>child("doc.querySelector('#face-state')?.dataset.faceState==='NORMAL'"),"AI observed camera before warning",240);
+        await child("(win.fixtureSource=doc.querySelector('video').srcObject,win.fixtureFrames=doc.querySelector('video').getVideoPlaybackQuality().totalVideoFrames,win.fixtureDeadline=doc.querySelector('#remaining').dataset.seconds,win.fixtureTime=win.performance.timeOrigin,true)");
         const takeUrl=await child("win.location.href");
         await child("([...doc.querySelectorAll('.option-card')].find(e=>e.textContent.trim()==='A').querySelector('input').click(),true)");
         await until(()=>child("doc.querySelector('.answer output').textContent==='Đã lưu'"),"focused autosave");
-        await run("document.exitFullscreen().then(()=>true)",sessionId);
-        await until(()=>child("doc.querySelector('#attempt-warning').open && doc.querySelector('#warning-policy').textContent.includes('1/3')"),"fullscreen recovery and first official warning",220);
+        await call("Input.dispatchKeyEvent",{type:"rawKeyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27},sessionId);
+        await call("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27},sessionId);
+        await pause(450);
+        const escapeExited=await run("!document.fullscreenElement",sessionId);
+        console.log("Fullscreen exit method",escapeExited?"Edge Escape":"Fullscreen API (CDP Escape did not leave fullscreen)");
+        if(!escapeExited)await run("document.exitFullscreen().then(()=>true)",sessionId);
+        await call("Page.bringToFront",{},sessionId);
+        try {
+            await until(()=>child("doc.querySelector('#attempt-warning').open && doc.querySelector('#warning-policy').textContent.includes('1/3')"),"fullscreen recovery and first official warning",220);
+        } catch (error) {
+            console.log("Warning diagnostic",await child("({visibility:doc.visibilityState,focus:doc.hasFocus(),count:doc.querySelector('#warning-count').textContent,policy:doc.querySelector('#warning-policy').textContent,notice:doc.querySelector('#fullscreen-notice').textContent})"));
+            throw error;
+        }
         if(await child("win.performance.getEntriesByType('resource').some(e=>e.name.endsWith('/warnings/ack'))"))throw Error("Warning acknowledged before confirmation");
-        for(const width of [390,1280]){
+        for(const width of [390,1280,1920]){
             await size(width,sessionId);
             const checks=await child("(()=>{const d=doc.querySelector('#attempt-warning');return {fits:d.getBoundingClientRect().right<=win.innerWidth && d.getBoundingClientRect().left>=0,focus:d.contains(doc.activeElement),animation:win.getComputedStyle(d).animationName}})()");
             if(!checks.fits || !checks.focus || checks.animation!=="exam-warning-entry")throw Error("Responsive modal "+JSON.stringify(checks));
@@ -565,11 +609,26 @@ try{ await (async()=>{
         await call("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]},sessionId);
         if(!await child("win.getComputedStyle(doc.querySelector('#attempt-warning')).animationName==='none'"))throw Error("Reduced motion warning");
         await call("Emulation.setEmulatedMedia",{features:[]},sessionId);
+        await child(`(()=>{
+            win.fullCalls=0;
+            win.realFullscreen=frame.requestFullscreen.bind(frame);
+            frame.requestFullscreen=()=>{
+                win.fullCalls++;
+                if(win.fullCalls===1)return frame.ownerDocument.createElement("div").requestFullscreen();
+                return win.realFullscreen();
+            };
+            doc.querySelector('#dismiss-warning').click();
+            return true;
+        })()`,sessionId,true);
+        await until(()=>child("doc.querySelector('#attempt-warning').open && !doc.querySelector('#restore-fullscreen').hidden && !document.fullscreenElement"),"browser rejection shows retry");
+        if(await child("win.performance.getEntriesByType('resource').some(e=>e.name.endsWith('/warnings/ack'))"))throw Error("ack followed rejected fullscreen");
+        await shot("retry-rejected",sessionId);
         await child("(doc.querySelector('#restore-fullscreen').click(),true)",sessionId,true);
-        await until(()=>child("document.fullscreenElement===frame"),"restore fullscreen");
-        if(!await child("doc.querySelector('#attempt-warning').open"))throw Error("Warning closed on fullscreen restore before confirmation");
-        await child("(doc.querySelector('#dismiss-warning').click(),true)");
+        await until(()=>child("document.fullscreenElement===frame && win.fullCalls===2"),"retry enters actual fullscreen");
         await until(()=>child("!doc.querySelector('#attempt-warning').open && win.performance.getEntriesByType('resource').some(e=>e.name.endsWith('/warnings/ack'))"),"warning closed after confirmation");
+        await until(()=>child("doc.querySelector('video').srcObject===win.fixtureSource && doc.querySelector('video').getVideoPlaybackQuality().totalVideoFrames>win.fixtureFrames && doc.querySelector('#face-state').dataset.faceState==='NORMAL' && win.fixtureTime===win.performance.timeOrigin && doc.querySelector('#remaining').dataset.seconds===win.fixtureDeadline && !!doc.querySelector('.answer input:checked')"),"camera frames, AI, answer and timer remain after recovery");
+        console.log("PASS fullscreen recovery preserved the camera source, AI, saved answer and timer without reload");
+        await child("(frame.requestFullscreen=win.realFullscreen,true)");
         const oldDocument=await child("win.performance.timeOrigin");
         await child("(win.location.reload(),true)");
         await until(()=>child("win.performance.timeOrigin!=="+oldDocument+" && doc.readyState==='complete' && doc.querySelector('.option-card input:checked') && document.fullscreenElement===frame"),"paper reload retained fullscreen and saved answer");
@@ -601,9 +660,28 @@ try{ await (async()=>{
         await until(()=>child("doc.querySelector('.answer output').textContent==='Đã lưu'",null),"recovered draft can be saved");
         await run("document.exitFullscreen().then(()=>true)");
         await until(()=>child("doc.querySelector('#warning-policy').textContent.includes('2/3')",null),"second official warning",220);
-        await child("(Object.defineProperty(doc,'hidden',{configurable:true,value:true}),doc.dispatchEvent(new win.Event('visibilitychange')),Object.defineProperty(doc,'hidden',{configurable:true,value:false}),doc.dispatchEvent(new win.Event('visibilitychange')),true)",null);
+        await child("frame.requestFullscreen().then(()=>true)",null,true);
+        await until(()=>child("document.fullscreenElement===frame && !doc.querySelector('#dismiss-warning').disabled",null),"already returned");
+        await child("(frame.requestFullscreen=()=>{throw Error('duplicate fullscreen request')},doc.querySelector('#dismiss-warning').click(),true)",null,true);
+        await until(()=>child("!doc.querySelector('#attempt-warning').open",null),"already full confirms without duplicate request");
+        await pause(1600); // A deliberate third exit, outside the detector's existing debounce window.
+        await run("document.exitFullscreen().then(()=>true)");
         await until(()=>child("doc.body.textContent.includes('Lượt thi đã kết thúc theo ngưỡng') && !document.fullscreenElement",null),"forced finish and fullscreen exits",220);
-        console.log("PASS popup, double activation, fullscreen through POST, modal/focus 390/1280, reload, blocker fallback, autosave and forced outcome");
+        console.log("PASS "+(headful?"headful":"headless")+" Edge popup 390/1280/1920, fullscreen reject/retry, active fullscreen confirmation, autosave and forced outcome");
+        return;
+    }
+    if(process.argv.includes("--focus-ordinary-warning")){
+        await navigate("student/attempts?action=take&id="+id);
+        await until(()=>evaluate("document.querySelector('#attempt-warning')?.open"),"ordinary warning");
+        if(!await evaluate(`(() => {
+            const button=document.querySelector('#dismiss-warning');
+            if(button.textContent.includes('toàn màn hình') || document.querySelector('#enter-fullscreen')
+                || !document.querySelector('#restore-fullscreen').hidden)return false;
+            button.click();
+            return true;
+        })()`))throw Error("ordinary warning incorrectly requires fullscreen");
+        await until(()=>evaluate("!document.querySelector('#attempt-warning').open && !document.fullscreenElement"),"ordinary warning acknowledged");
+        console.log("PASS unrelated warning on an exam without required fullscreen");
         return;
     }
     if(liveTest){
@@ -920,8 +998,27 @@ try{ await (async()=>{
         await until(()=>evaluate("document.querySelector('#face-state').textContent.includes('một khuôn mặt')"),"model sees single face");
         await evaluate("window.scene=0");
         await until(()=>evaluate("faceReceipts.has('NO_FACE')"),"blank frames to event API",240);
+        const warningCount=await evaluate("document.querySelector('#warning-count').textContent");
+        await until(()=>evaluate("document.querySelector('#attempt-ai-reminder').open && !document.querySelector('#attempt-warning').open"),"no-face reminder");
+        const reminderScreens=join("target","screenshots-warning-audit");
+        await mkdir(reminderScreens,{recursive:true});
+        for(const width of [390,768,1280,1920]){
+            await call("Emulation.setDeviceMetricsOverride",{width,height:950,deviceScaleFactor:1,mobile:false});
+            if(!await evaluate("(()=>{const r=document.querySelector('#attempt-ai-reminder').getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight})()"))throw Error("AI reminder bounds "+width);
+            const image=await call("Page.captureScreenshot",{format:"png"});
+            await writeFile(join(reminderScreens,"no-face-"+width+".png"),Buffer.from(image.data,"base64"));
+        }
+        await evaluate("document.querySelector('#dismiss-ai-reminder').click()");
+        await pause(1000);
+        if(await evaluate("document.querySelector('#attempt-ai-reminder').open"))throw Error("duplicate reminder in continuous episode");
         await evaluate("window.scene=2");
         await until(()=>evaluate("faceReceipts.has('MULTIPLE_FACES')"),"two-face frames to event API",240);
+        await until(()=>evaluate("document.querySelector('#attempt-ai-reminder').open"),"multiple-faces reminder");
+        const multiImage=await call("Page.captureScreenshot",{format:"png"});
+        await writeFile(join(reminderScreens,"multiple-faces.png"),Buffer.from(multiImage.data,"base64"));
+        await evaluate("document.querySelector('#dismiss-ai-reminder').click()");
+        if(await evaluate("document.querySelector('#warning-count').textContent")!==warningCount)throw Error("AI changed warning counter");
+        console.log("PASS AI reminders at 390/768/1280/1920, continuous episode dedup and unchanged warning count");
         await evaluate("document.querySelector('video').srcObject=previousStream;clearInterval(sceneTimer);fixtureStream.getTracks().forEach(t=>t.stop())");
         console.log("PASS real MediaPipe preview frames -> threshold -> event API");
         const version=await(await fetch("http://127.0.0.1:"+port+"/json/version")).json();

@@ -1,0 +1,33 @@
+<%@ page pageEncoding="UTF-8" import="vn.edu.onlineexam.model.StudentExamList" %>
+<%
+  var studentList=(StudentExamList)request.getAttribute("studentExamList");
+  if(studentList!=null){
+    var studentQuery=studentList.query();
+    var statuses=studentSchedule
+        ? List.of("OPEN","UPCOMING","ENDED","")
+        : List.of("","IN_PROGRESS","SUBMITTED","AUTO_SUBMITTED","FORCED_SUBMITTED","CANCELLED","INVALIDATED");
+    var statusLabels=Map.of("", "Tất cả", "OPEN", "Đang mở", "UPCOMING", "Sắp mở", "ENDED", "Đã kết thúc",
+        "IN_PROGRESS", "Đang làm", "SUBMITTED", "Đã nộp", "AUTO_SUBMITTED", "Tự nộp khi hết giờ",
+        "FORCED_SUBMITTED", "Buộc nộp", "CANCELLED", "Đã hủy", "INVALIDATED", "Không hợp lệ");
+%>
+<div class="filter-card">
+  <form class="filters" id="student-exam-filters" method="get">
+    <% if(Boolean.TRUE.equals(request.getAttribute("focusedExam"))){ %><input type="hidden" name="focus" value="1"><% } %>
+    <label>Tìm theo tên bài
+      <input type="search" name="q" list="student-exam-titles" maxlength="200" placeholder="Nhập tên bài thi…" value="<%=escape(studentQuery.term())%>">
+    </label>
+    <datalist id="student-exam-titles">
+      <% for(String title:studentList.suggestions()){ %><option value="<%=escape(title)%>"></option><% } %>
+    </datalist>
+    <label>Trạng thái
+      <select name="status">
+        <% for(String state:statuses){ %>
+          <option value="<%=state%>" <%=state.equals(studentQuery.status())?"selected":""%>><%=statusLabels.get(state)%></option>
+        <% } %>
+      </select>
+    </label>
+    <button class="btn btn-primary" type="submit">Lọc</button>
+    <a class="btn" href="<%=studentSchedule?"schedule":Boolean.TRUE.equals(request.getAttribute("focusedExam"))?"attempts?focus=1":"attempts"%>">Đặt lại</a>
+  </form>
+</div>
+<% } %>

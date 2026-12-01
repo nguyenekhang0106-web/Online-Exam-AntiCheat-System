@@ -5,14 +5,17 @@
 <div class="page-header">
   <div class="page-header-info">
     <h1>Lịch thi của tôi</h1>
-    <p class="page-subtitle">Danh sách các kỳ thi đang mở hoặc sắp diễn ra dành cho bạn (giờ Việt Nam, UTC+7).</p>
+    <p class="page-subtitle">Lịch thi sắp xếp theo thời điểm mở, mới nhất trước (giờ Việt Nam, UTC+7).</p>
   </div>
   <div class="page-actions">
     <a class="btn" href="attempts">Lịch sử lượt thi</a>
   </div>
 </div>
 
+<% boolean studentSchedule=true; %>
+<%@ include file="student-list-filters.jspf" %>
 <%@ include file="calendar.jspf" %>
+<%@ include file="student-list-pagination.jspf" %>
 
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>

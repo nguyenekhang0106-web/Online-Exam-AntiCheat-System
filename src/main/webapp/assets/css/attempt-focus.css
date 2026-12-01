@@ -33,7 +33,7 @@
 }
 
 /* ---------- Top-Layer Warning Modal ---------- */
-#attempt-warning {
+#attempt-warning, #attempt-ai-reminder {
     box-sizing: border-box;
     width: min(31rem, calc(100% - 2rem));
     max-height: calc(100% - 2rem);
@@ -46,7 +46,9 @@
     box-shadow: 0 20px 52px rgba(25, 21, 33, 0.34);
 }
 #attempt-warning[open] { animation: exam-warning-entry .38s ease-out both; }
-#attempt-warning::backdrop { background: rgba(33, 22, 44, 0.56); backdrop-filter: blur(3px); }
+#attempt-warning::backdrop, #attempt-ai-reminder::backdrop { background: rgba(33, 22, 44, 0.56); backdrop-filter: blur(3px); }
+#attempt-ai-reminder { border-color: #ebcd91; border-top-color: #ad6800; }
+#attempt-ai-reminder .exam-warning-heading { color: #825000; }
 .exam-warning-heading { display: flex; align-items: center; gap: .65rem; color: #a4262c; }
 .exam-warning-heading svg { flex: none; }
 .exam-warning-heading h2 { margin: 0; font-size: 1.18rem; }

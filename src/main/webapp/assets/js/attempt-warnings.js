@@ -7,10 +7,24 @@
     const pending = new Map();
     const confirmed = new Set();
     const dismiss = document.querySelector('#dismiss-warning');
+    const fullscreenButton = document.querySelector('#enter-fullscreen');
+    const reminder = document.querySelector('#attempt-ai-reminder');
+    const webcam = document.querySelector('[data-webcam]');
+    const reminderText = {
+        NO_FACE: 'Camera chưa nhận diện được khuôn mặt trong thời gian quy định. Hãy ngồi trong khung hình và kiểm tra góc camera, ánh sáng.',
+        MULTIPLE_FACES: 'Camera nhận diện nhiều khuôn mặt trong thời gian quy định. Hãy điều chỉnh khung hình để chỉ có bạn xuất hiện.'
+    };
+    const deadline = performance.now() + Number(document.querySelector('#remaining').dataset.seconds) * 1000;
+    let queuedReminder;
+    const surface = window.frameElement || document.documentElement;
+    const isFullscreen = () => surface.ownerDocument.fullscreenElement === surface;
+    const confirmLabel = dismiss.textContent;
+    let fullscreenWarning = false, fullscreenKey, checkedKey;
     let stopped = false, timer, checking = false, refreshRequested = false, acknowledging = false;
     const csrf = document.querySelector('input[name="csrf"]').value;
     function open() {
         if (stopped || dialog.open) return;
+        if (reminder?.open) reminder.close();
         dialog.hidden = false;
         dialog.showModal();
     }
@@ -19,18 +33,75 @@
         dialog.hidden = true;
         messages.replaceChildren();
         notice.hidden = restore.hidden = true;
+        fullscreenWarning = false;
+        fullscreenKey = checkedKey = undefined;
+        render();
     }
     function stop() {
         stopped = true;
+        queuedReminder = undefined;
+        if (reminder?.open) reminder.close();
         clearTimeout(timer);
         close();
     }
     dialog.addEventListener('cancel', event => event.preventDefault());
-    dismiss.addEventListener('click', async () => {
-        if (acknowledging || stopped) return;
+    function showReminder() {
+        if (!queuedReminder || stopped || document.hidden || performance.now() >= deadline
+            || checking || acknowledging || dialog.open || fullscreenKey) return;
+        document.querySelector('#ai-reminder-message').textContent = reminderText[queuedReminder];
+        if (!reminder.open) reminder.showModal();
+    }
+    if (reminder && webcam) {
+        webcam.addEventListener('face:state', ({detail}) => {
+            if (stopped || detail?.version !== 1) return;
+            if (detail.state === 'NORMAL') {
+                queuedReminder = undefined;
+                return;
+            }
+            if (!Object.hasOwn(reminderText, detail.state)) return;
+            queuedReminder = detail.state;
+            showReminder();
+        });
+        for (const event of ['webcam:stopped', 'webcam:ai-unavailable']) {
+            webcam.addEventListener(event, () => {
+                queuedReminder = undefined;
+                if (reminder.open) reminder.close();
+            });
+        }
+        reminder.addEventListener('cancel', event => event.preventDefault());
+        document.querySelector('#dismiss-ai-reminder').addEventListener('click', () => {
+            queuedReminder = undefined;
+            reminder.close();
+        });
+    }
+    function render() {
+        const needsFullscreen = fullscreenWarning && fullscreenButton && !isFullscreen();
+        dismiss.textContent = needsFullscreen ? 'Xác nhận và trở lại toàn màn hình' : confirmLabel;
+        dismiss.disabled = restore.disabled = stopped || acknowledging || Boolean(fullscreenKey);
+        if (!needsFullscreen) restore.hidden = true;
+    }
+    async function confirm() {
+        if (acknowledging || stopped || fullscreenKey) return;
         acknowledging = true;
-        dismiss.disabled = true;
+        render();
         try {
+            if (fullscreenWarning && fullscreenButton && !isFullscreen()) {
+                const request = {};
+                // Synchronous dispatch invokes the Fullscreen API while click activation is still available.
+                try {
+                    window.dispatchEvent(new CustomEvent('attempt:request-fullscreen', {detail:request}));
+                    if (!request.result) throw Error('fullscreen unavailable');
+                    await request.result;
+                    if (!isFullscreen()) throw Error('fullscreen not entered');
+                } catch {
+                    if (!stopped) {
+                        notice.textContent = 'Chưa trở lại toàn màn hình. Trình duyệt chưa cho phép hoặc không hỗ trợ. Hãy bấm Thử lại.';
+                        notice.hidden = restore.hidden = false;
+                    }
+                    return;
+                }
+            }
+            if (stopped || fullscreenKey) return;
             for (const [id, token] of pending) {
                 const response = await post('ack', {token});
                 if (response.headers.get('X-Attempt-State') === 'FORCED_SUBMITTED') {
@@ -47,23 +118,32 @@
             policy.textContent = 'Chưa gửi được xác nhận. Kiểm tra kết nối rồi bấm xác nhận lại.';
         } finally {
             acknowledging = false;
-            dismiss.disabled = false;
+            render();
             void poll();
         }
-    });
-    restore.addEventListener('click', () => document.querySelector('#enter-fullscreen')?.click());
-    window.addEventListener('attempt:fullscreen-exit', () => {
-        if (stopped) return;
-        notice.hidden = restore.hidden = false;
+    }
+    dismiss.addEventListener('click', confirm);
+    restore.addEventListener('click', confirm);
+    window.addEventListener('attempt:fullscreen-exit', ({detail:key}) => {
+        if (stopped || !fullscreenButton) return;
+        fullscreenWarning = true;
+        if (key) { fullscreenKey = key; checkedKey = undefined; }
+        notice.hidden = false;
+        restore.hidden = true;
         notice.textContent = 'Bạn vừa thoát toàn màn hình. Máy chủ sẽ kiểm tra tín hiệu theo quy định của đề.';
+        render();
         open();
     });
+    window.addEventListener('attempt:fullscreen-checked', ({detail:key}) => {
+        if (key === fullscreenKey) checkedKey = key;
+    });
     window.addEventListener('attempt:fullscreen-restored', () => {
+        render();
         notice.hidden = restore.hidden = true;
         if (!messages.childElementCount && dialog.open)
             policy.textContent = 'Đã quay lại toàn màn hình. Bấm xác nhận để tiếp tục.';
     });
-    for (const event of ['pagehide','attempt:leaving','attempt:terminal'])
+    for (const event of ['pagehide','attempt:leaving','attempt:terminal','attempt:contact-ended'])
         window.addEventListener(event, stop);
     document.querySelector('#timeout').addEventListener('submit', stop);
     async function post(action, fields) {
@@ -77,6 +157,8 @@
         if (checking) { refreshRequested = true; return; }
         clearTimeout(timer);
         checking = true;
+        const evaluatedKey = checkedKey;
+        let evaluated = false;
         try {
             const start = performance.now();
             const response = await post('claim', {});
@@ -84,16 +166,19 @@
             const count=response.headers.get('X-Warning-Count'), limit=response.headers.get('X-Warning-Limit');
             const penalty=response.headers.get('X-Warning-Penalty');
             if(count!==null)document.querySelector('#warning-count').textContent='Cảnh báo: '+count+(limit?' / '+limit:'');
-            else if(response.headers.get('X-Warning-Availability')==='LEGACY_INACTIVE')
+            else if(response.headers.get('X-Warning-Availability')==='LEGACY_INACTIVE'){
                 document.querySelector('#warning-count').textContent='Cảnh báo: chính sách cũ';
                 document.querySelector('#warning-count').title='Lượt này ghi nhận tín hiệu giám sát. Cảnh báo chính thức chưa được kích hoạt cho lượt theo chính sách cũ.';
+            }
             if (response.headers.get('X-Attempt-State') === 'FORCED_SUBMITTED') {
                 window.dispatchEvent(new Event('attempt:terminal'));
                 location.reload();
                 return;
             }
+            evaluated = response.ok && response.status !== 200;
             if (response.status !== 200) return;
             const message = await response.text();
+            evaluated = true;
             const token = response.headers.get('X-Warning-Claim');
             const id = response.headers.get('X-Warning-Id');
             if (!token || !id || stopped || document.hidden || performance.now() - start > 25000) return;
@@ -108,7 +193,10 @@
                 const item = document.createElement('li');
                 item.textContent = message;
                 messages.append(item);
-                if (response.headers.get('X-Warning-Rule') === 'FULLSCREEN_EXIT') notice.hidden = true;
+                if (response.headers.get('X-Warning-Rule') === 'FULLSCREEN_EXIT' && fullscreenButton) {
+                    fullscreenWarning = true;
+                    render();
+                }
                 policy.textContent = limit
                     ? `Cảnh báo ${count}/${limit} · Còn ${Math.max(0, Number(limit) - Number(count))} trước ngưỡng. Đạt ngưỡng sẽ kết thúc lượt thi và trừ ${penalty} điểm, thấp nhất là 0.`
                     : `Đã ghi nhận ${count} cảnh báo. Đề này áp dụng nhắc nhở, bạn được tiếp tục làm bài.`;
@@ -117,7 +205,14 @@
         } catch {
             // Loss of connectivity leaves the lease to expire on the server.
         } finally {
+            if (!stopped && evaluated && evaluatedKey && evaluatedKey === fullscreenKey) {
+                fullscreenKey = checkedKey = undefined;
+                if (!notice.hidden && !isFullscreen())
+                    notice.textContent = 'Xác nhận để trở lại toàn màn hình và tiếp tục làm bài.';
+                render();
+            }
             checking = false;
+            showReminder();
             const delay = refreshRequested ? 0 : 8000;
             refreshRequested = false;
             if (!stopped && !document.hidden) timer = setTimeout(poll, delay);

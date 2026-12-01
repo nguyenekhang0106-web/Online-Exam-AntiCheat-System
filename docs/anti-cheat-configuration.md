@@ -1,4 +1,6 @@
 # Audit 7E.5
+
+[Ma trận đối chiếu cảnh báo trước 7G.1](anti-cheat-warning-audit.md) gồm popup chính thức, nhắc nhở AI và sự cố kỹ thuật.
 | Chức năng | Chuỗi hiện có từ giao diện đến dữ liệu và Dashboard | Khoảng trống trước khi sửa |
 |---|---|---|
 | TAB_HIDDEN | browser-proctoring → servlet events → ProctoringService → proctoring_events. Snapshot focus bật mới thu. Vượt max_tab_switches sinh warning. | Form chỉnh giới hạn chỉ xuất hiện khi đã có mẫu. |
@@ -46,6 +48,8 @@ Các bảng và Bean hiện hữu gồm ProctoringPolicy, Exam, ExamAttempt, Att
 Trang chuẩn bị mở cửa sổ có tên theo đề bằng thao tác người dùng. Cửa sổ chứa khung cùng nguồn để cập nhật trang chuẩn bị, bài thi, xác nhận và lịch sử. Nếu trình duyệt chặn popup, cùng luồng mở ngay trong tab hiện tại. Trang chính báo trạng thái và đưa focus về cửa sổ đang mở. Khi đóng hoặc tải lại cửa sổ, trang chuẩn bị đọc lượt còn mở từ server. POST bắt đầu dùng guard của trang và kiểm tra lượt hiện có trong transaction.
 
 Với đề theo dõi toàn màn hình, nút bắt đầu hoặc tiếp tục gọi Fullscreen API trên phần tử khung từ thao tác click. Khung giữ nguyên qua POST/303 và GET bài thi. Trình duyệt quyết định cho phép, giao diện đưa hướng dẫn ở đầu bài khi bị từ chối. Detector chỉ xét việc chuyển từ toàn màn hình đã quan sát được sang trạng thái thường trong trang bài thi còn hoạt động. Chuyển tiếp khi đóng/tải lại được loại khi pagehide xảy ra trước lượt gửi trì hoãn; trong lúc xin quyền camera, detector không suy diễn vi phạm từ chuyển focus hoặc fullscreen. Popup khôi phục toàn màn hình giải thích tín hiệu đang được kiểm tra.
+
+Sau tín hiệu thoát fullscreen, popup chờ server xử lý và kiểm tra cảnh báo. Nếu lượt còn hoạt động, nút **Xác nhận và trở lại toàn màn hình** gọi API đồng bộ trong thao tác click, rồi mới gửi ACK sau khi phần tử thi thực sự vào fullscreen. Nếu trình duyệt từ chối, popup giữ nguyên và hiện nút thử lại. Nếu sinh viên đã quay lại fullscreen thì chỉ gửi ACK. Cảnh báo khác dùng xác nhận bình thường. Trạng thái buộc nộp đóng popup và chuyển sang kết quả của lượt.
 
 Warning chính thức vẫn theo claim/ACK và số đếm của server. Response claim bổ sung ID cảnh báo, mã quy tắc và điểm trừ nếu enforcement bật. ID dùng gộp retry vào cùng dialog; claim hợp lệ tiếp theo có thể thêm nội dung vào dialog đang mở. Dialog có focus, hỗ trợ giảm chuyển động và ACK sau khi render. Tín hiệu AI và trạng thái kết nối giữ kênh riêng. Forced submission kết thúc dialog và tải trang terminal theo chính sách công bố điểm.
 

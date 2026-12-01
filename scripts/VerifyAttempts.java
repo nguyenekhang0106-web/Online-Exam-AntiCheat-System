@@ -611,6 +611,11 @@ class VerifyAttempts {
         AcceptAuth.base=java.net.URI.create("http://127.0.0.1:"+Integer.parseInt(args[0])+"/online-exam/");
         verifySingleFlight(factory);
 
+        if("1".equals(System.getenv("STUDENT_EXAM_LIST_TEST"))){
+            try(var c=factory.open()){verifyStudentExamLists(c);}
+            return;
+        }
+
         if("1".equals(System.getenv("EXAM_RUNTIME_TEST"))){
             var student=VerifyRoles.login("student@subject.invalid");
             try(var c=factory.open()){
@@ -843,7 +848,7 @@ class VerifyAttempts {
             var student=VerifyRoles.login("student@subject.invalid");
             String token=csrf(student);
             try(var c=factory.open()){
-                sql(c,"UPDATE exams SET status='PUBLISHED',policy_snapshot_json=JSON_OBJECT('warn_on_focus_loss',1,'max_tab_switches',0,'require_fullscreen',1,'max_fullscreen_exits',0,'enforcement',JSON_OBJECT('version',1,'enabled',1,'warning_limit',3,'penalty_points',1)) WHERE id=?",1);
+                sql(c,"UPDATE exams SET status='PUBLISHED',policy_snapshot_json=JSON_OBJECT('warn_on_focus_loss',1,'max_tab_switches',0,'require_fullscreen',1,'max_fullscreen_exits',0,'enforcement',JSON_OBJECT('version',1,'enabled',1,'warning_limit',3,'penalty_points',1),'webcam',JSON_OBJECT('version',2,'mode','OPTIONAL','no_face',1,'no_seconds',2)) WHERE id=?",1);
                 sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(1,1,2,1)");
                 sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(1,3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)");
                 if("before".equals(System.getenv("EXAM_FOCUS_TEST"))){
@@ -867,8 +872,8 @@ class VerifyAttempts {
                     check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE exam_id=?",1)==1,"single attempt despite reopen");
                     check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE exam_id=? AND status='FORCED_SUBMITTED' AND penalty_score=1 AND total_score=1",1)==1,"server forced grading");
                     check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings w JOIN exam_attempts a ON a.id=w.attempt_id WHERE a.exam_id=?",1)==3,"three server warnings");
-                    check(scalar(c,"SELECT COUNT(*) FROM proctoring_events e JOIN exam_attempts a ON a.id=e.attempt_id WHERE a.exam_id=? AND e.event_code='FULLSCREEN_EXIT'",1)==2,"exactly two actual fullscreen exits");
-                    System.out.println("PASS one attempt, persisted answer score, exactly three warnings and two actual exits");
+                    check(scalar(c,"SELECT COUNT(*) FROM proctoring_events e JOIN exam_attempts a ON a.id=e.attempt_id WHERE a.exam_id=? AND e.event_code='FULLSCREEN_EXIT'",1)==3,"exactly three actual fullscreen exits");
+                    System.out.println("PASS one attempt, persisted answer score, exactly three warnings for three exits including forced submission");
                     long previous=scalar(c,"SELECT id FROM exam_attempts WHERE exam_id=?",1);
                     status(student,token+"&action=start&exam=1&previous="+previous+"&focus=1",303);
                     long next=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",1);
@@ -921,6 +926,11 @@ class VerifyAttempts {
                     check(auto.statusCode()==303 && auto.headers().firstValue("Location").orElse("").endsWith("attempts?focus=1"),"focused timeout redirect");
                     check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE id=? AND status='AUTO_SUBMITTED' AND graded_at IS NOT NULL",timeout)==1,"focused timeout graded");
                     System.out.println("PASS focused submit and deadline grade and return to focused history");
+                    sql(c,"UPDATE exams SET max_attempts=2,policy_snapshot_json=JSON_SET(policy_snapshot_json,'$.require_fullscreen',0) WHERE id=?",scheduleExam);
+                    status(other,otherToken+"&action=start&exam="+scheduleExam+"&previous="+timeout,303);
+                    long ordinary=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",scheduleExam);
+                    check(other.send("student/proctoring/events",otherToken+"&attempt="+ordinary+"&code=TAB_HIDDEN&key="+UUID.randomUUID()).statusCode()==201,"ordinary warning fixture");
+                    browser(ordinary,0,0,0,other,"--focus-ordinary-warning");
                 }
             }
             return;
@@ -1021,6 +1031,7 @@ class VerifyAttempts {
                 }
                 long requiredAttempt=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",1);
                 check(scalar(c,"SELECT COUNT(DISTINCT event_code) FROM proctoring_events WHERE attempt_id=? AND event_code IN ('NO_FACE','MULTIPLE_FACES')",requiredAttempt)==2,"browser delivered both AI codes");
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings w JOIN proctoring_events e ON e.id=w.source_event_id WHERE w.attempt_id=? AND e.event_code IN ('NO_FACE','MULTIPLE_FACES')",requiredAttempt)==0,"AI events create no official warning");
                 check(student.send(route,token+"&code=NO_FACE&key="+UUID.randomUUID()+"&attempt="+requiredAttempt).statusCode()==409,"closed attempt rejects AI");
                 check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id>? AND event_code='CAMERA_READY'",0)>0,"camera readiness delivered to MySQL");
                 for (String terminal : List.of("timeout","force")) {
@@ -1356,6 +1367,56 @@ class VerifyAttempts {
         }
         return parallel;
     }
+    static void verifyStudentExamLists(Connection c)throws Exception{
+        for(int i=1;i<=12;i++){
+            String title=String.format(Locale.ROOT,"Đề kiểm tra %02d",i);
+            sql(c,"INSERT INTO exams(id,subject_id,created_by,title,status,duration_minutes,pass_percentage) VALUES(?,1,2,?,'PUBLISHED',20,50)",i+10,title);
+            sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(?,3,TIMESTAMPADD(MINUTE,?,UTC_TIMESTAMP(3)),UTC_TIMESTAMP(3)+INTERVAL 2 HOUR,2)",i+10,-100+i);
+            sql(c,"INSERT INTO exam_attempts(exam_id,student_id,attempt_no,started_at,deadline_at,submitted_at,status) VALUES(?,3,1,TIMESTAMPADD(MINUTE,?,UTC_TIMESTAMP(3)),UTC_TIMESTAMP(3),TIMESTAMPADD(MINUTE,?,UTC_TIMESTAMP(3)),?)",
+                i+10,-100+i,-50+i,i==1?"AUTO_SUBMITTED":"SUBMITTED");
+        }
+        sql(c,"INSERT INTO exams(id,subject_id,created_by,title,status,duration_minutes,pass_percentage) VALUES(31,1,2,'Upcoming fixture','PUBLISHED',20,50),(32,1,2,'Ended fixture','PUBLISHED',20,50),(33,1,2,'Other student fixture','PUBLISHED',20,50)");
+        sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(31,3,UTC_TIMESTAMP()+INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 2 HOUR,2),(32,3,UTC_TIMESTAMP()-INTERVAL 2 HOUR,UTC_TIMESTAMP()-INTERVAL 1 HOUR,2),(33,4,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)");
+        sql(c,"INSERT INTO exam_attempts(exam_id,student_id,attempt_no,started_at,deadline_at,status) VALUES(33,4,1,UTC_TIMESTAMP(),UTC_TIMESTAMP()+INTERVAL 1 HOUR,'IN_PROGRESS')");
+        var student=VerifyRoles.login("student@subject.invalid");
+        var schedule=student.send("student/schedule",null);
+        var body=schedule.body();
+        check(schedule.statusCode()==200 && body.split("<article>",-1).length==10
+            && body.indexOf(">Đề kiểm tra 12</h3>") < body.indexOf(">Đề kiểm tra 04</h3>")
+            && body.contains(">Đề kiểm tra 12</h3>") && body.contains("<option value=\"Đề kiểm tra 01\"></option>")
+            && !body.contains(">Upcoming fixture</h3>") && !body.contains("<option value=\"Upcoming fixture\">")
+            && !body.contains("Ended fixture") && !body.contains("Other student fixture"),
+            "schedule defaults to open, newest first, 9 cards, scoped suggestions");
+        check(student.send("student/schedule?status=UPCOMING",null).body().contains(">Upcoming fixture</h3>"),"upcoming filter");
+        check(student.send("student/schedule?status=ENDED",null).body().contains(">Ended fixture</h3>"),"ended filter");
+        check(student.send("student/schedule?status=",null).body().contains(">Upcoming fixture</h3>"),"explicit all");
+        check(student.send("student/schedule?status=OPEN&q=de+kiem+tra&page=2",null).body().contains(">Đề kiểm tra 01</h3>"),"accent-insensitive schedule search and page 2");
+        var attempts=student.send("student/attempts",null);
+        body=attempts.body();
+        check(attempts.statusCode()==200 && body.split("<article>",-1).length==10
+            && body.contains(">Đề kiểm tra 12</h2>") && body.indexOf(">Đề kiểm tra 12</h2>") < body.indexOf(">Đề kiểm tra 04</h2>")
+            && body.contains("<option value=\"Đề kiểm tra 01\"></option>") && !body.contains("Other student fixture"),
+            "history newest first, 9 cards, scoped suggestions");
+        body=student.send("student/attempts?q=kiem+tra&status=SUBMITTED&page=2&focus=1",null).body();
+        check(body.split("<article>",-1).length==3 && body.contains(">Đề kiểm tra 02</h2>") && body.contains("name=\"focus\" value=\"1\""),
+            "filtered second page and focused return");
+        check(student.send("student/attempts?q=de+kiem+tra&status=AUTO_SUBMITTED",null).body().contains(">Đề kiểm tra 01</h2>"),
+            "history accent-insensitive search and auto-submission filter");
+        System.out.println("PASS student exam lists default OPEN, newest first, scoped suggestions, status, accent-insensitive search and 9-card pages");
+        browser(0,0,0,0,student,"--student-exam-lists");
+        sql(c,"UPDATE exams SET result_release_mode='IMMEDIATE',attempt_score_policy='HIGHEST' WHERE id=11");
+        sql(c,"UPDATE exam_attempts SET total_score=9,max_score=10,percentage=90,passed=1,graded_at=submitted_at WHERE exam_id=11 AND student_id=3");
+        sql(c,"INSERT INTO exam_attempts(exam_id,student_id,attempt_no,started_at,deadline_at,submitted_at,status,total_score,max_score,percentage,passed,graded_at) VALUES(11,3,2,UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3),'SUBMITTED',6,10,60,1,UTC_TIMESTAMP(3))");
+        body=student.send("student/attempts?q=kiem+tra+01&status=SUBMITTED",null).body();
+        check(body.contains("6.00 / 10.00") && !body.contains("Kết quả được chọn"),"filtered history does not recalculate the chosen grade");
+        body=student.send("student/attempts?q=kiem+tra+01&status=AUTO_SUBMITTED",null).body();
+        check(body.contains("9.00 / 10.00") && body.contains("Kết quả được chọn"),"published chosen grade remains visible");
+        var teacher=VerifyRoles.login("teacher@attempt.invalid");
+        body=teacher.send("teacher/attempts",null).body();
+        check(body.contains("Xem danh sách sinh viên") && !body.contains("student-exam-filters"),"teacher grouped history preserved");
+        System.out.println("PASS filtered student history preserves chosen grade and teacher grouped history");
+    }
+
     static long verifyExamUi(Connection c,AcceptAuth teacher,String tc)throws Exception{
             browser(0,0,0,0,teacher,"--policy-config");
             long uiExam=scalar(c,"SELECT id FROM exams WHERE created_by=? AND title='Policy UI fixture'",2);

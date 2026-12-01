@@ -5,9 +5,11 @@ import vn.edu.onlineexam.websocket.DashboardSockets.Kind;
 import java.math.BigDecimal;
 import java.sql.*;
 import java.time.*;
+import java.text.Normalizer;
 import java.util.*;
 import vn.edu.onlineexam.dao.*;
 import vn.edu.onlineexam.dao.ExamAssignmentDao.Scope;
+import vn.edu.onlineexam.model.StudentExamList;
 import vn.edu.onlineexam.service.QuestionBankService.Access;
 
 public final class ExamService {
@@ -70,12 +72,28 @@ public final class ExamService {
     }
     public List<Map<String,Object>> subjects(Access a)throws SQLException{return session(a,TEACHER,c->QuestionCatalogDao.subjects(c,null));}
     public List<Map<String,Object>> policies(Access a)throws SQLException{return session(a,TEACHER,c->exams.policies(c,a.actor().id()));}
-    public List<Map<String,Object>> calendar(Access a)throws SQLException{
+    public StudentExamList calendar(Access a,StudentExamList.Query query)throws SQLException{
         return session(a,Set.of("STUDENT"),c->{
             var slots=assignments.schedule(c,null,a.actor().id());
             markCalendarConflicts(slots);
-            return slots;
+            var byStatus=slots.stream().filter(slot -> query.status().isEmpty() || query.status().equals(slot.get("window_state"))).toList();
+            var suggestions=byStatus.stream().map(slot -> (String)slot.get("title")).distinct().sorted(String.CASE_INSENSITIVE_ORDER).toList();
+            String term=searchTitle(query.term());
+            var matching=byStatus.stream()
+                .filter(slot -> searchTitle((String)slot.get("title")).contains(term))
+                .sorted(Comparator.<Map<String,Object>,LocalDateTime>comparing(slot -> (LocalDateTime)slot.get("opens_at")).reversed()
+                    .thenComparing(slot -> (String)slot.get("scope")).thenComparingLong(slot -> number(slot,"id")))
+                .toList();
+            long page=query.pageFor(matching.size());
+            int start=(int)((page-1)*StudentExamList.PAGE_SIZE);
+            return new StudentExamList(query,matching.subList(start,Math.min(matching.size(),start+StudentExamList.PAGE_SIZE)),
+                suggestions,matching.size(),page);
         });
+    }
+
+    private static String searchTitle(String title) {
+        return Normalizer.normalize(title.toLowerCase(Locale.ROOT), Normalizer.Form.NFD)
+            .replaceAll("\\p{M}", "").replace('đ', 'd');
     }
 
     // schedule() returns this student's windows in ascending opens_at order.

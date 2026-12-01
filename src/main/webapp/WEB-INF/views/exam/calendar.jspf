@@ -1,6 +1,6 @@
 <%@ page pageEncoding="UTF-8" %>
 <% var schedule=(List<Map<String,Object>>)request.getAttribute("schedule");
-   if(schedule.isEmpty()){ %><div class="empty-state">Chưa có lịch thi.</div><% } else { %>
+   if(schedule.isEmpty()){ %><div class="empty-state"><%=request.getAttribute("studentExamList")!=null?"Không có lịch thi phù hợp.":"Chưa có lịch thi."%></div><% } else { %>
 <div class="schedule-list">
 <% for(var slot:schedule){ %>
   <article>

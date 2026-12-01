@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.sql.SQLException;
 import java.util.*;
 import vn.edu.onlineexam.model.AuthUser;
+import vn.edu.onlineexam.model.StudentExamList;
 import vn.edu.onlineexam.service.*;
 import vn.edu.onlineexam.service.QuestionBankService.Access;
 import vn.edu.onlineexam.util.ConnectionFactory;
@@ -28,7 +29,14 @@ public final class AttemptServlet extends HttpServlet {
             if(!post){
                 switch(action){
                     case "media" -> {QuestionMediaResponse.send(r,s,service.questionMedia(a,number(r,"id"),number(r,"attachment")));return;}
-                    case "history" -> r.setAttribute("history",service.history(a));
+                    case "history" -> {
+                        if("STUDENT".equals(a.role())){
+                            var query=StudentExamList.Query.history(r.getParameter("q"),r.getParameter("status"),r.getParameter("page"));
+                            var history=service.studentHistory(a,query);
+                            r.setAttribute("studentExamList",history);
+                            r.setAttribute("history",history.rows());
+                        }else r.setAttribute("history",service.history(a));
+                    }
                     case "start" -> {long exam=number(r,"exam");r.setAttribute("admission",service.preview(a,exam));r.setAttribute("exam",exam);}
                     case "workspace" -> {
                         long exam=number(r,"exam");
