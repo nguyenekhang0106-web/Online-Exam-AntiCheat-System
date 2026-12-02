@@ -63,18 +63,32 @@
 </div>
 <% } %>
 
-<% if(request.getAttribute("subjects")!=null){ Map<String,Object> e=Map.of(); %>
+<% if(request.getAttribute("subjects")!=null){
+   var submittedErrors=(Map<String,String>)request.getAttribute("createErrors");
+   Map<String,Object> e=new HashMap<>();
+   if(submittedErrors!=null){
+     var formKeys=Map.ofEntries(Map.entry("title","title"),Map.entry("policy","policy_id"),Map.entry("mode","selection_mode"),
+        Map.entry("count","question_count"),Map.entry("duration","duration_minutes"),Map.entry("attempts","max_attempts"),
+        Map.entry("pass","pass_percentage"),Map.entry("instructions","instructions"),Map.entry("scorePolicy","attempt_score_policy"),
+        Map.entry("resultRelease","result_release_mode"),Map.entry("answerRelease","answer_release_mode"));
+     formKeys.forEach((input,column)->{String value=request.getParameter(input);if(value!=null)e.put(column,value);});
+     if("".equals(e.get("policy_id")))e.remove("policy_id");
+     e.put("shuffle_questions","on".equals(request.getParameter("shuffleQuestions")));
+     e.put("shuffle_options","on".equals(request.getParameter("shuffleOptions")));
+   } %>
 <div class="card" id="create-exam">
   <div class="card-header">
     <h2 class="card-title">Tạo đề nháp</h2>
     <span class="badge badge-pink">DRAFT</span>
   </div>
-  <form data-exam-write method="post" class="stack-form" style="max-width:100%">
+  <form data-exam-write data-exam-create method="post" action="<%=request.getContextPath()%>/teacher/exams#create-exam" class="stack-form" style="max-width:100%">
     <input type="hidden" name="csrf" value="${sessionScope.csrf}">
     <label>Môn học *
-      <select name="subject" required>
-        <% for(var subject:(List<Map<String,Object>>)request.getAttribute("subjects")){ %><option value="<%=subject.get("id")%>"><%=escape(subject.get("label"))%></option><% } %>
+      <select name="subject" required<%=submittedErrors==null?"":examFieldAttributes(submittedErrors,"subject")%>>
+        <option value="">Chọn môn học</option>
+        <% for(var subject:(List<Map<String,Object>>)request.getAttribute("subjects")){ %><option value="<%=subject.get("id")%>" <%=String.valueOf(subject.get("id")).equals(request.getParameter("subject"))?"selected":""%>><%=escape(subject.get("label"))%></option><% } %>
       </select>
+      <%=submittedErrors==null?"":examFieldError(submittedErrors,"subject")%>
     </label>
     <%@ include file="config.jspf" %>
     <div class="form-actions">
@@ -84,7 +98,7 @@
 </div>
 <% } %>
 
-<script src="<%=request.getContextPath()%>/assets/js/async-form.js"></script>
+<script src="<%=examAsset(application,"js/async-form.js")%>"></script>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>
 </html>

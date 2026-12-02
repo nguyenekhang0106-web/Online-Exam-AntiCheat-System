@@ -15,7 +15,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title><%=title%> | Online Exam</title>
+  <title><%=title%> | DUT Online Exam</title>
+  <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
   <link rel="stylesheet" href="<%=ctx%>/assets/css/app.css">
   <script defer src="<%=ctx%>/assets/js/password-visibility.js"></script>
   <script defer src="<%=ctx%>/assets/js/account-lifecycle.js"></script>
@@ -23,7 +24,7 @@
 <body>
 <div class="public-shell">
   <header class="public-nav">
-    <a class="btn btn-sm" href="<%=ctx%>/home">Online Exam</a>
+    <a class="btn btn-sm" href="<%=ctx%>/home">DUT Online Exam</a>
     <a class="btn btn-sm" href="<%=ctx%>/login">Đăng nhập</a>
   </header>
   <main class="public-main">

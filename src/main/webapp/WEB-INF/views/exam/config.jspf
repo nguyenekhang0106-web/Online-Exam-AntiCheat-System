@@ -1,45 +1,63 @@
 <%@ page pageEncoding="UTF-8" %>
+<%!
+  private String examFieldAttributes(Map<String,String> errors,String field){
+    return errors.containsKey(field)?" aria-invalid=\"true\" aria-describedby=\"exam-create-error-"+field+"\"":"";
+  }
+  private String examFieldError(Map<String,String> errors,String field){
+    return errors.containsKey(field)?"<span class=\"exam-field-error\" id=\"exam-create-error-"+field+"\">"+escape(errors.get(field))+"</span>":"";
+  }
+%>
+<% var configErrors=(Map<String,String>)request.getAttribute("createErrors");
+   if(configErrors==null)configErrors=Map.of(); %>
 <div class="stack-form" style="max-width:100%">
   <div class="form-grid-2">
     <label>Tên đề *
-      <input name="title" required maxlength="200" placeholder="Ví dụ: Kiểm tra giữa kỳ Web" value="<%=escape(e.getOrDefault("title",""))%>">
+      <input name="title" required maxlength="200" placeholder="Ví dụ: Kiểm tra giữa kỳ Web" value="<%=escape(e.getOrDefault("title",""))%>"<%=examFieldAttributes(configErrors,"title")%>>
+      <%=examFieldError(configErrors,"title")%>
     </label>
     <label>Mẫu quy định thi
-      <select name="policy">
+      <select name="policy"<%=examFieldAttributes(configErrors,"policy")%>>
         <option value="">Không áp dụng mẫu</option>
         <% Object currentPolicy=e.get("policy_id"); var policies=(List<Map<String,Object>>)request.getAttribute("policies");
-        if(currentPolicy!=null && policies.stream().noneMatch(row->currentPolicy.equals(row.get("id")))){ %><option selected value="<%=currentPolicy%>">Giữ mẫu hiện tại #<%=currentPolicy%></option><% }
-        for(var policy:policies){ %><option value="<%=policy.get("id")%>" <%=Objects.equals(currentPolicy,policy.get("id"))?"selected":""%>><%=escape(vn.edu.onlineexam.util.PolicyLabels.display(policy.get("policy_name")))%></option><% } %>
+        if(currentPolicy!=null && !configErrors.containsKey("policy") && policies.stream().noneMatch(row->String.valueOf(currentPolicy).equals(String.valueOf(row.get("id"))))){ %><option selected value="<%=escape(currentPolicy)%>">Giữ mẫu hiện tại #<%=escape(currentPolicy)%></option><% }
+        for(var policy:policies){ %><option value="<%=policy.get("id")%>" <%=String.valueOf(currentPolicy).equals(String.valueOf(policy.get("id")))?"selected":""%>><%=escape(vn.edu.onlineexam.util.PolicyLabels.display(policy.get("policy_name")))%></option><% } %>
       </select>
+      <%=examFieldError(configErrors,"policy")%>
     </label>
   </div>
 
   <div class="form-grid-2">
     <label>Cách chọn câu hỏi
-      <select name="mode">
+      <select name="mode"<%=examFieldAttributes(configErrors,"mode")%>>
         <option value="FIXED">Cố định</option>
         <option value="RANDOM_PER_ATTEMPT" <%="RANDOM_PER_ATTEMPT".equals(e.get("selection_mode"))?"selected":""%>>Ngẫu nhiên mỗi lượt</option>
       </select>
+      <%=examFieldError(configErrors,"mode")%>
     </label>
     <label>Số câu cần rút (để trống nếu cố định)
-      <input type="number" min="1" name="count" value="<%=escape(Objects.toString(e.get("question_count"),""))%>">
+      <input type="number" min="1" max="2147483647" name="count" value="<%=escape(Objects.toString(e.get("question_count"),""))%>"<%=examFieldAttributes(configErrors,"count")%>>
+      <%=examFieldError(configErrors,"count")%>
     </label>
   </div>
 
   <div class="form-grid-2" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr))">
     <label>Thời lượng (phút) *
-      <input name="duration" type="number" required min="1" max="32767" value="<%=e.getOrDefault("duration_minutes",45)%>">
+      <input name="duration" type="number" required min="1" max="32767" value="<%=escape(e.getOrDefault("duration_minutes",45))%>"<%=examFieldAttributes(configErrors,"duration")%>>
+      <%=examFieldError(configErrors,"duration")%>
     </label>
     <label>Số lượt tối đa *
-      <input name="attempts" type="number" required min="1" max="32767" value="<%=e.getOrDefault("max_attempts",1)%>">
+      <input name="attempts" type="number" required min="1" max="32767" value="<%=escape(e.getOrDefault("max_attempts",1))%>"<%=examFieldAttributes(configErrors,"attempts")%>>
+      <%=examFieldError(configErrors,"attempts")%>
     </label>
     <label>Điểm đạt (%) *
-      <input name="pass" type="number" required min="0" max="100" step=".01" value="<%=e.getOrDefault("pass_percentage",50)%>">
+      <input name="pass" type="number" required min="0" max="100" step=".01" value="<%=escape(e.getOrDefault("pass_percentage",50))%>"<%=examFieldAttributes(configErrors,"pass")%>>
+      <%=examFieldError(configErrors,"pass")%>
     </label>
   </div>
 
   <label>Hướng dẫn
-    <textarea name="instructions" rows="3" placeholder="Nhập hướng dẫn làm bài cho thí sinh…"><%=escape(Objects.toString(e.get("instructions"),""))%></textarea>
+    <textarea name="instructions" rows="3" placeholder="Nhập hướng dẫn làm bài cho thí sinh…"<%=examFieldAttributes(configErrors,"instructions")%>><%=escape(Objects.toString(e.get("instructions"),""))%></textarea>
+    <%=examFieldError(configErrors,"instructions")%>
   </label>
 
   <div class="form-actions" style="padding-top:0">
@@ -49,19 +67,22 @@
 
   <div class="form-grid-2" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">
     <label>Chọn điểm từ các lượt
-      <select name="scorePolicy">
+      <select name="scorePolicy"<%=examFieldAttributes(configErrors,"scorePolicy")%>>
         <% for(String option:List.of("HIGHEST","LATEST","FIRST")){ %><option <%=option.equals(e.get("attempt_score_policy"))?"selected":""%>><%=option%></option><% } %>
       </select>
+      <%=examFieldError(configErrors,"scorePolicy")%>
     </label>
     <label>Công bố kết quả
-      <select name="resultRelease">
+      <select name="resultRelease"<%=examFieldAttributes(configErrors,"resultRelease")%>>
         <% for(String option:List.of("MANUAL","IMMEDIATE","AFTER_CLOSE")){ %><option <%=option.equals(e.get("result_release_mode"))?"selected":""%>><%=option%></option><% } %>
       </select>
+      <%=examFieldError(configErrors,"resultRelease")%>
     </label>
     <label>Công bố đáp án
-      <select name="answerRelease">
+      <select name="answerRelease"<%=examFieldAttributes(configErrors,"answerRelease")%>>
         <% for(String option:List.of("NEVER","AFTER_CLOSE","MANUAL")){ %><option <%=option.equals(e.get("answer_release_mode"))?"selected":""%>><%=option%></option><% } %>
       </select>
+      <%=examFieldError(configErrors,"answerRelease")%>
     </label>
   </div>
 </div>

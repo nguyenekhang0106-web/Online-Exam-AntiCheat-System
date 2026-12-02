@@ -4,18 +4,17 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Online Exam | Hệ thống Thi Trắc Nghiệm Trực Tuyến</title>
+  <title>DUT Online Exam | Hệ thống Thi Trắc Nghiệm Trực Tuyến</title>
+  <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
   <link rel="stylesheet" href="${pageContext.request.contextPath}/assets/css/app.css">
 </head>
 <body>
 <div class="public-shell">
   <header class="public-nav">
     <div class="sidebar-brand" style="padding:0">
-      <span class="brand-mark" aria-hidden="true">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/><path d="M9 12l2 2 4-4"/></svg>
-      </span>
+      <img class="brand-mark brand-mark-dut" src="${pageContext.request.contextPath}/assets/img/dut-logo.jpg" alt="" width="32" height="32">
       <span class="brand-text">
-        <span class="brand-name">Online Exam</span>
+        <span class="brand-name">DUT Online Exam</span>
         <span class="brand-sub">Cổng thi trực tuyến</span>
       </span>
     </div>
@@ -55,7 +54,7 @@
       </div>
 
       <div class="hero-footer">
-        <span>© 2026 Online Exam</span>
+        <span>© 2026 DUT Online Exam</span>
         <span>Cổng thi trắc nghiệm trực tuyến</span>
       </div>
     </div>

@@ -100,9 +100,11 @@ public final class ExamDao extends QuestionCatalogDao {
         if(policy!=null)one(c,"SELECT id FROM proctoring_policies WHERE id=? AND created_by=? FOR UPDATE",policy,owner);
         update(c,"UPDATE exams SET policy_id=? WHERE id=?",policy,exam);
     }
-    public String transitionBlockReason(Connection c,long exam) throws SQLException {
-        if(exists(c,"SELECT 1 FROM exam_attempts WHERE exam_id=? AND status='IN_PROGRESS' LIMIT 1",exam))
+    public String transitionBlockReason(Connection c,long exam,boolean closing) throws SQLException {
+        String stillRunning=closing?" AND deadline_at>UTC_TIMESTAMP(3)":"";
+        if(exists(c,"SELECT 1 FROM exam_attempts WHERE exam_id=? AND status='IN_PROGRESS'"+stillRunning+" LIMIT 1",exam))
             return "Đề còn lượt thi đang làm. Hãy kiểm tra lại sau khi các lượt thi kết thúc.";
+        if(closing)return null;
         return exists(c,"""
             SELECT 1 FROM exam_course_assignments WHERE exam_id=? AND UTC_TIMESTAMP(3)>=opens_at AND UTC_TIMESTAMP(3)<closes_at
             UNION ALL SELECT 1 FROM exam_public_assignments WHERE exam_id=? AND UTC_TIMESTAMP(3)>=opens_at AND UTC_TIMESTAMP(3)<closes_at

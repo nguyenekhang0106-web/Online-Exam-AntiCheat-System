@@ -10,7 +10,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Chi tiết lớp học phần | Online Exam</title>
+  <title>Chi tiết lớp học phần | DUT Online Exam</title>
+  <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
   <link rel="stylesheet" href="../../assets/css/app.css">
   <link rel="stylesheet" href="../../assets/css/subjects.css">
 </head>

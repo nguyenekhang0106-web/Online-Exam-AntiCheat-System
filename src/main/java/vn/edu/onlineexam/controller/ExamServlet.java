@@ -33,6 +33,63 @@ public final class ExamServlet extends HttpServlet {
             Objects.requireNonNullElse(r.getParameter("answerRelease"),"NEVER"),p(r,"policy").isEmpty()?null:number(r,"policy"),
             Objects.requireNonNullElse(r.getParameter("mode"),"FIXED"),p(r,"count").isBlank()?null:Integer.valueOf(p(r,"count")));
     }
+    private static void integerField(HttpServletRequest r,Map<String,String> errors,String field,int max,String message){
+        try{int value=Integer.parseInt(p(r,field));if(value<1 || value>max)errors.put(field,message);}
+        catch(NumberFormatException invalid){errors.put(field,message);}
+    }
+    private static Map<String,String> createErrors(HttpServletRequest r){
+        var errors=new LinkedHashMap<String,String>();
+        try{if(number(r,"subject")<1)throw new NumberFormatException();}
+        catch(NumberFormatException invalid){errors.put("subject","Hãy chọn môn học.");}
+        String title=p(r,"title").strip();
+        if(title.isEmpty())errors.put("title","Hãy nhập tên đề.");
+        else if(title.codePointCount(0,title.length())>200)errors.put("title","Tên đề tối đa 200 ký tự.");
+        if(!p(r,"policy").isEmpty()){
+            try{if(number(r,"policy")<1)throw new NumberFormatException();}
+            catch(NumberFormatException invalid){errors.put("policy","Hãy chọn một mẫu quy định hợp lệ.");}
+        }
+        String mode=Objects.requireNonNullElse(r.getParameter("mode"),"FIXED");
+        if("RANDOM_PER_ATTEMPT".equals(mode))
+            integerField(r,errors,"count",Integer.MAX_VALUE,"Hãy nhập số câu cần rút là số nguyên dương.");
+        else if(!"FIXED".equals(mode))errors.put("mode","Hãy chọn cách chọn câu hỏi hợp lệ.");
+        else if(!p(r,"count").isBlank())errors.put("count","Để trống số câu cần rút khi chọn Cố định.");
+        integerField(r,errors,"duration",Short.MAX_VALUE,"Thời lượng phải là số nguyên từ 1 đến 32767 phút.");
+        integerField(r,errors,"attempts",Short.MAX_VALUE,"Số lượt tối đa phải là số nguyên từ 1 đến 32767.");
+        String passMessage="Điểm đạt phải từ 0 đến 100 và có tối đa 2 chữ số thập phân.";
+        try{
+            var pass=new BigDecimal(p(r,"pass"));
+            if(pass.signum()<0 || pass.compareTo(BigDecimal.valueOf(100))>0 || pass.scale()>2)errors.put("pass",passMessage);
+        }catch(NumberFormatException invalid){errors.put("pass",passMessage);}
+        if(p(r,"instructions").getBytes(java.nio.charset.StandardCharsets.UTF_8).length>65535)
+            errors.put("instructions","Hướng dẫn vượt giới hạn 65.535 byte. Hãy rút ngắn nội dung.");
+        choice(r,errors,"scorePolicy","Hãy chọn cách tính điểm hợp lệ.","HIGHEST","LATEST","FIRST");
+        choice(r,errors,"resultRelease","Hãy chọn cách công bố kết quả hợp lệ.","MANUAL","IMMEDIATE","AFTER_CLOSE");
+        choice(r,errors,"answerRelease","Hãy chọn cách công bố đáp án hợp lệ.","NEVER","AFTER_CLOSE","MANUAL");
+        return errors;
+    }
+    private static void choice(HttpServletRequest r,Map<String,String> errors,String field,String message,String... options){
+        String value=r.getParameter(field);
+        if(value!=null && !Set.of(options).contains(value))errors.put(field,message);
+    }
+    private void examList(HttpServletRequest r,Access access,int page,String term,String status,String sort)throws SQLException{
+        r.setAttribute("pageNumber",page);
+        r.setAttribute("rows",service.list(access,term,status,sort,page));
+        r.setAttribute("titleSuggestions",service.titles(access,status));
+        if("TEACHER".equals(access.role()))r.setAttribute("subjects",service.subjects(access));
+    }
+    private void invalidCreate(HttpServletRequest r,HttpServletResponse s,Access access,boolean async,Map<String,String> errors)
+        throws SQLException,ServletException,IOException{
+        s.setStatus(400);
+        r.setAttribute("createErrors",errors);
+        if(async){
+            s.setHeader("X-Exam-Validation","create");
+            r.getRequestDispatcher("/WEB-INF/views/exam/create-errors.jsp").forward(r,s);
+        }else{
+            examList(r,access,1,"","","latest");
+            r.setAttribute("policies",service.policies(access));
+            r.getRequestDispatcher("/WEB-INF/views/exam/list.jsp").forward(r,s);
+        }
+    }
     @Override protected void doGet(HttpServletRequest r,HttpServletResponse s)throws ServletException,IOException{handle(r,s,false);}
     @Override protected void doPost(HttpServletRequest r,HttpServletResponse s)throws ServletException,IOException{handle(r,s,true);}
     private void handle(HttpServletRequest r,HttpServletResponse s,boolean post)throws ServletException,IOException{
@@ -44,7 +101,14 @@ public final class ExamServlet extends HttpServlet {
             if(post){
                 if(!"TEACHER".equals(access.role()))throw new SecurityException();
                 long id, nextStamp=0;
-                if(action.equals("create"))id=service.create(access,number(r,"subject"),config(r));
+                if(action.equals("create")){
+                    var errors=createErrors(r);
+                    if(!errors.isEmpty()){invalidCreate(r,s,access,async,errors);return;}
+                    try{id=service.create(access,number(r,"subject"),config(r));}
+                    catch(ExamService.CreateFieldError invalid){
+                        invalidCreate(r,s,access,async,Map.of(invalid.field,invalid.getMessage()));return;
+                    }
+                }
                 else {
                     id=number(r,"id");long stamp=number(r,"stamp");
                     switch(action){
@@ -121,10 +185,7 @@ public final class ExamServlet extends HttpServlet {
                 r.setAttribute("detail",detail);r.setAttribute("schedule",detail.schedule());view="detail";
             }else{
                 int page=p(r,"page").isBlank()?1:Integer.parseInt(p(r,"page"));
-                r.setAttribute("pageNumber",page);
-                r.setAttribute("rows",service.list(access,p(r,"q"),p(r,"status"),p(r,"sort").isEmpty()?"latest":p(r,"sort"),page));
-                r.setAttribute("titleSuggestions",service.titles(access,p(r,"status")));
-                if("TEACHER".equals(access.role()))r.setAttribute("subjects",service.subjects(access));
+                examList(r,access,page,p(r,"q"),p(r,"status"),p(r,"sort").isEmpty()?"latest":p(r,"sort"));
             }
             if("TEACHER".equals(access.role()))r.setAttribute("policies",service.policies(access));
             r.getRequestDispatcher("/WEB-INF/views/exam/"+view+".jsp").forward(r,s);

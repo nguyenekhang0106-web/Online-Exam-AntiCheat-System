@@ -1,7 +1,8 @@
 <%@ page pageEncoding="UTF-8" contentType="text/html; charset=UTF-8" import="vn.edu.onlineexam.dao.ProctoringEventDao.Filter,vn.edu.onlineexam.dao.ProctoringEventDao.Page,static vn.edu.onlineexam.util.Html.escape" %>
 <!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Lịch sử giám sát | Online Exam</title>
+<title>Lịch sử giám sát | DUT Online Exam</title>
+<link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
 <link rel="stylesheet" href="<%=request.getContextPath()%>/assets/css/app.css">
 <style>
 .event-filter { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:14px; align-items:end }

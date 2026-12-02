@@ -1,7 +1,8 @@
 <%@ page pageEncoding="UTF-8" contentType="text/html; charset=UTF-8" import="java.util.List,vn.edu.onlineexam.dao.DashboardDao.ExamChoice,static vn.edu.onlineexam.util.Html.escape" %>
 <%@ page import="static vn.edu.onlineexam.util.ExamAssets.examAsset" %>
 <!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Giám sát cuộc thi | Online Exam</title>
+<title>Giám sát cuộc thi | DUT Online Exam</title>
+<link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
 <link rel="stylesheet" href="<%=request.getContextPath()%>/assets/css/app.css">
 <link rel="stylesheet" href="<%=request.getContextPath()%>/assets/css/proctoring-dashboard.css">
 <script type="module" src="<%=request.getContextPath()%>/assets/js/live-camera.js"></script>

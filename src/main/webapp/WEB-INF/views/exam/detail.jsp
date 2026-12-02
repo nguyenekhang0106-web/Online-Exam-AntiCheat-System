@@ -40,6 +40,7 @@
     <form data-exam-write method="post" style="margin:0">
       <%@ include file="keys.jspf" %>
       <button <%=detail.blockReason()!=null?"disabled aria-describedby='transition-note'":""%> class="<%=draft?"btn-success":published?"btn-danger":"btn"%>" name="action" value="<%=draft?"PUBLISHED":published?"CLOSED":"ARCHIVED"%>"><%=draft?"Công bố đề":published?"Đóng đề":"Lưu trữ đề"%></button>
+      <% if(published && detail.blockReason()==null){ %><p class="cell-sub">Đóng đề sẽ ngừng nhận lượt thi mới, kể cả khi lịch thi vẫn mở.</p><% } %>
     </form>
   </div>
   <% } %>

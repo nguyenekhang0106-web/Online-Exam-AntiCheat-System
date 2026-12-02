@@ -124,19 +124,31 @@ public final class ExamService {
             return new Detail(e,teacher?questions.items(c,id):List.of(),draft?questions.choices(c,subject,actor,difficulty,bank,topic):List.of(),
                 draft?questions.filterSuggestions(c,subject,actor):List.of(),
                 assignments.schedule(c,id,null),published?assignments.targets(c,subject,actor,Scope.COURSE):List.of(),published?assignments.targets(c,subject,actor,Scope.STUDENT):List.of(),published?assignments.targets(c,subject,actor,Scope.CLASS):List.of(),
-                draft && exams.used(c,id)?"Đề nháp đã có phân công hoặc lượt thi nên đã khóa chỉnh sửa. Hãy tạo đề nháp mới để áp dụng quy định khác.":teacher && (published || "CLOSED".equals(e.get("status")))?exams.transitionBlockReason(c,id):null);
+                draft && exams.used(c,id)?"Đề nháp đã có phân công hoặc lượt thi nên đã khóa chỉnh sửa. Hãy tạo đề nháp mới để áp dụng quy định khác.":teacher && (published || "CLOSED".equals(e.get("status")))?exams.transitionBlockReason(c,id,published):null);
         });
     }
     private static final Set<String> AUDITED_EXAM_ACTIONS = Set.of(
         "EXAM_PUBLISHED","EXAM_CLOSED","EXAM_ARCHIVED","EXAM_ASSIGN","EXAM_RESCHEDULE","EXAM_CANCEL");
     public long create(Access a,long subject,Config cfg)throws SQLException{
         return session(a,TEACHER,c->{
-            QuestionCatalogDao.lockSubject(c,subject,null);
+            try{QuestionCatalogDao.lockSubject(c,subject,null);}
+            catch(NoSuchElementException | IllegalStateException unavailable){
+                throw new CreateFieldError("subject","Môn học đã chọn không còn khả dụng. Hãy chọn môn khác.");
+            }
             long id=exams.create(c,subject,a.actor().id(),cfg.title,cfg.duration,cfg.attempts,cfg.pass);
             options(c,id,cfg);
-            if(cfg.policy!=null)exams.policy(c,id,a.actor().id(),cfg.policy);
+            if(cfg.policy!=null){
+                try{exams.policy(c,id,a.actor().id(),cfg.policy);}
+                catch(NoSuchElementException unavailable){
+                    throw new CreateFieldError("policy","Mẫu quy định đã chọn không còn khả dụng. Hãy chọn mẫu khác.");
+                }
+            }
             return id;
         });
+    }
+    public static final class CreateFieldError extends IllegalArgumentException {
+        public final String field;
+        CreateFieldError(String field,String message){super(message);this.field=field;}
     }
     @FunctionalInterface private interface Change {void apply(Connection c,Map<String,Object> e)throws SQLException;}
     private long change(Access a,long id,long stamp,String state,String action,Change work)throws SQLException{
@@ -230,7 +242,11 @@ public final class ExamService {
             if(next.equals("PUBLISHED")){
                 QuestionCatalogDao.lockSubject(c,number(e,"subject_id"),null);
                 validateComposition(c,e,a.actor().id());
-            }else if(exams.transitionBlockReason(c,id)!=null)throw new IllegalStateException();
+            }else{
+                // change() holds the exam write lock, which is also used to serialize admission to an attempt.
+                String reason=exams.transitionBlockReason(c,id,next.equals("CLOSED"));
+                if(reason!=null)throw new IllegalStateException(reason);
+            }
             exams.transition(c,id,next);
         });
     }

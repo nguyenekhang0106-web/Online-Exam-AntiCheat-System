@@ -6,7 +6,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Đề và lịch thi | Online Exam</title>
+  <title>Đề và lịch thi | DUT Online Exam</title>
+  <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
   <link rel="stylesheet" href="<%=examAsset(application,"css/app.css")%>">
   <% if(Boolean.TRUE.equals(request.getAttribute("focusedExam")) || request.getAttribute("paper")!=null){ %>
   <link rel="stylesheet" href="<%=examAsset(application,"css/attempt-focus.css")%>">

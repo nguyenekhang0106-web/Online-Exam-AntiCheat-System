@@ -32,7 +32,7 @@ Mỗi dòng mô tả thao tác nghiệp vụ được phép. “Phụ trách” 
 | question_version_options | — | CRUD bản nháp | Đọc lựa chọn của lượt thi | Chặn sửa khi version đã dùng, ẩn is_correct |
 | question_attachments | — | Đính/gỡ nháp và đọc | Tải tệp thuộc câu được giao | Kiểm tra option cùng version, phối hợp kho tệp và metadata |
 | proctoring_policies | Quản lý mẫu | Tạo/đọc mẫu được phép | Đọc quy định áp dụng | Snapshot khi publish, bảo toàn lịch sử đề |
-| exams | Tra cứu | Tạo/sửa nháp, publish/close/archive đề sở hữu | Đọc đề đã phân công | Publish cùng kiểm tra câu hỏi, điểm, chính sách |
+| exams | Tra cứu | Tạo/sửa nháp, publish/close/archive đề sở hữu | Đọc đề đã phân công | Publish kiểm tra câu hỏi, điểm và chính sách. Đề đã công bố có thể đóng khi không có lượt còn thời gian, kể cả khi lịch vẫn mở. Đóng đề ngừng mở lượt mới và giữ lịch đã phân công. |
 | exam_questions | — | CRUD trong đề nháp | Đọc qua lượt thi | Khóa exam, kiểm tra version cùng môn và thứ tự |
 | exam_course_assignments | Tra cứu | Gán/sửa/thu hồi trước khi thi | Đọc lịch hợp lệ | Kiểm tra exam và offering cùng môn, cửa sổ và override |
 | exam_student_assignments | Tra cứu | Gán/sửa/thu hồi trước khi thi | Đọc lịch cá nhân | Khóa phân công, kiểm tra student và đề |

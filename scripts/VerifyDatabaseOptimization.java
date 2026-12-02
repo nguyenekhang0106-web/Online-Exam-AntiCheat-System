@@ -572,9 +572,52 @@ public final class VerifyDatabaseOptimization {
             check(scalar(c, "SELECT COUNT(*) FROM proctoring_events") == beforeEvents, "All proctoring_events preserved");
             check(scalar(c, "SELECT COUNT(*) FROM proctoring_warnings") == beforeWarnings, "All proctoring_warnings preserved");
 
+            check(examSvc.detail(teacherAccess,examId,"","","").blockReason()!=null,"live attempt disables close");
+            try {
+                examSvc.transition(teacherAccess,examId,stamp,"CLOSED");
+                throw new AssertionError("close must reject a live attempt");
+            } catch(IllegalStateException expected) {
+                check(scalar(c,"SELECT COUNT(*) FROM exams WHERE id=? AND status='PUBLISHED'",examId)==1,"exam remains published");
+            }
+            sql(c,"UPDATE exam_attempts SET started_at=UTC_TIMESTAMP(3)-INTERVAL 2 MINUTE,deadline_at=UTC_TIMESTAMP(3)-INTERVAL 1 MINUTE WHERE id=?",activeAttemptId);
+            check(examSvc.detail(teacherAccess,examId,"","","").blockReason()==null,"expired attempt and open schedule allow close");
+            examSvc.transition(teacherAccess,examId,stamp,"CLOSED");
+            attemptSvc.submit(studentAccess,activeAttemptId,true);
+            try {
+                attemptSvc.start(studentAccess,examId,activeAttemptId,false);
+                throw new AssertionError("closed exam accepted another attempt");
+            } catch(IllegalStateException expected) {
+                check(scalar(c,"SELECT COUNT(*) FROM exam_attempts")==beforeAttempts,"no new attempt after close");
+            }
+            check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE id=? AND status='AUTO_SUBMITTED' AND graded_at IS NOT NULL",activeAttemptId)==1,"expired attempt still graded after close");
+            check(scalar(c,"SELECT COUNT(*) FROM exam_course_assignments WHERE exam_id=? AND closes_at>UTC_TIMESTAMP(3)",examId)==1,"original schedule remains intact");
+            System.out.println("PASS close with open schedule, protect live attempt, reject admission, and preserve expired grading");
+            verifyCreateExamValidation(base,subjectId);
             System.out.println("PASS VerifyDatabaseOptimization: V14 EXPLAIN indexes, zero ATTEMPT_SAVE/routine CRUD bloat, immediate /logout revocation, duplicate guards, and batch retention cleanup.");
         } finally {
             ConnectionFactory.closeAll();
         }
+    }
+
+    static void verifyCreateExamValidation(URI base,long subjectId)throws Exception{
+        var teacher=new HttpSessionClient(base,6);
+        check(teacher.post("login","csrf="+enc(teacher.csrf("login"))+"&email="+enc("teacher@test.local")+"&password="+enc(PWD)).statusCode()==302,"Teacher HTTP login");
+        String path="teacher/exams";
+        String token="csrf="+enc(teacher.csrf(path))+"&action=create";
+        String invalid=token+"&subject="+subjectId+"&title="+enc("Tên đề giữ lại")+"&duration=0&attempts=32768&pass=101&mode=RANDOM_PER_ATTEMPT";
+        var partial=teacher.http.send(HttpRequest.newBuilder(base.resolve(path))
+            .header("Content-Type","application/x-www-form-urlencoded").header("X-Partial-Update","exam-form")
+            .POST(HttpRequest.BodyPublishers.ofString(invalid)).build(),HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        check(partial.statusCode()==400 && partial.headers().firstValue("X-Exam-Validation").orElse("").equals("create"),"field validation marker");
+        for(String field:List.of("duration","attempts","pass","count"))
+            check(partial.body().contains("data-field-error=\""+field+"\""),"server error mapped to "+field);
+        var page=teacher.post(path,invalid);
+        check(page.statusCode()==400 && page.body().contains("aria-describedby=\"exam-create-error-duration\"")
+            && page.body().contains("value=\"Tên đề giữ lại\""),"non-JS full form preserves values and links field errors");
+        String valid=token+"&subject="+subjectId+"&title=Validation+fixture&duration=30&attempts=2&pass=50";
+        var unavailable=teacher.post(path,valid.replace("&subject="+subjectId+"&","&subject=999999999&"));
+        check(unavailable.statusCode()==400 && unavailable.body().contains("id=\"exam-create-error-subject\""),"unavailable subject assigned to field");
+        check(teacher.post(path,valid).statusCode()==303,"corrected form creates draft");
+        System.out.println("PASS exam creation field validation, preserved full-form inputs, unavailable subject and corrected submit");
     }
 }

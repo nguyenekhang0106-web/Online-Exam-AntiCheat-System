@@ -143,6 +143,13 @@ p { margin: 0 0 .75rem; }
   min-width: 0;
 }
 
+.brand-mark-dut {
+  object-fit: contain;
+  border-radius: 3px;
+  background: #fff;
+  box-shadow: none;
+}
+
 .brand-name {
   font-size: 1rem;
   font-weight: 700;
@@ -1556,6 +1563,11 @@ form[data-exam-write] [aria-invalid="true"],
 form[data-crud-write] [aria-invalid="true"] {
   border-color: #b42318;
 }
+form[data-exam-create] [aria-invalid="true"]:focus {
+  border-color: #b42318;
+  box-shadow: 0 0 0 3px rgba(180, 35, 24, .16);
+}
+.exam-field-error { color: var(--danger, #a4262c); font-size: .85rem; font-weight: 500; }
 [data-row-key][tabindex="-1"]:focus-visible {
   outline: 2px solid var(--primary, #675bd3);
   outline-offset: 2px;

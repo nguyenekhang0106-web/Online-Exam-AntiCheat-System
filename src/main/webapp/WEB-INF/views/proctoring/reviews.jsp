@@ -2,7 +2,8 @@
     import="java.util.*,vn.edu.onlineexam.dao.ViolationReviewDao.ReviewFilter,vn.edu.onlineexam.dao.ViolationReviewDao.ReviewPage,static vn.edu.onlineexam.util.Html.escape" %>
 <!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Xem xét lượt thi | Online Exam</title>
+<title>Xem xét lượt thi | DUT Online Exam</title>
+<link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
 <link rel="stylesheet" href="<%=request.getContextPath()%>/assets/css/app.css">
 <style>
 .review-filter { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:14px; align-items:end }

@@ -50,7 +50,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>Thông tin cá nhân | Online Exam</title>
+  <title>Thông tin cá nhân | DUT Online Exam</title>
+  <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
   <link rel="stylesheet" href="<%=request.getContextPath()%>/assets/css/app.css">
 </head>
 <body>

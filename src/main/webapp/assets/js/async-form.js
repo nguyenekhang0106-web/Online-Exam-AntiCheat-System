@@ -82,6 +82,52 @@
     }
     return node;
   }
+  const createForm = main.querySelector("form[data-exam-create]");
+  if (createForm) createForm.noValidate = true;
+  function clearFieldError(el) {
+    const id = "exam-create-error-" + el.name;
+    document.getElementById(id)?.remove();
+    if (el.getAttribute("aria-describedby") === id) el.removeAttribute("aria-describedby");
+    el.removeAttribute("aria-invalid");
+  }
+  function showCreateErrors(form, errors) {
+    let first;
+    for (const [name, text] of errors) {
+      const el = form.elements.namedItem(name);
+      if (!el || !el.matches("input, select, textarea")) continue;
+      const id = "exam-create-error-" + name;
+      const node = document.getElementById(id) || document.createElement("span");
+      node.id = id;
+      node.className = "exam-field-error";
+      node.textContent = text;
+      el.after(node);
+      el.setAttribute("aria-invalid", "true");
+      el.setAttribute("aria-describedby", id);
+      first ??= el;
+    }
+    form.inert = false;
+    first?.focus();
+  }
+  function validateCreate(form) {
+    const fields = form.elements;
+    const messages = {
+      subject: "Hãy chọn môn học.",
+      title: "Hãy nhập tên đề, tối đa 200 ký tự.",
+      duration: "Thời lượng phải là số nguyên từ 1 đến 32767 phút.",
+      attempts: "Số lượt tối đa phải là số nguyên từ 1 đến 32767.",
+      pass: "Điểm đạt phải từ 0 đến 100 và có tối đa 2 chữ số thập phân."
+    };
+    const errors = Object.entries(messages).filter(([name]) => !fields[name].validity.valid ||
+      (name === "title" && !fields.title.value.trim()));
+    const count = fields.count;
+    if (fields.mode.value === "RANDOM_PER_ATTEMPT" && (!count.value || !count.validity.valid))
+      errors.push(["count", "Hãy nhập số câu cần rút là số nguyên dương."]);
+    if (fields.mode.value === "FIXED" && (count.value || count.validity.badInput))
+      errors.push(["count", "Để trống số câu cần rút khi chọn Cố định."]);
+    if (new TextEncoder().encode(fields.instructions.value).length > 65535)
+      errors.push(["instructions", "Hướng dẫn vượt giới hạn 65.535 byte. Hãy rút ngắn nội dung."]);
+    return errors;
+  }
   main.addEventListener("invalid", event => {
     const el = event.target;
     const form = el.form;
@@ -96,12 +142,18 @@
   }, true);
   const clearValidity = event => {
     const el = event.target;
+    if (el.form === createForm && createForm) {
+      clearFieldError(el);
+      if (el.name === "mode") clearFieldError(createForm.elements.count);
+      return;
+    }
     if (!el.hasAttribute?.("aria-invalid") || !el.checkValidity?.()) return;
     el.removeAttribute("aria-invalid");
     const node = el.form?.querySelector(".exam-feedback[data-validation]");
     if (node && !el.form.querySelector(":invalid")) node.remove();
   };
   main.addEventListener("input", clearValidity);
+  createForm?.addEventListener("change", clearValidity);
   function checkMediaSize(input) {
     const tooLarge=[...input.files].some(file=>file.size>Number(input.dataset.maxBytes));
     input.setCustomValidity(tooLarge?input.dataset.sizeError:"");
@@ -331,6 +383,12 @@
     event.preventDefault();
     if (busy || blocked || form.dataset.conflict) return;
     const button = event.submitter;
+    if (form === createForm) {
+      for (const field of controls(form)) clearFieldError(field);
+      form.querySelector(".exam-feedback")?.remove();
+      const errors = validateCreate(form);
+      if (errors.length) { showCreateErrors(form, errors); return; }
+    }
     for(const input of form.querySelectorAll('input[type="file"][data-max-bytes]'))
       if(!checkMediaSize(input))return;
     const fields = new FormData(form,button);
@@ -381,6 +439,11 @@
         return;
       }
       if (!response.ok) {
+        if (form === createForm && response.status === 400 && response.headers.get("X-Exam-Validation") === "create") {
+          const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+          const errors = [...doc.querySelectorAll("[data-field-error]")].map(node => [node.dataset.fieldError, node.textContent]);
+          if (errors.length) { showCreateErrors(form, errors); return; }
+        }
         if (response.status === 403) {
           const access = await request(location.href,{method:"HEAD",headers:{}});
           if (access.status === 403 || access.status === 404) {
