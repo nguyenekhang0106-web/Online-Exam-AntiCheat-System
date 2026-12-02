@@ -18,7 +18,7 @@ public final class ProctoringWarningServlet extends HttpServlet {
         if(!ack && !r.getServletPath().endsWith("/claim")){s.sendError(405);return;}
         try {
             String token=ack?UUID.fromString(Objects.requireNonNullElse(r.getParameter("token"),"")).toString():null;
-            var row=service.delivery(ProctoringEventServlet.access(r),Long.parseLong(r.getParameter("attempt")),token);
+            var row=service.delivery(ProctoringEventServlet.access(r),Long.parseLong(r.getParameter("attempt")),token,r.getHeader("X-Exam-Client"));
             if(row.containsKey("terminal")){s.setHeader("X-Attempt-State","FORCED_SUBMITTED");s.setStatus(204);return;}
             if(row.containsKey("expiredClaim")){s.setStatus(409);return;}
             if(row.containsKey("warningInactive"))s.setHeader("X-Warning-Availability","LEGACY_INACTIVE");
@@ -31,7 +31,8 @@ public final class ProctoringWarningServlet extends HttpServlet {
             s.setHeader("X-Warning-Rule",row.get("rule_code").toString());
             s.setContentType("text/plain;charset=UTF-8");
             s.getWriter().print(row.get("body"));
-        }catch(IllegalArgumentException ex){s.sendError(400);}
+        }catch(ExamClientLease.Denied lost){s.setStatus(409);}
+        catch(IllegalArgumentException ex){s.sendError(400);}
         catch(SecurityException ex){s.sendError(403);}
         catch(NoSuchElementException ex){s.sendError(404);}
         catch(SQLException ex){s.sendError(503);}

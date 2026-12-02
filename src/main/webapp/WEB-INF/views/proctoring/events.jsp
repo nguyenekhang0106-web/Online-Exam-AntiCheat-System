@@ -34,7 +34,7 @@
 <option value="<%=escape(term)%>"></option>
 <% }} %></datalist>
 <label>Loại sự kiện<select name="code"><option value="">Tất cả sự kiện</option>
-<% String[][] types={{"NO_FACE","Không thấy khuôn mặt"},{"MULTIPLE_FACES","Nhiều khuôn mặt"},{"CAMERA_READY","Camera sẵn sàng / khôi phục"},{"CAMERA_OFF","Camera đã tắt"},{"CAMERA_INTERRUPTED","Camera gián đoạn"},{"AI_UNAVAILABLE","AI không khả dụng"},{"TAB_HIDDEN","Ẩn trang thi"},{"WINDOW_BLUR","Rời cửa sổ thi"},{"FULLSCREEN_EXIT","Thoát toàn màn hình"},{"COPY_ATTEMPT","Sao chép"},{"CUT_ATTEMPT","Cắt nội dung"},{"PASTE_ATTEMPT","Dán nội dung"},{"CONNECTION_LOST","Mất kết nối"},{"CONNECTION_RESTORED","Khôi phục kết nối"},{"HEARTBEAT_TIMEOUT","Quá hạn tín hiệu"},{"SESSION_REVOKED","Thu hồi phiên"},{"SESSION_EXPIRED","Hết hạn phiên"},{"SESSION_ACCESS_CHANGED","Thay đổi quyền"},{"CONCURRENT_SESSION_DETECTED","Phiên đồng thời"}};
+<% String[][] types={{"NO_FACE","Không thấy khuôn mặt"},{"MULTIPLE_FACES","Nhiều khuôn mặt"},{"CAMERA_READY","Camera sẵn sàng / khôi phục"},{"CAMERA_OFF","Camera đã tắt"},{"CAMERA_INTERRUPTED","Camera gián đoạn"},{"AI_UNAVAILABLE","AI không khả dụng"},{"TAB_HIDDEN","Ẩn trang thi"},{"WINDOW_BLUR","Rời cửa sổ thi"},{"FULLSCREEN_EXIT","Thoát toàn màn hình"},{"COPY_ATTEMPT","Sao chép"},{"CUT_ATTEMPT","Cắt nội dung"},{"PASTE_ATTEMPT","Dán nội dung"},{"CONNECTION_LOST","Mất kết nối"},{"CONNECTION_RESTORED","Khôi phục kết nối"},{"HEARTBEAT_TIMEOUT","Quá hạn tín hiệu"},{"SESSION_REVOKED","Thu hồi phiên"},{"SESSION_EXPIRED","Hết hạn phiên"},{"SESSION_ACCESS_CHANGED","Thay đổi quyền"},{"KEYBOARD_SHORTCUT","Phím tắt giới hạn"},{"PAGE_RELOAD","Tải lại trang thi"},{"CONCURRENT_TAB_DETECTED","Nhiều cửa sổ cùng phiên"},{"CONCURRENT_SESSION_DETECTED","Nhiều phiên đăng nhập"}};
 for(var t:types){ %><option value="<%=t[0]%>" <%=t[0].equals(f.code())?"selected":""%>><%=t[1]%></option><% } %></select></label>
 <label>Nguồn<select name="source"><option value="">Tất cả nguồn</option>
 <% for(var source:new String[]{"BROWSER","SERVER","DERIVED"}){ %><option <%=source.equals(f.source())?"selected":""%>><%=source%></option><% } %></select></label>
@@ -68,6 +68,9 @@ java.util.Map.entry("HEARTBEAT_TIMEOUT", "Đã qua ngưỡng 90 giây kể từ 
 java.util.Map.entry("SESSION_REVOKED", "Máy chủ xác nhận phiên đăng nhập đã bị thu hồi."),
 java.util.Map.entry("SESSION_ACCESS_CHANGED", "Tài khoản hoặc quyền sinh viên của phiên đã thay đổi."),
 java.util.Map.entry("SESSION_EXPIRED", "Máy chủ xác nhận phiên đăng nhập đã hết hạn."),
+java.util.Map.entry("KEYBOARD_SHORTCUT", "Trình duyệt nhận được tổ hợp phím nằm trong chính sách của đề."),
+java.util.Map.entry("PAGE_RELOAD", "Navigation Timing xác định trang thi vừa được tải lại."),
+java.util.Map.entry("CONCURRENT_TAB_DETECTED", "Máy chủ đã chặn một cửa sổ khác thuộc cùng phiên đăng nhập."),
 java.util.Map.entry("CONCURRENT_SESSION_DETECTED", "Hai phiên đăng nhập khác nhau đã liên lạc gần nhau trong cùng lượt thi."),
 java.util.Map.entry("CONNECTION_RESTORED", "SERVER".equals(event.get("source")) ? "Máy chủ đã nhận lại heartbeat của phiên." : "Trình duyệt báo kết nối trở lại.")
 ).getOrDefault(String.valueOf(event.get("event_code")), "Tín hiệu do trình duyệt báo cáo.")%></p>

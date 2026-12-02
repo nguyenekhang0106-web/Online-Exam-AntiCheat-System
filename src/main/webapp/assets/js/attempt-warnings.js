@@ -16,7 +16,11 @@
         WINDOW_BLUR: 'Bạn vừa rời cửa sổ thi. Hãy quay lại cửa sổ thi.',
         COPY_ATTEMPT: 'Đề thi nhắc nhở về thao tác sao chép trong phần câu hỏi.',
         CUT_ATTEMPT: 'Đề thi nhắc nhở về thao tác cắt trong phần câu hỏi.',
-        PASTE_ATTEMPT: 'Đề thi nhắc nhở về thao tác dán trong phần câu hỏi.'
+        PASTE_ATTEMPT: 'Đề thi nhắc nhở về thao tác dán trong phần câu hỏi.',
+        KEYBOARD_SHORTCUT: 'Đề thi giới hạn phím tắt này. Hãy tiếp tục thao tác trong trang thi.',
+        PAGE_RELOAD: 'Trang thi vừa tải lại. Hãy kiểm tra các đáp án đã lưu trước khi tiếp tục.',
+        CONCURRENT_TAB_DETECTED: 'Một cửa sổ khác đã cố mở lượt thi này. Hãy tiếp tục trong cửa sổ hiện tại.',
+        CONCURRENT_SESSION_DETECTED: 'Một phiên đăng nhập khác đã cố mở lượt thi này. Hãy tiếp tục trong cửa sổ hiện tại.'
     };
     const deadline = performance.now() + Number(document.querySelector('#remaining').dataset.seconds) * 1000;
     let queuedReminder;
@@ -28,6 +32,7 @@
     const csrf = document.querySelector('input[name="csrf"]').value;
     function open() {
         if (stopped || dialog.open) return;
+        document.querySelector('#exam-submit-confirm[open]')?.close();
         if (reminder?.open) reminder.close();
         dialog.hidden = false;
         dialog.showModal();
@@ -51,7 +56,7 @@
     dialog.addEventListener('cancel', event => event.preventDefault());
     function showReminder() {
         if (!queuedReminder || stopped || document.hidden || performance.now() >= deadline
-            || checking || acknowledging || dialog.open || fullscreenKey) return;
+            || checking || acknowledging || dialog.open || fullscreenKey || document.querySelector('#exam-submit-confirm[open]')) return;
         document.querySelector('#ai-reminder-message').textContent = reminderText[queuedReminder];
         if (!reminder.open) reminder.showModal();
     }
@@ -62,6 +67,13 @@
             showReminder();
         };
         window.addEventListener('attempt:policy-reminder', ({detail}) => queueReminder(detail));
+        const shownSessions = new Set();
+        window.addEventListener('attempt:session-reminder', ({detail}) => {
+            if (shownSessions.has(detail)) return;
+            shownSessions.add(detail);
+            queueReminder(detail);
+        });
+        document.querySelector('#exam-submit-confirm')?.addEventListener('close',showReminder);
         webcam?.addEventListener('face:state', ({detail}) => {
             if (stopped || detail?.version !== 1) return;
             if (detail.state === 'NORMAL') {
@@ -159,6 +171,7 @@
     async function post(action, fields) {
         return fetch('proctoring/warnings/' + action, {
             method: 'POST', redirect: 'error', cache: 'no-store',
+            headers: window.examClient ? {'X-Exam-Client':window.examClient.client} : {},
             body: new URLSearchParams({csrf, attempt: dialog.dataset.attempt, ...fields})
         });
     }

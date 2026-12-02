@@ -14,7 +14,9 @@ public final class ProctoringEventDao extends QuestionCatalogDao {
             JSON_VALUE(e.policy_snapshot_json,'$.webcam.photo') photo,JSON_VALUE(e.policy_snapshot_json,'$.webcam.mode') camera_mode,
             JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_seconds') no_seconds,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_seconds') many_seconds,
             JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_face') no_face,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_faces') many_faces,
-            a.id,a.exam_id,a.grant_scope,a.grant_id,UTC_TIMESTAMP(3) server_now,e.status exam_status,e.grading_policy,e.pass_percentage,e.policy_snapshot_json->>'$.enforcement.version' enforcement_version,
+            a.id,a.exam_id,a.grant_scope,a.grant_id,a.client_owner_ref,a.client_owner_hash,a.client_lease_until,UTC_TIMESTAMP(3) server_now,
+            COALESCE(JSON_VALUE(e.policy_snapshot_json,'$.reload_warning_at' RETURNING UNSIGNED),3) reload_warning_at,
+            e.status exam_status,e.grading_policy,e.pass_percentage,e.policy_snapshot_json->>'$.enforcement.version' enforcement_version,
             e.policy_snapshot_json->>'$.enforcement.warning_limit' warning_limit,
             e.policy_snapshot_json->>'$.enforcement.penalty_points' penalty_points,
             e.policy_snapshot_json->>'$.enforcement.enabled' enforcement_enabled,a.status,a.started_at,a.deadline_at,e.policy_snapshot_json->>'$.max_tab_switches' max_tabs,e.policy_snapshot_json->>'$.max_fullscreen_exits' max_exits,e.policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,
@@ -29,12 +31,15 @@ public final class ProctoringEventDao extends QuestionCatalogDao {
         return exists(c,"SELECT id FROM proctoring_events WHERE attempt_id=? AND server_received_at>UTC_TIMESTAMP(3)-INTERVAL 1 MINUTE LIMIT 1 OFFSET 29",attempt);
     }
     public void append(Connection c,long attempt,String key,String code,LocalDateTime occurred)throws SQLException{
+        append(c,attempt,key,code,occurred,"BROWSER");
+    }
+    public void append(Connection c,long attempt,String key,String code,LocalDateTime occurred,String source)throws SQLException{
         try(var p=c.prepareStatement("""
             INSERT INTO proctoring_events(attempt_id,client_event_id,event_code,severity,client_occurred_at,server_received_at,detail_json)
-            SELECT id,?,?,'INFO',?,UTC_TIMESTAMP(3),JSON_OBJECT('source','BROWSER') FROM exam_attempts
+            SELECT id,?,?,'INFO',?,UTC_TIMESTAMP(3),JSON_OBJECT('source',?) FROM exam_attempts
             WHERE id=? AND status='IN_PROGRESS' AND deadline_at>UTC_TIMESTAMP(3)
             """)){
-            p.setString(1,key);p.setString(2,code);p.setObject(3,occurred);p.setLong(4,attempt);
+            p.setString(1,key);p.setString(2,code);p.setObject(3,occurred);p.setString(4,source);p.setLong(5,attempt);
             if(p.executeUpdate()!=1)throw new IllegalStateException();
         }
     }
@@ -68,7 +73,10 @@ public final class ProctoringEventDao extends QuestionCatalogDao {
         args.add(f.size);args.add((f.page-1L)*f.size);
         String sort=f.oldest?" ASC":" DESC";
         var events=rows(c,"SELECT a.status attempt_state,a.raw_score,a.penalty_score,a.total_score,a.trigger_warning_id,(SELECT COUNT(*) FROM proctoring_warnings pw WHERE pw.attempt_id=a.id) warning_count,p.id,p.attempt_id,a.student_id,u.full_name,u.user_code,e.title,p.event_code,p.severity,p.server_received_at,p.client_occurred_at,p.detail_json->>'$.source' source,"+
+            vn.edu.onlineexam.model.WarningRule.projection()+
             """
+            EXISTS(SELECT 1 FROM proctoring_warnings w WHERE w.source_event_id=p.id) official_warning,
+            COALESCE(JSON_VALUE(e.policy_snapshot_json,'$.reload_warning_at' RETURNING UNSIGNED),3) reload_warning_at,
             COALESCE((SELECT IF(x.deleted_at IS NULL AND x.expires_at>UTC_TIMESTAMP(3),'AVAILABLE','EXPIRED') FROM proctoring_evidence x WHERE x.event_id=p.id LIMIT 1),IF(p.detail_json->>'$.photo'='PENDING' AND p.server_received_at<UTC_TIMESTAMP(3)-INTERVAL 2 MINUTE,'INCOMPLETE',p.detail_json->>'$.photo'),'NONE') photo_state,
             JSON_VALUE(e.policy_snapshot_json,'$.policy_name') policy_name,
             e.policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,

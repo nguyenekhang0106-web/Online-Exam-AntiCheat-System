@@ -7,7 +7,17 @@
    boolean focused=Boolean.TRUE.equals(request.getAttribute("focusedExam"));
    String focusQuery=focused?"&amp;focus=1":""; %>
 
-<% if("IN_PROGRESS".equals(p.state())){ %>
+<% if("IN_PROGRESS".equals(p.state()) && p.guarded() && !Boolean.TRUE.equals(request.getAttribute("leaseDocument"))){ %>
+<section class="card form-card" id="exam-client-gate" data-attempt="<%=p.id()%>" data-csrf="${sessionScope.csrf}">
+  <h1><%=escape(p.title())%></h1>
+  <p role="status" id="exam-client-status">Đang kiểm tra cửa sổ làm bài…</p>
+  <button type="button" class="btn-primary" id="exam-client-retry" hidden>Thử mở lại lượt thi</button>
+  <a class="btn" href="attempts">Xem lịch sử lượt thi</a>
+  <noscript><p>Hãy bật JavaScript để xác nhận cửa sổ làm bài.</p></noscript>
+</section>
+<script src="<%=examAsset(application,"js/attempt-client.js")%>" defer></script>
+<% } else if("IN_PROGRESS".equals(p.state())){ %>
+<div id="exam-client-content" style="display:contents">
 <% long savedCount=p.items().stream().filter(item->item.options().stream().anyMatch(o->"1".equals(o.get("selected").toString()))).count();
    int initialPct=p.items().isEmpty()?0:Math.round(savedCount*100.0f/p.items().size()); %>
 <header class="exam-bar" data-exam-header>
@@ -26,6 +36,7 @@
           data-blur="<%=p.watched(WarningRule.WINDOW_BLUR,p.focus())%>" data-blur-hidden="<%=p.warningModes().containsKey(WarningRule.WINDOW_BLUR)%>"
           data-copy="<%=p.watched(WarningRule.COPY_ATTEMPT,true)%>"
           data-cut="<%=p.watched(WarningRule.CUT_ATTEMPT,true)%>" data-paste="<%=p.watched(WarningRule.PASTE_ATTEMPT,p.paste())%>"
+          data-keyboard="<%=p.watched(WarningRule.KEYBOARD_SHORTCUT,false)%>" data-reload="<%=p.watched(WarningRule.PAGE_RELOAD,false)%>"
           data-remind="<%=p.reminders()%>">
           <details class="exam-monitor-popover">
             <summary title="Thông tin giám sát lượt thi" aria-label="Thông tin giám sát">
@@ -69,7 +80,22 @@
     <button type="button" id="dismiss-warning" class="btn-primary" autofocus>Tôi đã hiểu, tiếp tục làm bài</button>
   </div>
 </dialog>
-<% if(!p.reminders().isEmpty() || (!"OFF".equals(p.webcam()) && (p.noFaceSeconds()>0 || p.manyFaceSeconds()>0))){ %>
+<% if(p.guarded()){ %>
+<dialog id="exam-submit-confirm" aria-labelledby="exam-submit-title">
+  <h2 id="exam-submit-title">Xác nhận nộp bài</h2>
+  <p>Hệ thống sẽ chấm các lựa chọn đã lưu. Sau khi nộp, bạn không thể sửa bài.</p>
+  <div class="form-actions">
+    <form method="dialog"><button class="btn" autofocus>Tiếp tục làm bài</button></form>
+    <form method="post" action="attempts">
+      <input type="hidden" name="csrf" value="${sessionScope.csrf}">
+      <input type="hidden" name="id" value="<%=p.id()%>">
+      <% if(focused){ %><input type="hidden" name="focus" value="1"><% } %>
+      <button class="btn-primary" name="action" value="submit">Xác nhận nộp bài</button>
+    </form>
+  </div>
+</dialog>
+<% } %>
+<% if(p.hasReminder() || (!"OFF".equals(p.webcam()) && (p.noFaceSeconds()>0 || p.manyFaceSeconds()>0))){ %>
 <dialog id="attempt-ai-reminder" aria-labelledby="ai-reminder-title" data-none="<%=p.remindsAi(WarningRule.NO_FACE)%>" data-many="<%=p.remindsAi(WarningRule.MULTIPLE_FACES)%>">
   <div class="exam-warning-heading">
     <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 2v2"/></svg>
@@ -125,9 +151,9 @@
     <legend><span class="question-badge">Câu <%=q.get("display_order")%></span><span class="question-sep" aria-hidden="true"> · </span><span class="question-points"><%=q.get("points_snapshot")%> điểm</span></legend>
     <p class="question-stem"><%=escape(q.get("content"))%></p>
     <% if(q.get("image_id")!=null){ %>
-    <div class="question-media-box"><img data-question-media referrerpolicy="no-referrer" alt="Ảnh minh họa câu hỏi" src="?action=media&amp;id=<%=p.id()%>&amp;attachment=<%=q.get("image_id")%>"></div>
+    <div class="question-media-box"><img data-question-media referrerpolicy="no-referrer" alt="Ảnh minh họa câu hỏi" <%=p.guarded()?"data-src":"src"%>="?action=media&amp;id=<%=p.id()%>&amp;attachment=<%=q.get("image_id")%>"></div>
     <% } if(q.get("audio_id")!=null){ %>
-    <div class="question-media-box"><audio data-question-media controls preload="none" aria-label="Âm thanh câu hỏi" src="?action=media&amp;id=<%=p.id()%>&amp;attachment=<%=q.get("audio_id")%>"></audio></div>
+    <div class="question-media-box"><audio data-question-media controls preload="none" aria-label="Âm thanh câu hỏi" <%=p.guarded()?"data-src":"src"%>="?action=media&amp;id=<%=p.id()%>&amp;attachment=<%=q.get("audio_id")%>"></audio></div>
     <% } %>
     <div class="option-list">
     <% for(var o:item.options()){ %>
@@ -162,6 +188,7 @@
 <script src="<%=examAsset(application,"js/question-media.js")%>" defer></script>
 <script src="<%=examAsset(application,"js/attempt-contact.js")%>" defer></script>
 <script src="<%=examAsset(application,"js/browser-proctoring.js")%>" defer></script>
+</div>
 
 <% } else if("EXPIRED".equals(p.state())){ %>
 <div class="card form-card" data-exam-ended>

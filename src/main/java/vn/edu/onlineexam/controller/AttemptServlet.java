@@ -28,7 +28,7 @@ public final class AttemptServlet extends HttpServlet {
         try{
             if(!post){
                 switch(action){
-                    case "media" -> {QuestionMediaResponse.send(r,s,service.questionMedia(a,number(r,"id"),number(r,"attachment")));return;}
+                    case "media" -> {s.setHeader("Referrer-Policy","no-referrer");QuestionMediaResponse.send(r,s,service.questionMedia(a,number(r,"id"),number(r,"attachment"),r.getParameter("view")));return;}
                     case "history" -> {
                         if("STUDENT".equals(a.role())){
                             var query=StudentExamList.Query.history(r.getParameter("q"),r.getParameter("status"),r.getParameter("page"));
@@ -44,7 +44,11 @@ public final class AttemptServlet extends HttpServlet {
                         r.setAttribute("exam",exam);
                         s.setHeader("Content-Security-Policy","frame-ancestors 'none'");
                     }
-                    case "take","confirm" -> r.setAttribute("paper",service.paper(a,number(r,"id")));
+                    case "take","confirm" -> {
+                        String client=r.getHeader("X-Exam-Client");
+                        r.setAttribute("paper",service.paper(a,number(r,"id"),client));
+                        if(client!=null)r.setAttribute("leaseDocument",true);
+                    }
                     default -> {s.sendError(404);return;}
                 }
                 r.getRequestDispatcher("/WEB-INF/views/attempt/"+action+".jsp").forward(r,s);return;
@@ -55,14 +59,14 @@ public final class AttemptServlet extends HttpServlet {
                 case "save" -> {
                     id=number(r,"id");long question=number(r,"question");var selected=new HashSet<Long>();
                     for(String value:Objects.requireNonNullElse(r.getParameterValues("option"),new String[0]))if(!selected.add(Long.valueOf(value)))throw new IllegalArgumentException();
-                    long version=service.save(a,id,question,number(r,"revision"),selected);
+                    long version=service.save(a,id,question,number(r,"revision"),selected,r.getParameter("client"));
                     if("application/json".equals(r.getHeader("Accept"))){
                         s.setContentType("application/json");s.getWriter().print("{\"revision\":\""+version+"\"}");return;
                     }
                     location+="?action=take&id="+id+(focused?"&focus=1":"")+"#q"+question;
                 }
                 case "timeout","submit" -> {
-                    service.submit(a,number(r,"id"),action.equals("timeout"));
+                    service.submit(a,number(r,"id"),action.equals("timeout"),r.getParameter("client"));
                     if(focused)location+="?focus=1";
                 }
                 default -> {s.sendError(405);return;}
@@ -80,6 +84,7 @@ public final class AttemptServlet extends HttpServlet {
                 r.getRequestDispatcher("/WEB-INF/views/attempt/take.jsp").forward(r,s);
             }
         }
+        catch(ExamClientLease.Denied denied){s.setHeader("X-Exam-Client-State","LOST");s.sendError(409,"Lượt thi đang hoạt động trên cửa sổ hoặc phiên khác.");}
         catch(IllegalStateException e){s.sendError(409,"Thao tác chưa thể thực hiện. Hãy kiểm tra lịch và tải lại lượt thi.");}
         catch(SQLException e){s.sendError(503);}
     }

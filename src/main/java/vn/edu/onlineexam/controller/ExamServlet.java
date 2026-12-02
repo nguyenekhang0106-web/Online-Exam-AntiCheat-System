@@ -121,9 +121,9 @@ public final class ExamServlet extends HttpServlet {
                                     String mode=r.getParameter("mode_"+rule.name());
                                     if(mode!=null)modes.put(rule,WarningRule.Mode.valueOf(mode));
                                 }
-                                if(!modes.isEmpty() && modes.size()!=WarningRule.values().length)throw new IllegalArgumentException();
+                                if(!modes.isEmpty() && Arrays.stream(WarningRule.values()).filter(rule->!rule.extended()).anyMatch(rule->!modes.containsKey(rule)))throw new IllegalArgumentException();
                                 nextStamp=service.enforcement(access,id,stamp,enabled,enabled?Integer.valueOf(p(r,"limit")):null,
-                                        enabled?new BigDecimal(p(r,"penalty")):null,modes);
+                                        enabled?new BigDecimal(p(r,"penalty")):null,modes,p(r,"reloadWarningAt").isBlank()?null:Integer.valueOf(p(r,"reloadWarningAt")));
                             }catch(IllegalStateException conflict){
                                 s.setStatus(409);
                                 r.setAttribute("policyError","Quy định chưa được lưu. Hãy kiểm tra trạng thái và cấu hình mới nhất của đề bên dưới.");

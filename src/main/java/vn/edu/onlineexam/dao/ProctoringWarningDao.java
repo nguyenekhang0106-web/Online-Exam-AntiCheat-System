@@ -18,12 +18,12 @@ public final class ProctoringWarningDao extends QuestionCatalogDao {
             """,attempt,key);
         if(sourceEvents.isEmpty()) return 0;
         long sourceEventId=((Number)sourceEvents.getFirst().get("id")).longValue();
-        long count=((Number)one(c,"SELECT COUNT(*) n FROM proctoring_events WHERE attempt_id=? AND event_code=? AND detail_json->>'$.source'='BROWSER'",attempt,code).get("n")).longValue();
+        long count=((Number)one(c,"SELECT COUNT(*) n FROM proctoring_events WHERE attempt_id=? AND event_code=? AND client_event_id IS NOT NULL",attempt,code).get("n")).longValue();
         if(count<=limit) return 0;
         var custom=WarningRule.forCode(code);
         String action=code.equals("TAB_HIDDEN")?"rời trang thi":"thoát toàn màn hình";
         String body=custom==null?"Bạn đã "+action+" "+count+" lần. Giới hạn của đề là "+limit+" lần."
-            :custom.label+". Đề thi quy định tính cảnh báo chính thức cho hành vi này.";
+            :custom.label+" · "+count+" lần ghi nhận. Đề thi quy định tính cảnh báo chính thức cho hành vi này.";
         long notification=notifications.createWarningNotification(c,student,body,sourceEventId);
         try{
             return insert(c,"""

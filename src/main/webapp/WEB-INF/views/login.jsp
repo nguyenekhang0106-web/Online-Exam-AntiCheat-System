@@ -12,8 +12,8 @@
 <body>
 <div class="public-shell">
   <header class="public-nav">
-    <a class="sidebar-brand" href="${pageContext.request.contextPath}/home" style="padding:0;text-decoration:none">
-      <img class="brand-mark brand-mark-dut" src="${pageContext.request.contextPath}/assets/img/dut-logo.jpg" alt="" width="32" height="32">
+    <a class="sidebar-brand public-brand" href="${pageContext.request.contextPath}/home">
+      <img class="brand-mark brand-mark-dut" src="${pageContext.request.contextPath}/assets/img/dut-logo.jpg" alt="" width="44" height="44">
       <span class="brand-text">
         <span class="brand-name">DUT Online Exam</span>
         <span class="brand-sub">Cổng thi trực tuyến</span>
@@ -25,7 +25,6 @@
   <main class="public-main">
     <div class="auth-card">
       <div class="auth-header">
-        <img class="brand-mark brand-mark-dut" src="${pageContext.request.contextPath}/assets/img/dut-logo.jpg" alt="" width="32" height="32">
         <h1>Đăng nhập</h1>
         <p class="page-subtitle">Đăng nhập bằng email tài khoản DUT Online Exam của bạn.</p>
       </div>

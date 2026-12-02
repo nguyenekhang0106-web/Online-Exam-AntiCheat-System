@@ -810,7 +810,13 @@
 
   function eventRow(e) {
     const warning = e.warningId ? "Chính thức #" + e.warningId + (e.triggeredForcedSubmission ? " · Kích hoạt buộc nộp" : "") : "—";
-    return [vietnamTime(e.serverAcceptedAt), e.studentName, "#" + e.attemptId, e.eventType, e.source ?? "—", e.severity, warning, e.reviewStatus ?? "Chưa xem xét", review(e.attemptId, e.eventId)];
+    const labels = {KEYBOARD_SHORTCUT:"Phím tắt giới hạn", PAGE_RELOAD:"Tải lại trang thi",
+      CONCURRENT_TAB_DETECTED:"Cửa sổ phụ cùng phiên", CONCURRENT_SESSION_DETECTED:"Nhiều phiên đăng nhập",
+      CONNECTION_LOST:"Mất kết nối", CONNECTION_RESTORED:"Khôi phục kết nối", HEARTBEAT_TIMEOUT:"Quá hạn heartbeat",
+      SESSION_REVOKED:"Thu hồi phiên", SESSION_EXPIRED:"Phiên hết hạn", SESSION_ACCESS_CHANGED:"Thay đổi quyền"};
+    const signal = (labels[e.eventType] ?? e.eventType)
+      + (e.observations ? " · " + e.observations + " lần" : "");
+    return [vietnamTime(e.serverAcceptedAt), e.studentName, "#" + e.attemptId + (e.attemptStatus ? " · " + (states[e.attemptStatus] || e.attemptStatus) : ""), signal, e.source ?? "—", e.severity, warning, e.reviewStatus ?? "Chưa xem xét", review(e.attemptId, e.eventId)];
   }
 
   function list(key, data, root, openDetails) {

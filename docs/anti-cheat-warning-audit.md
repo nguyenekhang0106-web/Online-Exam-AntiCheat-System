@@ -50,3 +50,7 @@ Nếu cần chế tài AI trong tương lai, đề xuất một quy tắc opt-in
 - **FAIL** · Nhánh kiểm tra webcam chạy Edge có giao diện dừng khi chờ webcam đang thi nhận khung hình. Nhánh Edge headless chạy qua được cùng bước. Log `target/warning-audit-webcam.log`.
 - **PASS** · Focus Mode trên Edge headless dùng Fullscreen API thật. Từ chối/thử lại, xác nhận khi đã fullscreen, ba lần thoát sinh đúng ba warning, lần cuối buộc nộp và điểm trừ đúng. Cảnh báo thường, nộp thường và hết giờ đạt. Hai lượt headful lần lượt dừng khi chờ popup đầu và khi chờ AI thấy mặt. Log `target/warning-audit-focus-headless.log`, `target/warning-audit-focus.log` và `target/warning-audit-focus-retry.log`.
 - **NOT RUN** · Camera vật lý, thu hồi quyền trên phần cứng thật, Escape vật lý, bộ ảnh khẩu trang chuyên biệt và reload ngay khi popup AI đang mở trong đợt audit ban đầu.
+
+## Bổ sung V15
+
+Xem [hợp đồng Anti-Cheat mở rộng](extended-anti-cheat-contract.md) cho phím tắt, tải lại và các quy tắc cửa sổ/phiên, bao gồm quy tắc nào có thể cộng cảnh báo chính thức và cách tách sự cố kỹ thuật. Hàng `CONCURRENT_SESSION_DETECTED` ở ma trận trên mô tả hành vi cũ và vẫn áp dụng với đề không bật các quy tắc đồng thời mới.

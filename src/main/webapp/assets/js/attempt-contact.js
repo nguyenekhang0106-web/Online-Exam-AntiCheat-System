@@ -34,12 +34,20 @@
         const timeout = setTimeout(() => controller.abort(), 8000);
         try {
             const body = new URLSearchParams({csrf:form.elements.csrf.value, attempt:form.elements.id.value});
+            if (window.examClient) body.set("client",window.examClient.client);
             const response = await fetch("proctoring/heartbeat", {method:"POST", body, signal:controller.signal, redirect:"manual"});
             if (stopped) return;
+            if (response.headers.get("X-Attempt-State") === "FORCED_SUBMITTED") {
+                window.dispatchEvent(new Event("attempt:terminal"));
+                location.reload();
+                return;
+            }
             if (response.status === 204) {
                 status("Đã kết nối", "online");
                 failures = 0;
                 schedule(30000);
+                const notice = response.headers.get("X-Exam-Notice");
+                if(notice)window.dispatchEvent(new CustomEvent("attempt:session-reminder",{detail:notice}));
             } else if ([401,403,404,409].includes(response.status) || response.type === "opaqueredirect") {
                 stop();
                 window.dispatchEvent(new Event("attempt:contact-ended"));
@@ -64,6 +72,7 @@
     window.addEventListener("pagehide", stop);
     window.addEventListener("attempt:leaving", stop);
     window.addEventListener("attempt:terminal", stop);
+    window.addEventListener("attempt:contact-ended", stop);
     form.addEventListener("submit", stop);
     check();
 })();

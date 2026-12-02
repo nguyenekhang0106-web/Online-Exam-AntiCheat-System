@@ -1249,6 +1249,11 @@ form.answer > fieldset > legend {
   margin: 0 auto;
 }
 
+.public-nav .public-brand { padding: 0; text-decoration: none; gap: .8rem; }
+.public-brand .brand-mark-dut { width: 44px; height: 44px; }
+.public-brand .brand-name { font-size: clamp(1rem, 3.5vw, 1.2rem); }
+.public-brand .brand-sub { white-space: normal; }
+
 .public-main {
   flex: 1;
   display: flex;
@@ -1275,7 +1280,7 @@ form.answer > fieldset > legend {
 }
 
 .hero-title {
-  font-size: 2rem;
+  font-size: clamp(1.55rem, 4vw, 2.35rem);
   font-weight: 700;
   margin-bottom: .6rem;
 }
@@ -1495,6 +1500,33 @@ form.answer > fieldset > legend {
 
 .schedule-conflict { margin: 0 0 .8rem; padding: .65rem .85rem; border-left: 3px solid #b45309; background: #fffbeb; color: #78350f; overflow-wrap: anywhere; }
 .schedule-conflict ul { margin: .25rem 0 0; padding-left: 1.25rem; }
+.student-calendar > article { display: flex; flex-direction: column; gap: .55rem; }
+.student-calendar > .schedule-open { border-top: 3px solid var(--primary); }
+.student-calendar h3 { font-size: 1.12rem; overflow-wrap: anywhere; }
+.schedule-times { display: grid; gap: .4rem; margin: 0; font-size: .84rem; }
+.schedule-times > div { padding: .35rem .6rem; }
+.schedule-times dt { color: var(--text-secondary); }
+.schedule-times dd { margin: 0; font-variant-numeric: tabular-nums; }
+.schedule-deadline { background: var(--primary-soft, #eeeffb); border-radius: 6px; font-weight: 650; }
+.student-calendar .schedule-conflict { margin: 0; }
+.schedule-conflict summary { cursor: pointer; font-weight: 600; }
+.schedule-action { margin-top: auto; padding-top: .2rem; }
+
+.exam-detail-heading { align-items: flex-start; }
+.exam-detail-heading .page-actions { max-width: min(100%, 21rem); }
+.exam-detail-heading .cell-sub { margin: .4rem 0 0; }
+.exam-section-nav { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: 1rem; }
+.exam-section-nav a {
+  padding: .45rem .78rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+.exam-section-nav a:hover { background: var(--primary-soft, #eeeffb); }
+#exam-information, #exam-configuration, #exam-questions, #anti-cheat, #exam-assignments { scroll-margin-top: 5rem; }
 
 .exam-assignment .schedule-list { grid-template-columns: repeat(auto-fit,minmax(min(100%,19rem),1fr)); }
 .assignment-editor { margin-top: 1.25rem; }

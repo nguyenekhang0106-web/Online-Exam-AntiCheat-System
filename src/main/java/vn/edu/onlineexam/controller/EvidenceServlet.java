@@ -41,7 +41,7 @@ public final class EvidenceServlet extends HttpServlet {
             if(data.length>EvidenceService.MAX_BYTES){s.sendError(413);return;}
             if(failed && data.length>0)throw new IllegalArgumentException();
             String key=r.getParameter("key");if(key==null)throw new IllegalArgumentException();
-            service.upload(ProctoringEventServlet.access(r),Long.parseLong(r.getParameter("attempt")),key,failed?null:data);
+            service.upload(ProctoringEventServlet.access(r),Long.parseLong(r.getParameter("attempt")),key,failed?null:data,r.getHeader("X-Exam-Client"));
             s.setStatus(204);
         }catch(ProctoringService.Limited limit){s.setHeader("Retry-After","60");s.sendError(429);}
         catch(SecurityException denied){s.sendError(403);}catch(NoSuchElementException missing){s.sendError(404);}

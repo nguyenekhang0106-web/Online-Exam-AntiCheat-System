@@ -26,6 +26,7 @@
         const blob=await photo;
         const url="proctoring/evidence?"+new URLSearchParams({attempt:form.elements.id.value,key});
         const headers={"X-CSRF-Token":form.elements.csrf.value};
+        if(window.examClient)headers["X-Exam-Client"]=window.examClient.client;
         try{
             if(blob && blob.size<=204800){
                 const r=await fetch(url,{method:"POST",redirect:"error",headers:{...headers,"Content-Type":"image/jpeg"},body:blob});
@@ -60,7 +61,8 @@
         try {
             const body = new URLSearchParams({...queue[0], attempt: form.elements.id.value, csrf: form.elements.csrf.value});
             if(photos.has(queue[0].key))body.set("photoExpected","1");
-            const r = await fetch("proctoring/events", {method:"POST", body, signal:controller.signal, redirect:"manual"});
+            const headers=window.examClient?{"X-Exam-Client":window.examClient.client}:{};
+            const r = await fetch("proctoring/events", {method:"POST", body, headers, signal:controller.signal, redirect:"manual"});
             if (r.headers.get("X-Attempt-State") === "FORCED_SUBMITTED") {
                 stop(); window.dispatchEvent(new Event("attempt:terminal")); location.reload(); return;
             }
@@ -71,7 +73,7 @@
                     window.dispatchEvent(new CustomEvent("attempt:fullscreen-checked",{detail:item.key}));
                 if(item && !["CAMERA_READY","CAMERA_OFF","CAMERA_INTERRUPTED","AI_UNAVAILABLE","CONNECTION_LOST","CONNECTION_RESTORED"].includes(item.code))
                     window.dispatchEvent(new Event("attempt:warning-check"));
-                if(item && monitor.dataset.remind?.split(" ").includes(item.code))
+                if(item && (r.headers.get("X-Exam-Notice")===item.code || r.status===204 && monitor.dataset.remind?.split(" ").includes(item.code)))
                     window.dispatchEvent(new CustomEvent("attempt:policy-reminder",{detail:item.code}));
                 if(item && photos.has(item.key)){const photo=photos.get(item.key);photos.delete(item.key);void upload(item.key,photo).catch(()=>{});}
             } else if (r.status === 429) {
@@ -193,11 +195,29 @@
         report(code);
     });
     window.addEventListener("offline",() => report("CONNECTION_LOST"));
+    if (monitor.dataset.keyboard==="true") {
+        document.addEventListener("keydown", event => {
+            if(event.repeat || event.isComposing || event.defaultPrevented || event.getModifierState("AltGraph"))return;
+            const key=event.key.toLowerCase();
+            const command=(event.ctrlKey || event.metaKey) && !event.altKey;
+            // Clipboard is counted by its actual event; reload is counted by navigation.
+            if(key==="f5" || command && key==="r")return;
+            const editable=event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])");
+            const browserKey=key==="f12"
+                || command && (event.shiftKey ? ["i","j","c"].includes(key) : ["p","s","u","t","n","w"].includes(key) || key==="a" && !editable)
+                || event.metaKey && event.altKey && !event.ctrlKey && ["i","j","c"].includes(key);
+            if(!browserKey)return;
+            if(event.cancelable)event.preventDefault();
+            report("KEYBOARD_SHORTCUT");
+        });
+    }
+    if (monitor.dataset.reload==="true" && performance.getEntriesByType("navigation")[0]?.type==="reload")
+        report("PAGE_RELOAD");
     window.addEventListener("online",() => { report("CONNECTION_RESTORED"); schedule(); });
     window.addEventListener("attempt:contact-ended",stop);
     window.addEventListener("pagehide",stop);
     window.addEventListener("attempt:leaving",stop);
     window.addEventListener("attempt:terminal",stop);
-    window.addEventListener("pageshow",e => { if(e.persisted) location.reload(); });
+    window.addEventListener("pageshow",e => { if(e.persisted && !window.examClient) location.replace(location.href); });
     form.addEventListener("submit",stop);
 })();

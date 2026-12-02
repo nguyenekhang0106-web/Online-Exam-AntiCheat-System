@@ -592,17 +592,20 @@ public final class VerifyDatabaseOptimization {
             check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE id=? AND status='AUTO_SUBMITTED' AND graded_at IS NOT NULL",activeAttemptId)==1,"expired attempt still graded after close");
             check(scalar(c,"SELECT COUNT(*) FROM exam_course_assignments WHERE exam_id=? AND closes_at>UTC_TIMESTAMP(3)",examId)==1,"original schedule remains intact");
             System.out.println("PASS close with open schedule, protect live attempt, reject admission, and preserve expired grading");
-            verifyCreateExamValidation(base,subjectId);
+            verifyCreateExamValidation(base,subjectId,examId);
             System.out.println("PASS VerifyDatabaseOptimization: V14 EXPLAIN indexes, zero ATTEMPT_SAVE/routine CRUD bloat, immediate /logout revocation, duplicate guards, and batch retention cleanup.");
         } finally {
             ConnectionFactory.closeAll();
         }
     }
 
-    static void verifyCreateExamValidation(URI base,long subjectId)throws Exception{
+    static void verifyCreateExamValidation(URI base,long subjectId,long examId)throws Exception{
         var teacher=new HttpSessionClient(base,6);
         check(teacher.post("login","csrf="+enc(teacher.csrf("login"))+"&email="+enc("teacher@test.local")+"&password="+enc(PWD)).statusCode()==302,"Teacher HTTP login");
         String path="teacher/exams";
+        var detail=teacher.get(path+"?id="+examId);
+        check(detail.statusCode()==200 && detail.body().contains("class=\"exam-section-nav\"")
+            && detail.body().contains("id=\"exam-questions\"") && detail.body().contains("id=\"exam-assignments\""),"teacher detail section links and targets");
         String token="csrf="+enc(teacher.csrf(path))+"&action=create";
         String invalid=token+"&subject="+subjectId+"&title="+enc("Tên đề giữ lại")+"&duration=0&attempts=32768&pass=101&mode=RANDOM_PER_ATTEMPT";
         var partial=teacher.http.send(HttpRequest.newBuilder(base.resolve(path))

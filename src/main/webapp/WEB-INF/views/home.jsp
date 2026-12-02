@@ -11,28 +11,22 @@
 <body>
 <div class="public-shell">
   <header class="public-nav">
-    <div class="sidebar-brand" style="padding:0">
-      <img class="brand-mark brand-mark-dut" src="${pageContext.request.contextPath}/assets/img/dut-logo.jpg" alt="" width="32" height="32">
+    <div class="sidebar-brand public-brand">
+      <img class="brand-mark brand-mark-dut" src="${pageContext.request.contextPath}/assets/img/dut-logo.jpg" alt="" width="44" height="44">
       <span class="brand-text">
         <span class="brand-name">DUT Online Exam</span>
         <span class="brand-sub">Cổng thi trực tuyến</span>
       </span>
     </div>
-    <a class="btn btn-primary" href="${pageContext.request.contextPath}/login">Đăng nhập</a>
   </header>
 
   <main class="public-main">
     <div class="hero-card">
-      <div class="hero-top">
-        <span class="badge badge-green">Thi trực tuyến</span>
-        <span class="badge badge-purple">Ngân hàng câu hỏi</span>
-        <span class="badge badge-pink">Chấm điểm tự động</span>
-      </div>
       <h1 class="hero-title">Hệ thống Thi Trắc Nghiệm Trực Tuyến</h1>
       <p class="hero-lead">Nền tảng tổ chức kiểm tra và đánh giá học tập hiện đại dành cho nhà trường, giảng viên và sinh viên — quản lý lớp học, biên soạn đề thi linh hoạt và làm bài an toàn, ổn định.</p>
 
       <div class="page-actions">
-        <a class="btn btn-primary" href="${pageContext.request.contextPath}/login">Đăng nhập hệ thống</a>
+        <a class="btn btn-primary" href="${pageContext.request.contextPath}/login">Đăng nhập</a>
       </div>
 
       <div class="hero-features">

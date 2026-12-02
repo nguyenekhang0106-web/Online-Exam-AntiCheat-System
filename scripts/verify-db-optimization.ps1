@@ -78,7 +78,8 @@ try {
         'V11__add_attempt_enforcement.sql',
         'V12__add_account_registration_and_otp.sql',
         'V13__extend_warning_rule_codes.sql',
-        'V14__optimize_indexes_and_cleanup.sql'
+        'V14__optimize_indexes_and_cleanup.sql',
+        'V15__extended_proctoring_and_client_lease.sql'
     )
     foreach ($m in $migrations) {
         if ($m -like 'V14__*') {
@@ -90,7 +91,7 @@ try {
             & $mysql --no-defaults --protocol=TCP -h 127.0.0.1 -P $MysqlPort -u root --default-character-set=utf8mb4 $schema
         if ($LASTEXITCODE) { throw "Migration failed: $m" }
     }
-    Write-Output 'PASS migrations V1..V14 applied cleanly on scratch MySQL'
+    Write-Output 'PASS migrations V1..V15 applied cleanly on scratch MySQL'
     $probe = & $mysql --no-defaults --protocol=TCP -h 127.0.0.1 -P $MysqlPort -u root --batch --skip-column-names $schema -e "SELECT COUNT(*) FROM audit_logs WHERE action_code='V13_SCHEDULER_PROBE'"
     if ($LASTEXITCODE -ne 0 -or $probe -ne '1') { throw 'V14 did not preserve the V13 fixture' }
     Write-Output 'PASS V13 audit row survives V14 DDL before retention runs'

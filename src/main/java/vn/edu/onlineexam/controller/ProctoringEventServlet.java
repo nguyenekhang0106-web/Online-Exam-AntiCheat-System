@@ -41,8 +41,9 @@ public final class ProctoringEventServlet extends HttpServlet {
             var allowed=Set.of("csrf","attempt","key","code","occurred","photoExpected");
             for(var field:r.getParameterMap().entrySet())if(!allowed.contains(field.getKey()) || field.getValue().length!=1)throw new IllegalArgumentException();
             Long attempt=id(r,"attempt");if(attempt==null)throw new IllegalArgumentException();
-            var receipt=service.receive(access(r),attempt,r.getParameter("key"),r.getParameter("code"),time(r.getParameter("occurred")),"1".equals(r.getParameter("photoExpected")));
+            var receipt=service.receive(access(r),attempt,r.getParameter("key"),r.getParameter("code"),time(r.getParameter("occurred")),"1".equals(r.getParameter("photoExpected")),r.getHeader("X-Exam-Client"));
             if(receipt.forced())s.setHeader("X-Attempt-State","FORCED_SUBMITTED");
+            if(receipt.remind())s.setHeader("X-Exam-Notice",r.getParameter("code"));
             s.setStatus(receipt.created()?201:204);
         }catch(ProctoringService.Limited e){s.setHeader("Retry-After","60");s.sendError(429);}
         catch(IllegalArgumentException|DateTimeParseException e){s.sendError(400);}

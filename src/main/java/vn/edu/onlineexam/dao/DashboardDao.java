@@ -94,7 +94,7 @@ public final class DashboardDao {
                     : (f.sort().equals("warnings") ? "p.warningCount DESC," : "")
                       + (events ? "v.server_received_at"+direction+",v.id"+direction
                                 : "p.startedAt"+direction+",p.studentId,p.attemptId"+direction);
-            query = events ? EVENTS.formatted(where,order)
+            query = events ? EVENTS.formatted(where,order,order.replace("v.","ep.").replace("p.warningCount","ep.warningCount"))
                            : (cameraQuery ? PARTICIPANTS_CAMERA : PARTICIPANTS).formatted(where,order,order);
             params.add(f.pageSize()+1);
             params.add((long)(f.page()-1)*f.pageSize());

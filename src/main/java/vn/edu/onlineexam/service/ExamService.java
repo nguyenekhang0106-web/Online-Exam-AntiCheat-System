@@ -191,12 +191,17 @@ public final class ExamService {
         });
     }
     public long enforcement(Access a,long id,long stamp,boolean enabled,Integer limit,BigDecimal penalty,Map<WarningRule,WarningRule.Mode> modes)throws SQLException{
+        return enforcement(a,id,stamp,enabled,limit,penalty,modes,null);
+    }
+    public long enforcement(Access a,long id,long stamp,boolean enabled,Integer limit,BigDecimal penalty,Map<WarningRule,WarningRule.Mode> modes,Integer reloadAt)throws SQLException{
+        if(reloadAt!=null && (reloadAt<1 || reloadAt>100))throw new SelectionError("Ngưỡng tải lại phải từ 1 đến 100 lần.");
         if(enabled){
             if(limit==null || limit<1)throw new SelectionError("Tổng số cảnh báo phải là số nguyên dương.");
             decimal(penalty,new BigDecimal("9999999.99"));
         }
         return change(a,id,stamp,"DRAFT","EXAM_ENFORCEMENT",(c,e)->{
             if(!modes.isEmpty())exams.warningModes(c,id,modes);
+            if(reloadAt!=null)exams.reloadWarningAt(c,id,reloadAt);
             if(enabled && !exams.supportsWarnings(c,id))throw new SelectionError("Bật ít nhất một quy tắc tạo cảnh báo chính thức.");
             if(enabled){
                 var pool=questions.items(c,id);

@@ -33,7 +33,7 @@
 }
 
 /* ---------- Top-Layer Warning Modal ---------- */
-#attempt-warning, #attempt-ai-reminder {
+#attempt-warning, #attempt-ai-reminder, #exam-submit-confirm {
     box-sizing: border-box;
     width: min(31rem, calc(100% - 2rem));
     max-height: calc(100% - 2rem);
@@ -46,8 +46,9 @@
     box-shadow: 0 20px 52px rgba(25, 21, 33, 0.34);
 }
 #attempt-warning[open] { animation: exam-warning-entry .38s ease-out both; }
-#attempt-warning::backdrop, #attempt-ai-reminder::backdrop { background: rgba(33, 22, 44, 0.56); backdrop-filter: blur(3px); }
+#attempt-warning::backdrop, #attempt-ai-reminder::backdrop, #exam-submit-confirm::backdrop { background: rgba(33, 22, 44, 0.56); backdrop-filter: blur(3px); }
 #attempt-ai-reminder { border-color: #ebcd91; border-top-color: #ad6800; }
+#exam-submit-confirm { border-color: var(--border-subtle, #e0e2ef); border-top-color: var(--primary, #5b5fc7); }
 #attempt-ai-reminder .exam-warning-heading { color: #825000; }
 .exam-warning-heading { display: flex; align-items: center; gap: .65rem; color: #a4262c; }
 .exam-warning-heading svg { flex: none; }
@@ -304,9 +305,9 @@ body:has([data-exam-header]) .topbar {
     gap: .38rem;
     padding: .42rem .85rem;
     border-radius: 10px;
-    background: #EEEFFB;
-    border: 1px solid #D4D7F7;
-    color: #3B389C;
+    background: var(--bg-subtle, #F8F9FC);
+    border: 1px solid var(--border-subtle, #E5E7F0);
+    color: var(--text-primary, #24262E);
     font-size: .98rem;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
@@ -858,8 +859,7 @@ body:has([data-exam-header]) .topbar {
     color: var(--text-muted, #848E9F);
 }
 .exam-questions .answer-foot[data-foot-state="saved"] output {
-    background: #DCFCE7;
-    color: #166534;
+    color: var(--text-secondary, #5C6470);
 }
 .exam-questions .answer-foot[data-foot-state="pending"] output {
     background: #FEF3C7;
@@ -885,13 +885,19 @@ body:has([data-exam-header]) .topbar {
     border-color: var(--primary-border, #C5C7F2);
     color: var(--primary, #5B5FC7);
 }
-.exam-questions .answer-foot[data-foot-state="pending"] .answer-save-btn,
-.exam-questions .answer-foot[data-foot-state="failed"] .answer-save-btn {
+.exam-questions .answer-foot[data-foot-state="pending"] .answer-save-btn {
     opacity: 1;
     padding: .24rem .68rem;
     background: var(--primary-soft, #EEEFFB);
     border-color: var(--primary, #5B5FC7);
     color: var(--primary, #5B5FC7);
+    font-weight: 600;
+}
+.exam-questions .answer-foot[data-foot-state="failed"] .answer-save-btn {
+    opacity: 1;
+    background: #FEE2E2;
+    border-color: #B42318;
+    color: #991B1B;
     font-weight: 600;
 }
 

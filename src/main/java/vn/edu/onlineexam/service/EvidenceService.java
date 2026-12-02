@@ -59,11 +59,12 @@ public final class EvidenceService {
     }
     private record Target(long exam,long event,boolean present) {}
 
-    private Target target(Connection c,Access actor,long attempt,String key)throws SQLException{
+    private Target target(Connection c,Access actor,long attempt,String key,String client)throws SQLException{
         c.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
         actor(c,actor,Set.of("STUDENT"),false);
         var row=new ProctoringEventDao().lock(c,attempt,actor.actor().id());
         var now=new AttemptDao().now(c);
+        ExamClientLease.require(row,actor.sessionRef(),client,now);
         if(!"IN_PROGRESS".equals(row.get("status")) || !now.isBefore((LocalDateTime)row.get("deadline_at"))
             || !"1".equals(String.valueOf(row.get("photo"))) || !Set.of("OPTIONAL","REQUIRED").contains(String.valueOf(row.get("camera_mode"))))throw new IllegalStateException();
         var event=evidence.event(c,attempt,key);
@@ -74,10 +75,13 @@ public final class EvidenceService {
     }
 
     public void upload(Access a,long attempt,String key,byte[] image)throws SQLException{
+        upload(a,attempt,key,image,null);
+    }
+    public void upload(Access a,long attempt,String key,byte[] image,String client)throws SQLException{
         if(!UUID.fromString(key).toString().equals(key))throw new IllegalArgumentException();
         // Reject unauthorized, duplicate and limited requests before spending CPU or disk.
         var initial=jdbc.transaction(c->{
-            var t=target(c,a,attempt,key);
+            var t=target(c,a,attempt,key,client);
             if(!t.present()){
                 if(image==null){
                     evidence.failed(c,t.event());
@@ -102,7 +106,7 @@ public final class EvidenceService {
             }
             // The file is private and unaddressable via HTTP until this transaction commits.
             retained=jdbc.transaction(c->{
-                var t=target(c,a,attempt,key);
+                var t=target(c,a,attempt,key,client);
                 if(t.event()!=initial.event())throw new IllegalStateException();
                 if(t.present())return false;
                 if(evidence.limited(c,attempt))throw new ProctoringService.Limited();

@@ -37,7 +37,9 @@ if (student) {
     function startStudent(endpoint, attempt) {
         clearTimeout(retry);
         stopStudent();
-        const ws = new WebSocket(buildLiveUrl(endpoint, "STUDENT", 0, attempt));
+        const url=buildLiveUrl(endpoint, "STUDENT", 0, attempt);
+        if(window.examClient)url.searchParams.set("view",window.examClient.view);
+        const ws = new WebSocket(url);
         const session = active = {ws, ice: [], candidates: [], last: performance.now()};
 
         function send(type, value) {

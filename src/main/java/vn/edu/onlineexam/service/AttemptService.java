@@ -25,9 +25,12 @@ public final class AttemptService {
         }
         public String reminders(){
             return String.join(" ",warningModes.entrySet().stream().filter(entry -> entry.getValue()==WarningRule.Mode.REMIND
-                && entry.getKey()!=WarningRule.NO_FACE && entry.getKey()!=WarningRule.MULTIPLE_FACES).map(entry -> entry.getKey().name()).toList());
+                && !entry.getKey().concurrent() && entry.getKey()!=WarningRule.NO_FACE && entry.getKey()!=WarningRule.MULTIPLE_FACES).map(entry -> entry.getKey().name()).toList());
         }
+        public boolean hasReminder(){return warningModes.containsValue(WarningRule.Mode.REMIND);}
         public boolean remindsAi(WarningRule rule){return warningModes.get(rule)!=WarningRule.Mode.OFFICIAL && warningModes.get(rule)!=WarningRule.Mode.OFF;}
+        public boolean guarded(){return WarningRule.active(warningModes.get(WarningRule.CONCURRENT_TAB_DETECTED))
+            || WarningRule.active(warningModes.get(WarningRule.CONCURRENT_SESSION_DETECTED));}
     }
     private static boolean policy(Map<String,Object> row,String key){return Set.of("true","1").contains(String.valueOf(row.get(key)));}
     private <T>T run(Access a,boolean student,JdbcUnitOfWork.Work<T> task)throws SQLException{
@@ -76,11 +79,15 @@ public final class AttemptService {
     private static String enforcementNotice(Map<String,Object> exam){
         String system="Hệ thống theo dõi liên lạc và các phiên thi đồng thời. ";
         var rules=new ArrayList<String>();
+        var reminders=new ArrayList<String>();
         if(policy(exam,"focus_policy"))rules.add("ẩn trang quá "+exam.get("tabs")+" lần");
         if(policy(exam,"fullscreen_policy"))rules.add("thoát toàn màn hình quá "+exam.get("exits")+" lần");
         for(var rule:WarningRule.values())if(rule.mode(exam)==WarningRule.Mode.OFFICIAL
             && (!Set.of(WarningRule.NO_FACE,WarningRule.MULTIPLE_FACES).contains(rule) || !"OFF".equals(webcam(exam))))
-            rules.add(rule.label);
+            rules.add(rule==WarningRule.PAGE_RELOAD?rule.label+" từ lần thứ "+exam.get("reload_warning_at"):rule.label);
+        for(var rule:WarningRule.values())if(rule.extended() && rule.mode(exam)==WarningRule.Mode.REMIND)reminders.add(rule.label);
+        if(!reminders.isEmpty())system+="Chỉ nhắc nhở: "+String.join(", ",reminders)+". ";
+        if(WarningRule.protectedClient(exam))system+="Chỉ một cửa sổ được làm bài tại một thời điểm. ";
         if(rules.isEmpty())return system+"Đề này không áp dụng quy tắc tạo cảnh báo chính thức.";
         if(!"1".equals(exam.get("policy_version")))return system+"Quy định giám sát theo chính sách cũ: "+String.join(" hoặc ",rules)+".";
         String notice=system+"Mỗi lần "+String.join(" hoặc ",rules)+" tạo một cảnh báo. ";
@@ -128,6 +135,9 @@ public final class AttemptService {
         if(!dao.matchesOriginalGrant(c,attempt,active.getFirst()))throw new IllegalStateException("Phân công của lượt thi đã thay đổi.");
     }
     public Paper paper(Access a,long id)throws SQLException{
+        return paper(a,id,null);
+    }
+    public Paper paper(Access a,long id,String client)throws SQLException{
         if(a==null || a.actor()==null || !"STUDENT".equals(a.role()) || !a.actor().roles().contains(a.role()))throw new SecurityException();
         return jdbc.read(c->{
             var active=auth.activeReadOnly(c,a.sessionRef());
@@ -139,8 +149,11 @@ public final class AttemptService {
                 else{
                     entitled(c,attempt,a.actor().id(),now,false);
                     seconds=(Duration.between(now,(LocalDateTime)attempt.get("deadline_at")).toMillis()+999)/1000;
-                    var optionsByQuestion=dao.allOptions(c,id);
-                    for(var question:dao.questions(c,id))items.add(new Item(question,optionsByQuestion.getOrDefault(num(question,"id"),List.of())));
+                    if(client!=null || !WarningRule.protectedClient(attempt)){
+                        ExamClientLease.require(attempt,a.sessionRef(),client,now);
+                        var optionsByQuestion=dao.allOptions(c,id);
+                        for(var question:dao.questions(c,id))items.add(new Item(question,optionsByQuestion.getOrDefault(num(question,"id"),List.of())));
+                    }
                 }
             }
             var modes=new EnumMap<WarningRule,WarningRule.Mode>(WarningRule.class);
@@ -151,6 +164,9 @@ public final class AttemptService {
         });
     }
     public Map<String,Object> questionMedia(Access a,long attempt,long attachment)throws SQLException{
+        return questionMedia(a,attempt,attachment,null);
+    }
+    public Map<String,Object> questionMedia(Access a,long attempt,long attachment,String viewTicket)throws SQLException{
         if(a==null || a.actor()==null || !"STUDENT".equals(a.role()))throw new SecurityException();
         return jdbc.read(c->{
             var active=auth.activeReadOnly(c,a.sessionRef());
@@ -158,6 +174,7 @@ public final class AttemptService {
             var row=dao.readDetail(c,attempt,a.actor().id());
             var now=serverNow(c,row,dao);
             if(!"IN_PROGRESS".equals(row.get("status")) || expired(row,now))throw new SecurityException();
+            ExamClientLease.requireView(row,a.sessionRef(),viewTicket,now);
             entitled(c,row,a.actor().id(),now,false);
             var media = dao.questionMedia(c,attempt,attachment);
             media.put("media_deadline", ((LocalDateTime) row.get("deadline_at")).toInstant(java.time.ZoneOffset.UTC));
@@ -171,10 +188,14 @@ public final class AttemptService {
         }
     }
     public long save(Access a,long id,long question,long revision,Set<Long> selected)throws SQLException{
+        return save(a,id,question,revision,selected,null);
+    }
+    public long save(Access a,long id,long question,long revision,Set<Long> selected,String client)throws SQLException{
         return run(a,true,c->{
             var attempt=dao.lock(c,id,a.actor().id());var now=serverNow(c,attempt,dao);
             if("FORCED_SUBMITTED".equals(attempt.get("status")))throw new ForcedSubmission(id,(String)attempt.get("title"));
             if(!"IN_PROGRESS".equals(attempt.get("status")) || expired(attempt,now))throw new IllegalStateException("Đã hết thời gian lưu bài.");
+            ExamClientLease.require(attempt,a.sessionRef(),client,now);
             entitled(c,attempt,a.actor().id(),now);
             var item=dao.question(c,id,question);
             var options=dao.options(c,id,question);var allowed=new HashSet<Long>();var stored=new HashSet<Long>();
@@ -192,11 +213,15 @@ public final class AttemptService {
         jdbc.changed(c,Kind.ATTEMPT_SUBMITTED,num(attempt,"exam_id"),num(attempt,"id"));
     }
     public void submit(Access a,long id,boolean timeoutOnly)throws SQLException{
+        submit(a,id,timeoutOnly,null);
+    }
+    public void submit(Access a,long id,boolean timeoutOnly,String client)throws SQLException{
         run(a,true,c->{
             long student=a.actor().id();var attempt=dao.lock(c,id,student);var now=serverNow(c,attempt,dao);
             if(Set.of("SUBMITTED","AUTO_SUBMITTED","FORCED_SUBMITTED").contains(attempt.get("status")))return null;
             if(!"IN_PROGRESS".equals(attempt.get("status")))throw new IllegalStateException("Trạng thái lượt thi không cho phép nộp.");
             boolean timeout=expired(attempt,now);if(timeoutOnly && !timeout)throw new IllegalStateException("Lượt thi vẫn còn thời gian.");if(!timeout)entitled(c,attempt,student,now);
+            if(!timeout)ExamClientLease.require(attempt,a.sessionRef(),client,now);
             finish(c,attempt,student,now,timeout);return null;
         });
     }

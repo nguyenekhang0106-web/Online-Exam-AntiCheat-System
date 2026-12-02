@@ -17,7 +17,7 @@ public final class LiveCameraSocket {
     private final JdbcUnitOfWork jdbc=new JdbcUnitOfWork(ConnectionFactory.lazyFromEnvironment());
     private HttpSession http;
     private Session ws;
-    private String ref,role;
+    private String ref,role,viewTicket;
     private long attempt,exam,user;
     private volatile LiveCameraSocket peer;
     private int messages;
@@ -62,6 +62,10 @@ public final class LiveCameraSocket {
              AND a.student_id=l.user_id AND EXISTS(SELECT 1 FROM attempt_sessions t
                WHERE t.attempt_id=a.id AND t.closed_at IS NULL
                AND t.session_token_hash=SHA2(CONCAT(a.id,':',l.session_hash),256))
+             AND ((COALESCE(JSON_VALUE(e.policy_snapshot_json,'$.warning_modes.CONCURRENT_TAB_DETECTED'),'OFF')='OFF'
+               AND COALESCE(JSON_VALUE(e.policy_snapshot_json,'$.warning_modes.CONCURRENT_SESSION_DETECTED'),'OFF')='OFF')
+               OR (a.client_owner_ref=l.session_hash AND a.client_lease_until>UTC_TIMESTAMP(3)
+                   AND SHA2(CONCAT('view:',a.client_owner_hash),256)=?))
              """;
         return jdbc.read(c->{
             try(var p=c.prepareStatement("""
@@ -76,6 +80,7 @@ public final class LiveCameraSocket {
                 """+scope)){
                 p.setString(1,ref);p.setLong(2,attempt);p.setString(3,role);
                 if(teacher())p.setLong(4,exam);
+                else p.setString(4,viewTicket);
                 try(var rows=p.executeQuery()){return rows.next()?rows.getLong(1):0L;}
             }
         });
@@ -87,7 +92,12 @@ public final class LiveCameraSocket {
         ws.setMaxIdleTimeout(18000);ws.setMaxTextMessageBufferSize(16384);
         try{
             if(!Set.of("TEACHER","STUDENT").contains(role) || attempt<=0 || (teacher()?exam<=0:exam!=0)
-                    || ws.getQueryString()!=null && !ws.getQueryString().isEmpty())throw new SecurityException();
+                    )throw new SecurityException();
+            String query=ws.getQueryString();
+            if(query!=null && !query.isEmpty()){
+                if(teacher() || !query.matches("view=[0-9a-f]{64}"))throw new SecurityException();
+                viewTicket=query.substring(5);
+            }
             http=(HttpSession)config.getUserProperties().get("http");
             ref=(String)http.getAttribute("sessionRef");
             user=authorized();

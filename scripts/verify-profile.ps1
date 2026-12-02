@@ -146,6 +146,13 @@ try {
             & $mysql --no-defaults --protocol=TCP -h 127.0.0.1 -P $MysqlPort -u root --default-character-set=utf8mb4 $schema
         if ($LASTEXITCODE) { throw 'Migration V12 failed on populated V11' }
         Write-Output 'PASS additive migration V12 on populated scratch V11'
+        foreach ($migration in Get-ChildItem (Join-Path $root 'database/migrations') -File -Filter 'V*.sql' |
+            Where-Object { $_.Name -match '^V(1[3-5])__' } | Sort-Object Name) {
+            Get-Content -Raw -Encoding UTF8 $migration.FullName |
+                & $mysql --no-defaults --protocol=TCP -h 127.0.0.1 -P $MysqlPort -u root --default-character-set=utf8mb4 $schema
+            if ($LASTEXITCODE) { throw "Migration failed: $($migration.Name)" }
+        }
+        Write-Output 'PASS V13-V15 on populated scratch V12'
         $env:ACCOUNT_TEST_SINK_TOKEN = [guid]::NewGuid().ToString('N')
         $env:ACCOUNT_OTP_HMAC_SECRET = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes([guid]::NewGuid().ToString('N')))
         $env:ACCOUNT_SMTP_HOST = '127.0.0.1'

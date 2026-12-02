@@ -97,6 +97,10 @@ async function save(form) {
                         (form.elements.focus ? "&focus=1" : ""));
                     return;
                 }
+                if (response.headers.get("X-Exam-Client-State") === "LOST") {
+                    window.dispatchEvent(new Event("attempt:contact-ended"));
+                    return;
+                }
                 if (!response.ok || !response.headers.get("Content-Type")?.includes("application/json")) {
                     throw new Error(response.status === 409 ? "Dữ liệu đã thay đổi hoặc hết giờ. Hãy tải lại." : "Chưa lưu được. Kiểm tra kết nối và phiên đăng nhập.");
                 }
@@ -135,6 +139,8 @@ document.querySelector("#confirm").addEventListener("click", async event => {
         dirty.values().next().value.scrollIntoView({block:"start"});
         return;
     }
+    const confirmation=document.querySelector("#exam-submit-confirm");
+    if (confirmation) { confirmation.showModal(); return; }
     window.dispatchEvent(new Event("attempt:leaving"));
     location.assign(target);
 });
@@ -144,3 +150,4 @@ const tick = setInterval(() => {
     timer.closest(".timer-pill").dataset.urgency = seconds <= 60 ? "critical" : seconds <= 300 ? "soon" : "normal";
     if (!seconds) { clearInterval(tick); document.querySelector("#timeout").requestSubmit(); }
 }, 250);
+window.addEventListener("attempt:contact-ended", () => clearInterval(tick));

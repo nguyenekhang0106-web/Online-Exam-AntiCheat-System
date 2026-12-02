@@ -23,12 +23,12 @@
 <% if(part==null || Set.of("edit").contains(part)){ %>
 <div data-exam-region="header" style="display:contents">
 <a class="back-link" href="exams">← Danh sách đề</a>
-<div class="page-header">
+<div class="page-header exam-detail-heading" id="exam-information">
   <div class="page-header-info">
     <h1><%=escape(e.get("title"))%></h1>
     <div class="inline-meta">
       <span class="badge badge-purple"><%=escape(e.get("subject_name"))%></span>
-      <span class="<%=uiBadge(e.get("status"))%>"><%=escape(e.get("status"))%></span>
+      <span class="<%=uiBadge(e.get("status"))%>"><%=Map.of("DRAFT","Bản nháp","PUBLISHED","Đã công bố","CLOSED","Đã đóng","ARCHIVED","Đã lưu trữ").getOrDefault(String.valueOf(e.get("status")),"—")%></span>
       <span class="badge badge-neutral"><%=e.get("duration_minutes")%> phút</span>
       <span class="badge badge-neutral"><%=e.get("max_attempts")%> lượt</span>
       <span class="badge badge-green">Điểm đạt <%=e.get("pass_percentage")%>%</span>
@@ -57,10 +57,18 @@
 <% } %>
 </div>
 <% } %>
+<% if(part==null && teacher){ %>
+<nav class="exam-section-nav" aria-label="Các mục quản lý đề">
+  <a href="#<%=draft?"exam-configuration":"exam-information"%>">Thông tin đề</a>
+  <a href="#anti-cheat">Giám sát</a>
+  <a href="#exam-questions">Câu hỏi</a>
+  <a href="#exam-assignments">Phân công</a>
+</nav>
+<% } %>
 <% if(part==null || Set.of("edit","customizePolicy").contains(part)){ %>
 <div data-exam-region="config" style="display:contents">
 <% if(draft){ %>
-<div class="card">
+<div class="card" id="exam-configuration">
   <form data-exam-write method="post">
     <fieldset style="margin:0;border:none;padding:0;background:transparent">
       <legend style="padding:0;margin-bottom:1rem;font-size:1.05rem">Sửa cấu hình</legend>
@@ -84,7 +92,7 @@
     <li>Chuyển tab và rời cửa sổ: <%=focus?"đang theo dõi":"tắt"%>. <% if(focus){ %>Cho phép chuyển tab <%=escape(rules.get("max_tab_switches"))%> lần. Rời cửa sổ chỉ ghi nhận sự kiện.<% } %></li>
     <li>Thoát toàn màn hình: <%=fullscreen?"đang theo dõi, giới hạn "+escape(rules.get("max_fullscreen_exits"))+" lần":"tắt"%>.</li>
     <% for(var rule:WarningRule.values()){var mode=rule.mode(e); %>
-    <li><%=escape(rule.label)%> · <%=mode==null?"Theo quy định cũ":modeLabels.get(mode)%></li>
+    <li><%=escape(rule.label)%> · <%=mode==null?"Theo quy định cũ":modeLabels.get(mode)%><% if(rule==WarningRule.PAGE_RELOAD && mode==WarningRule.Mode.OFFICIAL){ %>, từ lần thứ <%=escape(e.get("reload_warning_at"))%><% } %></li>
     <% } %>
     <li>Webcam: <%="REQUIRED".equals(e.get("webcam_mode"))?"bắt buộc trước khi bắt đầu":"OPTIONAL".equals(e.get("webcam_mode"))?"sinh viên có thể bật":"tắt"%>.</li>
     <% if("1".equals(String.valueOf(e.get("live")))){ %><li>Giảng viên có thể xem camera trực tiếp theo yêu cầu.</li><% } %>
@@ -123,18 +131,30 @@
 <form data-exam-write method="post" class="card stack-form">
   <%@ include file="keys.jspf" %>
   <h2>Kết thúc lượt theo cảnh báo</h2>
-  <% for(var rule:WarningRule.values()){
+  <% var ruleHelp=Map.of(
+       WarningRule.KEYBOARD_SHORTCUT,"Giới hạn lệnh in, lưu, xem mã nguồn hoặc mở cửa sổ nếu trình duyệt chuyển sự kiện cho trang. Clipboard theo quy tắc riêng.",
+       WarningRule.PAGE_RELOAD,"Chỉ ghi khi tài liệu làm bài thực sự được tải lại. Ở chế độ chính thức, bắt đầu cộng từ lần được đặt bên dưới.",
+       WarningRule.CONCURRENT_TAB_DETECTED,"Ghi nhận cửa sổ phụ dùng chung phiên. Khi bật, chỉ một cửa sổ được dùng để làm bài.",
+       WarningRule.CONCURRENT_SESSION_DETECTED,"Ghi nhận đăng nhập khác cố mở cùng lượt. Khi bật, chỉ một cửa sổ được dùng để làm bài.");
+     for(var rule:WarningRule.values()){
      var configured=rule.mode(e);
      boolean defaultOn=rule==WarningRule.WINDOW_BLUR?focus:rule==WarningRule.PASTE_ATTEMPT?paste:
        rule==WarningRule.NO_FACE?"1".equals(e.get("no_face")):rule==WarningRule.MULTIPLE_FACES?"1".equals(e.get("many_faces")):true;
-     var selected=configured!=null?configured:defaultOn?WarningRule.Mode.REMIND:WarningRule.Mode.OFF;
+     var selected=configured!=null?configured:rule.extended()?
+         (rule==WarningRule.PAGE_RELOAD?WarningRule.Mode.REMIND:WarningRule.Mode.OFF):
+         defaultOn?WarningRule.Mode.REMIND:WarningRule.Mode.OFF;
   %>
-  <label><%=escape(rule.label)%>
+  <label<%=rule.extended()?" title=\""+escape(ruleHelp.get(rule))+"\"":""%>><%=escape(rule.label)%>
     <select name="mode_<%=rule.name()%>">
       <% for(var mode:WarningRule.Mode.values()){ %><option value="<%=mode.name()%>" <%=selected==mode?"selected":""%>><%=modeLabels.get(mode)%></option><% } %>
     </select>
+    <% if(rule.extended()){ %><small><%=escape(ruleHelp.get(rule))%></small><% } %>
   </label>
   <% } %>
+  <label>Bắt đầu tính cảnh báo tải lại từ lần
+    <input type="number" min="1" max="100" name="reloadWarningAt" required value="<%=escape(e.get("reload_warning_at"))%>">
+  </label>
+  <p>Khi bật một trong hai quy tắc nhiều cửa sổ hoặc phiên, hệ thống chỉ cho một cửa sổ làm bài. Cấu hình từng quy tắc quyết định nhóm nào được ghi nhận và xử lý cảnh báo.</p>
   <p>Hai quy tắc khuôn mặt chỉ hoạt động khi webcam được bật. Chế độ được lưu ở đây ưu tiên hơn cờ theo dõi cũ.</p>
   <label><input type="checkbox" name="enforced" <%="1".equals(e.get("enforced"))?"checked":""%>> Tự động kết thúc lượt thi</label>
   <label>Tổng cảnh báo để kết thúc<input type="number" name="limit" min="1" value="<%=e.get("warn_limit")==null?"":escape(e.get("warn_limit"))%>"></label>
@@ -164,7 +184,7 @@
 </div>
 <% } %>
 <% if(teacher){ BigDecimal total=detail.items().stream().map(i -> (BigDecimal)i.get("points")).reduce(BigDecimal.ZERO,BigDecimal::add); if(part==null){ %>
-<div class="card">
+<div class="card" id="exam-questions">
 <% } %>
 <% if(part==null || Set.of("add","remove","revise").contains(part)){ %>
 <div data-exam-region="questions" style="display:contents">
@@ -253,7 +273,7 @@
     <% } %>
   </div>
 <% } if(part==null){ %></div><% } } if(part==null){ %></div><% } } %>
-<% if(part==null){ %><div class="card exam-assignment">
+<% if(part==null){ %><div class="card exam-assignment" id="exam-assignments">
   <div class="card-header">
     <h2 class="card-title">Phân công thi</h2>
   </div>

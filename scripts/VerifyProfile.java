@@ -279,11 +279,15 @@ public final class VerifyProfile {
         }
         check(proc.exitValue() == 0, "verify-profile-browser exit 0");
 
-        // Verify audit log entries exist for profile update, avatar clear, and password change
+        // Routine profile changes leave no audit entries. Password changes remain auditable.
         try (Connection c = factory.open();
              var st = c.createStatement();
-             var rs = st.executeQuery("SELECT COUNT(DISTINCT action_code) FROM audit_logs WHERE action_code IN ('USER_SELF_PROFILE_UPDATE','USER_AVATAR_CLEAR','USER_PASSWORD_CHANGE')")) {
-            check(rs.next() && rs.getInt(1) == 3, "All 3 profile audit action codes recorded");
+             var rs = st.executeQuery("""
+                 SELECT COUNT(DISTINCT CASE WHEN action_code='USER_PASSWORD_CHANGE' THEN action_code END),
+                        COUNT(CASE WHEN action_code IN ('USER_SELF_PROFILE_UPDATE','USER_AVATAR_CLEAR') THEN 1 END)
+                 FROM audit_logs
+                 """)) {
+            check(rs.next() && rs.getInt(1) == 1 && rs.getInt(2) == 0, "Only password change creates a profile audit entry");
         }
         System.out.println("PASS My Profile pre-restart suite complete");
     }

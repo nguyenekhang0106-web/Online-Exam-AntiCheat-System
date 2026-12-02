@@ -52,7 +52,7 @@
         frame.addEventListener("load", () => {
             let page;
             try { page = frame.contentDocument; } catch { /* Security boundary of the browser. */ }
-            const active = !!page?.querySelector("#remaining");
+            const active = !!page?.querySelector("#remaining,#exam-client-gate");
             const preparing = !!page?.querySelector("#exam-preflight");
             const confirming = !!page?.querySelector("button[value=submit]");
             const ended = !!page?.querySelector("[data-exam-ended]");

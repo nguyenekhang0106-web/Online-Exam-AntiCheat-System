@@ -15,7 +15,8 @@ const profile=await mkdtemp(join(process.cwd(),"target","attempt-edge-"));
 const liveTest=process.argv.some(arg=>arg.startsWith("--live-"));
 const examRuntime=process.argv.includes("--exam-runtime");
 const examViewport=process.argv.includes("--exam-viewport");
-const headful=examRuntime && process.env.EXAM_RUNTIME_HEADFUL==="1"
+const headful=process.argv.includes("--extended-warning") && process.env.EXTENDED_EDGE_HEADFUL==="1"
+    || examRuntime && process.env.EXAM_RUNTIME_HEADFUL==="1"
     || process.argv.includes("--webcam-device") && process.env.EXAM_WARNING_HEADFUL==="1"
     || process.argv.includes("--focus-window") && process.env.EXAM_FOCUS_HEADFUL==="1";
 const fakeCamera=examRuntime || examViewport || process.argv.includes("--focus-window") || process.argv.includes("--webcam-device") || liveTest;
@@ -96,6 +97,92 @@ try{ await (async()=>{
             }
         }
         console.log("PASS Edge 390/1280, no horizontal overflow, suggestion lists, pagination preserves search and history detail dialog");
+        return;
+    }
+    if(process.argv.includes("--extended-teacher")){
+        const screenshotDir="target/extended-proctoring-screenshots";
+        await mkdir(screenshotDir,{recursive:true});
+        for(const width of [390,1280]){
+            await call("Emulation.setDeviceMetricsOverride",{width,height:950,deviceScaleFactor:1,mobile:false});
+            await navigate("teacher/exams?id="+question);
+            await until(()=>evaluate("!!document.querySelector('select[name=mode_KEYBOARD_SHORTCUT]')"),"Teacher extended policy form");
+            const form=await evaluate(`(() => {
+                const input=document.querySelector('select[name=mode_KEYBOARD_SHORTCUT]');
+                input.scrollIntoView({block:'center',behavior:'instant'});
+                return document.documentElement.scrollWidth <= innerWidth;
+            })()`);
+            if(!form)throw Error("Teacher form overflow at "+width);
+            const picture=await call("Page.captureScreenshot",{format:"png"});
+            await writeFile(join(screenshotDir,`teacher-settings-${width}.png`),Buffer.from(picture.data,"base64"));
+        }
+        await navigate("teacher/proctoring/dashboard?examId="+id);
+        await until(()=>evaluate("document.body.textContent.includes('Tải lại trang thi')"),"Dashboard shows extended events");
+        await evaluate(`[...document.querySelectorAll('td')].find(el=>el.textContent.includes('Tải lại trang thi'))?.scrollIntoView({block:'center',behavior:'instant'})`);
+        const dashboard=await call("Page.captureScreenshot",{format:"png"});
+        await writeFile(join(screenshotDir,"dashboard-1280.png"),Buffer.from(dashboard.data,"base64"));
+        console.log("PASS Edge: Teacher extended policy layout 390/1280 and Dashboard event feed");
+        return;
+    }
+    if(process.argv.includes("--extended-warning")){
+        const route="student/attempts?action=take&id="+id;
+        const screenshotDir="target/extended-proctoring-screenshots";
+        await mkdir(screenshotDir,{recursive:true});
+        const ready=()=>evaluate("!!window.examClient && !!document.querySelector('form.answer') && !!document.querySelector('script[src*=browser-proctoring]')");
+        await navigate(route);
+        await until(ready,"guarded exam content");
+        await until(()=>evaluate("document.querySelector('#contact-status')?.dataset.state === 'online'"),"guarded heartbeat connected");
+        await evaluate("document.querySelector('form.answer input[name=option][value=\"1\"]').click()");
+        await until(()=>evaluate("document.querySelector('.answer-foot')?.dataset.footState === 'saved'"),"guarded autosave acknowledged");
+        const originalRemaining=await evaluate("Number(document.querySelector('#remaining').dataset.seconds)");
+        const duplicate=await call("Target.createTarget",{url:new URL(route,origin).href,background:true});
+        const {sessionId}=await call("Target.attachToTarget",{targetId:duplicate.targetId,flatten:true});
+        await until(async()=>{
+            const r=await call("Runtime.evaluate",{expression:"document.querySelector('#exam-client-status')?.textContent.includes('phiên khác') && !document.querySelector('form.answer')",returnByValue:true},sessionId);
+            return r.result.value;
+        },"second Edge tab blocked before paper/AI");
+        await call("Target.closeTarget",{targetId:duplicate.targetId});
+        await call("Page.bringToFront");
+        await until(()=>evaluate("document.querySelector('#exam-client-gate')?.hidden === true"),"primary still active");
+        if(await evaluate("!!document.querySelector('#attempt-ai-reminder[open]')"))
+            await evaluate("document.querySelector('#dismiss-ai-reminder').click()");
+        const shortcut=await evaluate(`(() => {
+            const form = document.querySelector('form.answer');
+            let sent = [];
+            for (const [key,repeat] of [['p',true],['c',false],['r',false]])
+                sent.push(form.dispatchEvent(new KeyboardEvent('keydown',{key,ctrlKey:true,bubbles:true,cancelable:true,repeat})));
+            return sent.join(',');
+        })()`);
+        if(shortcut!=="true,true,true")throw Error("Unexpected shortcut filtering: "+shortcut);
+        await evaluate(`window.trustedPrintShortcut=false;
+            document.addEventListener('keydown',e=>{if(e.ctrlKey && e.key==='p') window.trustedPrintShortcut=e.isTrusted && e.defaultPrevented;},{once:true})`);
+        await call("Input.dispatchKeyEvent",{type:"rawKeyDown",key:"p",code:"KeyP",modifiers:2,windowsVirtualKeyCode:80});
+        await call("Input.dispatchKeyEvent",{type:"keyUp",key:"p",code:"KeyP",modifiers:2,windowsVirtualKeyCode:80});
+        if(!await evaluate("window.trustedPrintShortcut"))throw Error("Edge did not deliver a cancelable Ctrl+P to the page");
+        const warning=()=>evaluate("document.querySelector('#attempt-warning[open]')?.textContent");
+        await until(async()=>/phím tắt/i.test(await warning()??""),"shortcut warning popup");
+        for(const width of [390,1280]){
+            await call("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:false});
+            const picture=await call("Page.captureScreenshot",{format:"png"});
+            await writeFile(join(screenshotDir,`warning-${width}.png`),Buffer.from(picture.data,"base64"));
+        }
+        for(let n=1;n<=3;n++){
+            const previous=await evaluate("performance.timeOrigin");
+            await call("Page.reload",{ignoreCache:true});
+            await until(()=>evaluate("performance.timeOrigin !== "+previous),"new document after reload "+n);
+            await until(ready,"guarded paper restored after reload "+n);
+            if(!await evaluate("document.querySelector('form.answer input[name=option][value=\"1\"]').checked"))throw Error("Saved answer missing after reload");
+            if(await evaluate("Number(document.querySelector('#remaining').dataset.seconds)")>originalRemaining)
+                throw Error("Server deadline increased after reload");
+            await until(()=>evaluate("performance.getEntriesByType('resource').some(e=>new URL(e.name).pathname.endsWith('/proctoring/events'))"),"reload report "+n);
+        }
+        await until(async()=>/tải lại/i.test(await warning()??""),"third reload raises official warning after acknowledging pending message",20)
+            .catch(async()=>{
+                await evaluate("document.querySelector('#dismiss-warning')?.click()");
+                await until(async()=>/tải lại/i.test(await warning()??""),"third reload official warning");
+            });
+        console.log("PASS Edge "+(headful?"headful":"headless")+": guarded primary/second tab, trusted Ctrl+P, autosave, deadline and real Navigation Timing reload");
+        await call("Page.navigate",{url:"about:blank"});
+        await pause(500);
         return;
     }
     if(examRuntime){
@@ -705,6 +792,19 @@ try{ await (async()=>{
             `});
             await navigate("student/attempts?action=take&id="+id);
             await until(()=>evaluate("document.readyState==='complete' && !!document.querySelector('[data-live-student]')"),"live notice");
+            if(process.env.EXTENDED_GUARDED_LIVE_TEST==="1"){
+                const blocked=await call("Target.createTarget",{url:new URL("student/attempts?action=take&id="+id,origin).href,background:true});
+                const {sessionId}=await call("Target.attachToTarget",{targetId:blocked.targetId,flatten:true});
+                await until(async()=>{
+                    const r=await call("Runtime.evaluate",{expression:`document.querySelector('#exam-client-status')?.textContent.includes('phiên khác')
+                        && !document.querySelector('[data-webcam], [data-live-student]')
+                        && !performance.getEntriesByType('resource').some(e=>/webcam|face-worker|live-camera/.test(new URL(e.name).pathname))`,returnByValue:true},sessionId);
+                    return r.result.value;
+                },"blocked tab has no camera, AI or live assets");
+                await call("Target.closeTarget",{targetId:blocked.targetId});
+                await call("Page.bringToFront");
+                console.log("PASS guarded tab rejected before webcam, AI or live JS initialization");
+            }
             await evaluate("document.querySelector('[data-camera-start]').click()");
             try{await until(()=>evaluate("sockets.some(s=>s.url.startsWith('wss:') && s.readyState===1) && document.querySelector('video').videoWidth && peers.length===0"),"idle preview WSS");}
             catch(error){console.log(await evaluate("({calls:cameraCalls,width:document.querySelector('video').videoWidth,notice:document.querySelector('[data-webcam] [role=status]').textContent,sockets:sockets.map(s=>s.readyState)})"));throw error;}
@@ -725,7 +825,9 @@ try{ await (async()=>{
                     opt.click();
                     while(form.elements.revision.value===revision){if(performance.now()-start>8000)throw Error("autosave timeout");await new Promise(r=>setTimeout(r,10));}
                     const saved=performance.now(), t=document.querySelector('#timeout');
-                    const r=await fetch("proctoring/heartbeat",{method:"POST",body:new URLSearchParams({csrf:t.elements.csrf.value,attempt:t.elements.id.value})});
+                    const body=new URLSearchParams({csrf:t.elements.csrf.value,attempt:t.elements.id.value});
+                    if(window.examClient)body.set("client",window.examClient.client);
+                    const r=await fetch("proctoring/heartbeat",{method:"POST",body});
                     if(r.status!==204)throw Error("heartbeat failed");
                     return {autosaveMs:Math.round(saved-start),heartbeatMs:Math.round(performance.now()-saved)};
                 })()`);
@@ -781,6 +883,10 @@ try{ await (async()=>{
             await until(()=>evaluate("peers[1]?.connectionState==='connected' && cameraCalls===1"),"second watch same acquisition");
             await until(()=>readFile(marker+".end","utf8"),"second stream observed");
             await evaluate("document.querySelector('#confirm').click()");
+            if(process.env.EXTENDED_GUARDED_LIVE_TEST==="1"){
+                await until(()=>evaluate("!!document.querySelector('#exam-submit-confirm[open]')"),"guarded submission dialog");
+                await evaluate("document.querySelector('#exam-submit-confirm button[value=submit]').click()");
+            }
             await until(()=>evaluate("!document.querySelector('[data-live-student]')"),"leave paper closes camera");
             await until(()=>readFile(marker+".done","utf8"),"viewer completion");
             console.log("PASS WSS reconnect, indicator, original stream and single camera permission");

@@ -611,6 +611,108 @@ class VerifyAttempts {
         AcceptAuth.base=java.net.URI.create("http://127.0.0.1:"+Integer.parseInt(args[0])+"/online-exam/");
         verifySingleFlight(factory);
 
+        if("1".equals(System.getenv("EXTENDED_WARNING_TEST"))){
+            var student=VerifyRoles.login("student@subject.invalid");
+            var second=VerifyRoles.login("student@subject.invalid");
+            var teacher=VerifyRoles.login("teacher@attempt.invalid");
+            try(var c=factory.open()){
+                sql(c,"""
+                    UPDATE exams SET status='PUBLISHED',policy_snapshot_json=JSON_OBJECT(
+                      'extended_warning_version',1,'reload_warning_at',3,
+                      'warning_modes',JSON_OBJECT('KEYBOARD_SHORTCUT','OFFICIAL','PAGE_RELOAD','OFFICIAL',
+                        'CONCURRENT_TAB_DETECTED','REMIND','CONCURRENT_SESSION_DETECTED','OFFICIAL','COPY_ATTEMPT','REMIND'),
+                      'enforcement',JSON_OBJECT('version',1,'enabled',1,'warning_limit',4,'penalty_points',1)) WHERE id=1
+                    """);
+                sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(1,1,2,1)");
+                sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(1,3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)");
+                String token=csrf(student);
+                status(student,token+"&action=start&exam=1&previous=0",303);
+                long attempt=scalar(c,"SELECT id FROM exam_attempts WHERE exam_id=?",1);
+                String heartbeat="student/proctoring/heartbeat", paper="student/attempts?action=take&id="+attempt;
+                String form=token+"&attempt="+attempt, a=form+"&client="+UUID.randomUUID(), b=form+"&client="+UUID.randomUUID();
+                check(!student.send(paper,null).body().contains("Exam4-private-text"),"unclaimed page cannot read questions");
+                try(var pool=Executors.newFixedThreadPool(2)){
+                    String firstClient=a;
+                    var first=pool.submit(()->student.send(heartbeat,firstClient+"&lease=claim").statusCode());
+                    int other=student.send(heartbeat,b+"&lease=claim").statusCode();
+                    check(first.get()+other==613,"exactly one simultaneous owner: "+first.get()+"/"+other);
+                    if(other==204){String swap=a;a=b;b=swap;}
+                }
+                check(student.send(heartbeat,b+"&lease=resume").statusCode()==409,"resume waits while another client owns the lease");
+                check(student.send(heartbeat,b+"&lease=claim").statusCode()==409,"same-session conflict remains blocked");
+                check(student.send(heartbeat,b+"&lease=release").statusCode()==204 && student.send(heartbeat,a).statusCode()==204,"nonowner release cannot revoke");
+                String cross=csrf(second)+"&attempt="+attempt+"&client="+UUID.randomUUID();
+                for(int i=0;i<3;i++)check(second.send(heartbeat,cross+"&lease=claim").statusCode()==409,"second login blocked");
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=? AND event_code LIKE 'CONCURRENT%'",attempt)==2,"concurrent events deduplicated");
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",attempt)==1,"only official concurrent rule counts");
+                String bClient=b.substring(b.lastIndexOf('=')+1);
+                check(sendWithClient(student,"student/proctoring/events",form+"&code=KEYBOARD_SHORTCUT&key="+UUID.randomUUID(),bClient).statusCode()==409,"nonowner cannot report warning");
+                check(student.send("student/attempts",b.replace("&attempt=","&id=")+"&action=submit").statusCode()==409,"nonowner cannot submit");
+                long question=scalar(c,"SELECT id FROM attempt_questions WHERE attempt_id=?",attempt);
+                check(student.send("student/attempts",b.replace("&attempt=","&id=")+"&action=save&question="+question+"&revision=1&option=1").statusCode()==409,"nonowner cannot save");
+                sql(c,"UPDATE exam_attempts SET client_lease_until=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE id=?",attempt);
+                check(student.send(heartbeat,b+"&lease=claim").statusCode()==204 && student.send(heartbeat,a).statusCode()==409,"expired ownership cannot write");
+                check(student.send(heartbeat,b+"&lease=release").statusCode()==204,"owner releases lease");
+                check(teacher.send("teacher/proctoring/events?code=CONCURRENT_TAB_DETECTED",null).body().contains("CONCURRENT_TAB_DETECTED"),"teacher history includes tab rule");
+                System.out.println("PASS concurrent claim, same/different login, dedup, forced-submit protection and expiry takeover");
+                // Acknowledge the fixture's official conflict before the browser tests its own popup.
+                check(student.send(heartbeat,b+"&lease=claim").statusCode()==204,"fixture reclaim");
+                String claim=sendWithClient(student,"student/proctoring/warnings/claim",form,bClient).headers().firstValue("X-Warning-Claim").orElseThrow();
+                check(sendWithClient(student,"student/proctoring/warnings/ack",form+"&token="+claim,bClient).statusCode()==204,"fixture acknowledgement");
+                check(student.send(heartbeat,b+"&lease=release").statusCode()==204,"fixture release");
+                browser(attempt,0,0,0,student,"--extended-warning");
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=? AND event_code='PAGE_RELOAD'",attempt)==3,"one event per real reload");
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",attempt)==3,"concurrent, shortcut and third reload each count once");
+                System.out.println("PASS exact persisted event and warning totals after Edge");
+                check(student.send(heartbeat,b+"&lease=claim").statusCode()==204,"browser releases its lease");
+                check(sendWithClient(student,"student/proctoring/events",form+"&code=CONNECTION_LOST&key="+UUID.randomUUID(),bClient).statusCode()==201,"technical loss recorded");
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",attempt)==3,"technical loss did not cause warning");
+                var terminal=sendWithClient(student,"student/proctoring/events",form+"&code=KEYBOARD_SHORTCUT&key="+UUID.randomUUID(),bClient);
+                check(terminal.statusCode()==201 && terminal.headers().firstValue("X-Attempt-State").orElse("").equals("FORCED_SUBMITTED"),"official fourth warning forces submit");
+                check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE id=? AND raw_score=2 AND penalty_score=1 AND total_score=1 AND status='FORCED_SUBMITTED'",attempt)==1,"attempt uses saved answer and configured penalty");
+                System.out.println("PASS technical loss stays informational; 4th official warning forces submit using saved answers and configured penalty");
+                for(String sort:List.of("newest","oldest")){
+                    var feed=teacher.send("teacher/proctoring/dashboard/events?examId=1&sort="+sort,null);
+                    var matches=java.util.regex.Pattern.compile("\"eventId\"\\s*:\\s*(\\d+)").matcher(feed.body());
+                    long previousId=sort.equals("oldest")?0:Long.MAX_VALUE;
+                    int items=0;
+                    while(matches.find()){
+                        long eventId=Long.parseLong(matches.group(1));
+                        check(sort.equals("oldest")?eventId>previousId:eventId<previousId,"Dashboard must preserve requested event order");
+                        previousId=eventId;
+                        items++;
+                    }
+                    check(feed.statusCode()==200 && items>=8,"ordered Dashboard fixture "+sort+" HTTP "+feed.statusCode());
+                }
+                System.out.println("PASS Dashboard preserves newest/oldest timestamp sorts after grouped observations");
+                sql(c,"INSERT INTO exams(id,subject_id,created_by,title,duration_minutes,pass_percentage) VALUES(80,1,2,'Extended Anti-Cheat',20,50)");
+                sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(80,1,2,1)");
+                browser(1,80,0,0,teacher,"--extended-teacher");
+                String teacherToken="csrf="+AcceptAuth.csrf(teacher.send("teacher/account",null).body());
+                var policy=new StringBuilder("&action=enforcement&enforced=on&limit=3&penalty=1&reloadWarningAt=6");
+                for(var rule:vn.edu.onlineexam.model.WarningRule.values())
+                    policy.append("&mode_").append(rule.name()).append(rule==vn.edu.onlineexam.model.WarningRule.PAGE_RELOAD?"=OFFICIAL":"=OFF");
+                check(teacher.send("teacher/exams",VerifyExams.form(teacher,80,teacherToken)+policy).statusCode()==303,"Teacher saves explicit extended rules");
+                check(teacher.send("teacher/exams",VerifyExams.form(teacher,80,teacherToken)+"&action=PUBLISHED").statusCode()==303,"Teacher publishes extended rules");
+                check(scalar(c,"SELECT COUNT(*) FROM exams WHERE id=? AND policy_snapshot_json->>'$.warning_modes.PAGE_RELOAD'='OFFICIAL' AND policy_snapshot_json->>'$.reload_warning_at'='6'",80)==1,"published extended policy preserved");
+                check(teacher.send("teacher/exams",VerifyExams.form(teacher,80,teacherToken)+policy).statusCode()==409,"published rules immutable");
+                System.out.println("PASS Teacher config, published snapshot and immutability");
+                sql(c,"INSERT INTO exams(id,subject_id,created_by,title,duration_minutes,pass_percentage) VALUES(81,1,2,'Default reload notice',20,50)");
+                sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(81,1,2,1)");
+                check(teacher.send("teacher/exams",VerifyExams.form(teacher,81,teacherToken)+"&action=PUBLISHED").statusCode()==303,"publish default snapshot");
+                sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(81,3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)");
+                status(student,token+"&action=start&exam=81&previous=0",303);
+                long defaultAttempt=scalar(c,"SELECT id FROM exam_attempts WHERE exam_id=?",81);
+                String defaults=token+"&attempt="+defaultAttempt;
+                var reminder=student.send("student/proctoring/events",defaults+"&code=PAGE_RELOAD&key="+UUID.randomUUID());
+                check(reminder.statusCode()==201 && reminder.headers().firstValue("X-Exam-Notice").orElse("").equals("PAGE_RELOAD"),"new exam default reload notice");
+                check(student.send("student/proctoring/events",defaults+"&code=KEYBOARD_SHORTCUT&key="+UUID.randomUUID()).statusCode()==409,"keyboard rule off by default");
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",defaultAttempt)==0,"default reload notice never counts");
+                System.out.println("PASS newly published exam defaults to reload reminder and keyboard OFF");
+            }
+            return;
+        }
+
         if("1".equals(System.getenv("STUDENT_EXAM_LIST_TEST"))){
             try(var c=factory.open()){verifyStudentExamLists(c);}
             return;
@@ -832,6 +934,26 @@ class VerifyAttempts {
                 status(student,csrf+"&action=submit&id="+attempt,303);
                 check(student.send(media+image,null).statusCode()==403,"terminal media denied");
                 check(scalar(c,"SELECT COUNT(*) FROM question_attachments WHERE question_version_id=?",version)==2,"historical version media metadata retained");
+                if(!s3){
+                    sql(c,"INSERT INTO exams(id,subject_id,created_by,title,status,duration_minutes,pass_percentage,policy_snapshot_json) VALUES(80,1,2,'Guarded media','PUBLISHED',20,50,JSON_OBJECT('warning_modes',JSON_OBJECT('CONCURRENT_TAB_DETECTED','REMIND')))");
+                    sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(80,?,2,1)",version);
+                    sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(80,3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)");
+                    status(student,csrf+"&action=start&exam=80&previous=0",303);
+                    long guarded=scalar(c,"SELECT id FROM exam_attempts WHERE exam_id=?",80);
+                    String endpoint="student/attempts?action=media&id="+guarded+"&attachment=";
+                    check(student.send(endpoint+image,null).statusCode()==409,"guarded media requires a ticket");
+                    String heartbeat="student/proctoring/heartbeat";
+                    String owner=csrf+"&attempt="+guarded+"&client="+UUID.randomUUID();
+                    String ticket=student.send(heartbeat,owner+"&lease=claim").headers().firstValue("X-Exam-View").orElseThrow();
+                    var secondSession=VerifyRoles.login("student@subject.invalid");
+                    check(secondSession.send(endpoint+image+"&view="+ticket,null).statusCode()==409,"media ticket bound to login session");
+                    check(mediaGet(student,endpoint+image+"&view="+ticket,null,false).statusCode()==200,"owner image works");
+                    check(mediaGet(student,endpoint+audio+"&view="+ticket,"bytes=0-43",false).statusCode()==206,"guarded audio seek works");
+                    check(student.send(heartbeat,owner+"&lease=release").statusCode()==204,"media owner release");
+                    check(student.send(endpoint+image+"&view="+ticket,null).statusCode()==409,"released media ticket expires");
+                    browser(guarded,0,0,0,student,"--question-media");
+                    System.out.println("PASS guarded LOCAL media: decoded image/audio, range requests and session-bound view ticket expiry");
+                }
                 if("1".equals(System.getenv("QUESTION_MEDIA_LIMIT_TEST"))){
                     verifyMediaLimits(teacher,token,png.toByteArray(),c,s3);
                     browser(0,0,0,0,teacher,"--question-media-upload");
@@ -855,7 +977,7 @@ class VerifyAttempts {
                     status(student,token+"&action=start&exam=1&previous=0",303);
                     long attempt=scalar(c,"SELECT id FROM exam_attempts WHERE exam_id=?",1);
                     var teacher=VerifyRoles.login("teacher@attempt.invalid");
-                    var codes=vn.edu.onlineexam.model.WarningRule.values();
+                    var codes=Arrays.stream(vn.edu.onlineexam.model.WarningRule.values()).filter(rule->!rule.extended()).toList();
                     sql(c,"INSERT INTO exams(id,subject_id,created_by,title,duration_minutes,pass_percentage) VALUES(80,1,2,'Mode fixture',20,50)");
                     sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(80,1,2,1)");
                     String teacherToken="csrf="+AcceptAuth.csrf(teacher.send("teacher/account",null).body());
@@ -1047,6 +1169,8 @@ class VerifyAttempts {
                 if("1".equals(System.getenv("LIVE_CAMERA_TEST"))){
                     long exam=scalar(c,"SELECT exam_id FROM exam_attempts WHERE id=?",dormant[1]);
                     sql(c,"UPDATE exams SET policy_snapshot_json=JSON_SET(policy_snapshot_json,'$.webcam.live',1,'$.webcam.photo',1,'$.webcam.no_seconds',1) WHERE id=?",exam);
+                    boolean guardedLive="1".equals(System.getenv("EXTENDED_GUARDED_LIVE_TEST"));
+                    if(guardedLive)sql(c,"UPDATE exams SET policy_snapshot_json=JSON_SET(policy_snapshot_json,'$.warning_modes',JSON_OBJECT('CONCURRENT_TAB_DETECTED','REMIND')) WHERE id=?",exam);
                     var camera=CompletableFuture.runAsync(()->{
                         try{browser(dormant[1],exam,0,0,student,"--live-student");}
                         catch(Exception failure){throw new CompletionException(failure);}
@@ -1055,6 +1179,11 @@ class VerifyAttempts {
                     camera.get(60,TimeUnit.SECONDS);
                     check(scalar(c,"SELECT COUNT(*) FROM proctoring_evidence x JOIN proctoring_events e ON e.id=x.event_id WHERE e.attempt_id=?",dormant[1])>0,"live-enabled paper retained AI evidence");
                     System.out.println("PASS AI event with stored JPEG on live-enabled attempt");
+                    if(guardedLive){
+                        check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE id=? AND status='SUBMITTED'",dormant[1])==1,"guarded live attempt submitted");
+                        check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=? AND event_code='CONCURRENT_TAB_DETECTED'",dormant[1])==1,"guarded live second tab recorded once");
+                        return;
+                    }
                     verifyMultiCamera7D5B(c,teacher);
                     verifyLiveAccess(c,teacher,student,exam,dormant[1],dormant[0]);
                     check(student.send("student/proctoring/heartbeat",csrf(student)+"&attempt="+dormant[1]).statusCode()==204,
@@ -1228,6 +1357,11 @@ class VerifyAttempts {
             catch(TimeoutException expected){c.commit();}
             check(request.get(20,TimeUnit.SECONDS)==403,"revocation wins");
         }finally{c.rollback();c.setAutoCommit(true);}
+    }
+    static java.net.http.HttpResponse<String> sendWithClient(AcceptAuth auth,String route,String form,String client)throws Exception{
+        var builder=java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve(route)).header("X-Exam-Client",client);
+        if(form!=null) builder.header("Content-Type","application/x-www-form-urlencoded").POST(java.net.http.HttpRequest.BodyPublishers.ofString(form));
+        return auth.http.send(builder.build(),java.net.http.HttpResponse.BodyHandlers.ofString());
     }
     static void browser(long id,long question,long correct,long wrong,AcceptAuth existing,String mode)throws Exception{
         if(!"1".equals(System.getenv("ATTEMPT_BROWSER")))return;
@@ -1460,12 +1594,14 @@ class VerifyAttempts {
         var student=VerifyRoles.login("student@subject.invalid");
         var schedule=student.send("student/schedule",null);
         var body=schedule.body();
-        check(schedule.statusCode()==200 && body.split("<article>",-1).length==10
+        check(schedule.statusCode()==200 && body.split("<article(?:\\s[^>]*)?>",-1).length==10
             && body.indexOf(">Đề kiểm tra 12</h3>") < body.indexOf(">Đề kiểm tra 04</h3>")
             && body.contains(">Đề kiểm tra 12</h3>") && body.contains("<option value=\"Đề kiểm tra 01\"></option>")
             && !body.contains(">Upcoming fixture</h3>") && !body.contains("<option value=\"Upcoming fixture\">")
             && !body.contains("Ended fixture") && !body.contains("Other student fixture"),
             "schedule defaults to open, newest first, 9 cards, scoped suggestions");
+        check(body.contains(">Đang mở</span>") && body.contains("Đóng lúc") && body.contains("Kiểm tra và vào thi")
+            && body.contains("<details class=\"schedule-conflict\">"),"localized schedule cards, deadline and collapsible conflicts");
         check(student.send("student/schedule?status=UPCOMING",null).body().contains(">Upcoming fixture</h3>"),"upcoming filter");
         check(student.send("student/schedule?status=ENDED",null).body().contains(">Ended fixture</h3>"),"ended filter");
         check(student.send("student/schedule?status=",null).body().contains(">Upcoming fixture</h3>"),"explicit all");
