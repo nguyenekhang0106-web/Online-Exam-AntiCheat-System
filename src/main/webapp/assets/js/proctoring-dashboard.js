@@ -816,7 +816,21 @@
       SESSION_REVOKED:"Thu hồi phiên", SESSION_EXPIRED:"Phiên hết hạn", SESSION_ACCESS_CHANGED:"Thay đổi quyền"};
     const signal = (labels[e.eventType] ?? e.eventType)
       + (e.observations ? " · " + e.observations + " lần" : "");
-    return [vietnamTime(e.serverAcceptedAt), e.studentName, "#" + e.attemptId + (e.attemptStatus ? " · " + (states[e.attemptStatus] || e.attemptStatus) : ""), signal, e.source ?? "—", e.severity, warning, e.reviewStatus ?? "Chưa xem xét", review(e.attemptId, e.eventId)];
+    const actions = node("div");
+    actions.append(review(e.attemptId, e.eventId));
+    if (e.hasEvidence) {
+      const link = node("a", "Xem ảnh bằng chứng");
+      const url = new URL(base + "evidence", location.origin);
+      url.searchParams.set("attempt", e.attemptId);
+      url.searchParams.set("event", e.eventId);
+      link.href = url.href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      const line = node("div");
+      line.append(link);
+      actions.append(line);
+    }
+    return [vietnamTime(e.serverAcceptedAt), e.studentName, "#" + e.attemptId + (e.attemptStatus ? " · " + (states[e.attemptStatus] || e.attemptStatus) : ""), signal, e.source ?? "—", e.severity, warning, e.reviewStatus ?? "Chưa xem xét", actions];
   }
 
   function list(key, data, root, openDetails) {

@@ -19,7 +19,7 @@ const headful=process.argv.includes("--extended-warning") && process.env.EXTENDE
     || examRuntime && process.env.EXAM_RUNTIME_HEADFUL==="1"
     || process.argv.includes("--webcam-device") && process.env.EXAM_WARNING_HEADFUL==="1"
     || process.argv.includes("--focus-window") && process.env.EXAM_FOCUS_HEADFUL==="1";
-const fakeCamera=examRuntime || examViewport || process.argv.includes("--focus-window") || process.argv.includes("--webcam-device") || liveTest;
+const fakeCamera=examRuntime || examViewport || process.argv.includes("--focus-window") || process.argv.includes("--webcam-device") || process.argv.includes("--forced-evidence-student") || liveTest;
 if(liveTest){origin.protocol="https:";origin.port="18445";}
 const edge=spawn(join(process.env["ProgramFiles(x86)"],"Microsoft","Edge","Application","msedge.exe"),[
     ...(liveTest?["--ignore-certificate-errors"]:[]),...(fakeCamera?["--use-fake-device-for-media-stream","--enable-unsafe-swiftshader"]:["--disable-gpu"]),
@@ -97,6 +97,48 @@ try{ await (async()=>{
             }
         }
         console.log("PASS Edge 390/1280, no horizontal overflow, suggestion lists, pagination preserves search and history detail dialog");
+        return;
+    }
+    if(process.argv.includes("--forced-evidence-student")){
+        ws.addEventListener("message", event=>{
+            const {method,params}=JSON.parse(event.data);
+            if(method==="Network.responseReceived" && params.response.url.endsWith("/proctoring/events"))
+                console.log("Evidence event HTTP",params.response.status,
+                    Object.entries(params.response.headers).find(([name])=>name.toLowerCase()==="x-evidence-result")?.[1]||"");
+        });
+        await call("Browser.setPermission",{permission:{name:"camera"},setting:"granted",origin:origin.origin});
+        await navigate("student/attempts?action=take&id="+id);
+        await until(()=>evaluate(`(() => {
+            if(document.querySelector('[data-webcam] video')?.videoWidth > 0)return true;
+            const start=document.querySelector('[data-camera-start]');
+            if(window.examClient && start && !start.hidden && !start.disabled)start.click();
+            return false;
+        })()`),"decoded fake camera frame");
+        if(!await evaluate("document.body.textContent.includes('Lượt thi đã kết thúc theo ngưỡng cảnh báo')")){
+            await evaluate(`(() => {
+                const canvas=document.createElement('canvas');canvas.width=320;canvas.height=240;
+                const paint=canvas.getContext('2d');
+                let frame=0;
+                setInterval(()=>{paint.fillStyle=(++frame%2===0)?'#333':'#555';paint.fillRect(0,0,320,240);},80);
+                const video=document.querySelector('[data-webcam] video');
+                video.srcObject=canvas.captureStream(12);
+                video.play().catch(()=>{});
+            })()`);
+        }
+        try{await until(()=>evaluate("document.body.textContent.includes('Lượt thi đã kết thúc theo ngưỡng cảnh báo') && !document.querySelector('[data-webcam]')"),"AI forced outcome",300);}
+        catch(error){
+            console.log(await evaluate("({face:document.querySelector('#face-state')?.textContent, monitor:document.querySelector('#monitor-status')?.textContent})"));
+            throw error;
+        }
+        console.log("PASS Edge fake camera and real AI forced submission");
+        return;
+    }
+    if(process.argv.includes("--forced-evidence-teacher")){
+        await navigate("teacher/proctoring/dashboard?examId="+id);
+        const link=await until(()=>evaluate(`document.querySelector('a[href*="/proctoring/evidence"][href*="event=${question}"]')?.href`),"Dashboard evidence link");
+        await navigate(link);
+        await until(()=>evaluate("document.contentType==='image/jpeg' && document.querySelector('img')?.naturalWidth > 0"),"teacher JPEG decoded");
+        console.log("PASS Edge Dashboard evidence link opens a decoded JPEG");
         return;
     }
     if(process.argv.includes("--extended-teacher")){
@@ -785,6 +827,11 @@ try{ await (async()=>{
             await call("Browser.setPermission",{permission:{name:"camera"},setting:"granted",origin:origin.origin});
             await call("Page.addScriptToEvaluateOnNewDocument",{source:`
                 window.cameraCalls=0;const acquire=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+                const fetchResource=window.fetch;window.fetch=async(...args)=>{
+                    const response=await fetchResource(...args);
+                    if(response.headers.get('X-Evidence-Result')==='stored')window.liveEvidenceSaved=true;
+                    return response;
+                };
                 navigator.mediaDevices.getUserMedia=(...args)=>{cameraCalls++;return acquire(...args)};
                 window.sockets=[];const WS=WebSocket;window.WebSocket=class extends WS{constructor(...args){super(...args);sockets.push(this)}};
                 window.peers=[];const PC=RTCPeerConnection;window.RTCPeerConnection=class extends PC{constructor(...args){super(...args);peers.push(this)}};
@@ -873,7 +920,7 @@ try{ await (async()=>{
             })()`);
             await until(()=>evaluate("document.querySelector('#face-state').textContent.includes('một khuôn mặt')"),"live known face",180);
             await evaluate("showFace=false");
-            try{await until(()=>evaluate("performance.getEntriesByType('resource').some(e=>e.name.includes('/proctoring/evidence?'))"),"live JPEG request",180);}
+            try{await until(()=>evaluate("window.liveEvidenceSaved===true"),"live JPEG committed",180);}
             catch(error){console.log(await evaluate("({face:document.querySelector('#face-state').textContent,threshold:document.querySelector('#face-state').dataset.none,photo:document.querySelector('[data-webcam]').dataset.photo,monitor:document.querySelector('#monitor-status').textContent})"));throw error;}
             await evaluate("document.querySelector('[data-webcam] video').srcObject=liveSource;clearInterval(drawLive);sceneStream.getTracks().forEach(t=>t.stop())");
             await writeFile(marker+".sampled","ok");

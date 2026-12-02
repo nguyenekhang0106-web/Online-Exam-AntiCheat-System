@@ -22,18 +22,14 @@
             photos.set(key,new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",0.75)));
         }catch{photos.set(key,Promise.resolve(null));}
     }
-    async function upload(key,photo){
+    async function encodePhoto(photo){
         const blob=await photo;
-        const url="proctoring/evidence?"+new URLSearchParams({attempt:form.elements.id.value,key});
-        const headers={"X-CSRF-Token":form.elements.csrf.value};
-        if(window.examClient)headers["X-Exam-Client"]=window.examClient.client;
-        try{
-            if(blob && blob.size<=204800){
-                const r=await fetch(url,{method:"POST",redirect:"error",headers:{...headers,"Content-Type":"image/jpeg"},body:blob});
-                if(r.ok || r.status===429)return;
-            }
-        }catch{/* The event already committed. Only report the upload outcome. */}
-        await fetch(url,{method:"POST",redirect:"error",headers:{...headers,"X-Evidence-Result":"failed"}});
+        if(!blob || blob.size>204800)return "";
+        const bytes=new Uint8Array(await blob.arrayBuffer());
+        let binary="";
+        for(let offset=0;offset<bytes.length;offset+=8192)
+            binary+=String.fromCharCode(...bytes.subarray(offset,offset+8192));
+        return btoa(binary).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
     }
     const last = new Map();
     let active = true, busy = false, timer, controller, next = 0, failures = 0;
@@ -60,8 +56,14 @@
         next = performance.now() + 2200;
         try {
             const body = new URLSearchParams({...queue[0], attempt: form.elements.id.value, csrf: form.elements.csrf.value});
-            if(photos.has(queue[0].key))body.set("photoExpected","1");
+            const photo=photos.get(queue[0].key);
+            if(photo){
+                body.set("photoExpected","1");
+                body.set("photoJpeg",await encodePhoto(photo).catch(()=>""));
+            }
+            if(!active)return;
             const headers=window.examClient?{"X-Exam-Client":window.examClient.client}:{};
+            if(photo)headers["X-Exam-Evidence"]="1";
             const r = await fetch("proctoring/events", {method:"POST", body, headers, signal:controller.signal, redirect:"manual"});
             if (r.headers.get("X-Attempt-State") === "FORCED_SUBMITTED") {
                 stop(); window.dispatchEvent(new Event("attempt:terminal")); location.reload(); return;
@@ -75,7 +77,7 @@
                     window.dispatchEvent(new Event("attempt:warning-check"));
                 if(item && (r.headers.get("X-Exam-Notice")===item.code || r.status===204 && monitor.dataset.remind?.split(" ").includes(item.code)))
                     window.dispatchEvent(new CustomEvent("attempt:policy-reminder",{detail:item.code}));
-                if(item && photos.has(item.key)){const photo=photos.get(item.key);photos.delete(item.key);void upload(item.key,photo).catch(()=>{});}
+                if(item)photos.delete(item.key);
             } else if (r.status === 429) {
                 next = performance.now() + Math.max(60, Number(r.headers.get("Retry-After")) || 60) * 1000;
                 message.textContent = "Ghi nhận tín hiệu tạm nghỉ. Bạn vẫn có thể làm và nộp bài.";

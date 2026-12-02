@@ -23,13 +23,17 @@ public final class EvidenceServlet extends HttpServlet {
         if(webroot!=null && root.startsWith(Path.of(webroot).toAbsolutePath().normalize())){
             throw new IllegalStateException("Evidence storage directory must be outside webroot");
         }
-        service=new EvidenceService(new JdbcUnitOfWork(ConnectionFactory.lazyFromEnvironment()),root);
+        service=EvidenceService.configured(new JdbcUnitOfWork(ConnectionFactory.lazyFromEnvironment()),root);
+        getServletContext().setAttribute(EvidenceService.class.getName(),service);
         cleaner=Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon(true).name("exam-evidence-cleanup").factory());
         cleaner.scheduleWithFixedDelay(()->{
             try{service.sweep();}catch(Exception unavailable){getServletContext().log("Evidence cleanup will retry.");}
         },1,10,TimeUnit.MINUTES);
     }
-    public void destroy(){if(cleaner!=null)cleaner.shutdownNow();}
+    public void destroy(){
+        if(cleaner!=null)cleaner.shutdownNow();
+        if(service!=null)service.close();
+    }
     protected void doPost(HttpServletRequest r,HttpServletResponse s)throws IOException{
         s.setHeader("Cache-Control","no-store");
         if(!"/student/proctoring/evidence".equals(r.getServletPath())){s.sendError(403);return;}

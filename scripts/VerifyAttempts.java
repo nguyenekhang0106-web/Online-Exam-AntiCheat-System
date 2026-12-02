@@ -611,6 +611,54 @@ class VerifyAttempts {
         AcceptAuth.base=java.net.URI.create("http://127.0.0.1:"+Integer.parseInt(args[0])+"/online-exam/");
         verifySingleFlight(factory);
 
+        if("1".equals(System.getenv("FORCED_EVIDENCE_TEST"))){
+            var student=VerifyRoles.login("student@subject.invalid");
+            var teacher=VerifyRoles.login("teacher@attempt.invalid");
+            try(var c=factory.open()){
+                sql(c,"""
+                    UPDATE exams SET status='PUBLISHED',max_attempts=3,policy_snapshot_json=JSON_OBJECT(
+                      'webcam',JSON_OBJECT('version',2,'mode','OPTIONAL','photo',1,'no_face',1,'no_seconds',1,'many_faces',1,'many_seconds',1),
+                      'warning_modes',JSON_OBJECT('NO_FACE','OFFICIAL','MULTIPLE_FACES','OFFICIAL','CONCURRENT_TAB_DETECTED','REMIND'),
+                      'enforcement',JSON_OBJECT('version',1,'enabled',1,'warning_limit',1,'penalty_points',1)) WHERE id=1
+                    """);
+                sql(c,"INSERT INTO exam_questions(exam_id,question_version_id,points,fixed_order) VALUES(1,1,2,1)");
+                sql(c,"INSERT INTO exam_student_assignments(exam_id,student_id,opens_at,closes_at,assigned_by) VALUES(1,3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,2)");
+                String token=csrf(student);
+                status(student,token+"&action=start&exam=1&previous=0",303);
+                long first=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",1);
+                browser(first,0,0,0,student,"--forced-evidence-student");
+                long event=scalar(c,"""
+                    SELECT w.source_event_id FROM exam_attempts a JOIN proctoring_warnings w ON w.id=a.trigger_warning_id
+                    JOIN proctoring_evidence x ON x.event_id=w.source_event_id WHERE a.id=? AND a.status='FORCED_SUBMITTED'
+                    """,first);
+                String path="proctoring/evidence?attempt="+first+"&event="+event;
+                var response=teacher.http.send(java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("teacher/"+path)).build(),java.net.http.HttpResponse.BodyHandlers.ofByteArray());
+                check(response.statusCode()==200 && response.headers().firstValue("Content-Type").orElse("").equals("image/jpeg")
+                    && javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(response.body()))!=null,"forced evidence valid JPEG");
+                check(student.send("student/"+path,null).statusCode()==403,"student cannot read evidence");
+                check(student.send("teacher/"+path,null).statusCode()==403,"student cannot use teacher evidence route");
+                check(teacher.send("teacher/proctoring/reviews/detail?attempt="+first+"&event="+event,null).body().contains("Xem ảnh"),"review links forced evidence");
+                browser(1,event,0,0,teacher,"--forced-evidence-teacher");
+                status(student,token+"&action=start&exam=1&previous="+first,303);
+                long second=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",1);
+                String client=UUID.randomUUID().toString(), form=token+"&attempt="+second;
+                check(student.send("student/proctoring/heartbeat",form+"&client="+client+"&lease=claim").statusCode()==204,"second owner");
+                check(teacher.send("teacher/proctoring/evidence?attempt="+second+"&event="+event,null).statusCode()==404,"image belongs to another attempt");
+                String key=UUID.randomUUID().toString();
+                String prefix=form+"&code=MULTIPLE_FACES&key="+key+"&photoExpected=1&photoJpeg=";
+                check(student.send("student/proctoring/events",prefix+"A".repeat(1100)).statusCode()==413,"regular requests retain 1 KiB bound");
+                check(sendWithClient(student,"student/proctoring/events",prefix+"A".repeat(vn.edu.onlineexam.service.EvidenceService.MAX_ENCODED_BYTES+1025),client).statusCode()==413,"inline image requests are bounded");
+                var malformed=sendWithClient(student,"student/proctoring/events",prefix+"not-jpeg",client);
+                check(malformed.statusCode()==201 && malformed.headers().firstValue("X-Attempt-State").orElse("").equals("FORCED_SUBMITTED")
+                    && malformed.headers().firstValue("X-Evidence-Result").orElse("").equals("failed"),"JPEG failure preserves warning and forced submission");
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_events WHERE attempt_id=? AND detail_json->>'$.photo'='FAILED'",second)==1,"failed evidence is marked");
+                check(sendWithClient(student,"student/proctoring/events",prefix+"not-jpeg",client).statusCode()==204,"event retry stays idempotent");
+                check(scalar(c,"SELECT COUNT(*) FROM proctoring_warnings WHERE attempt_id=?",second)==1,"retry does not add a warning");
+                System.out.println("PASS valid trigger JPEG, authorized viewer, denied student, malformed JPEG without changing grading and retry");
+            }
+            return;
+        }
+
         if("1".equals(System.getenv("EXTENDED_WARNING_TEST"))){
             var student=VerifyRoles.login("student@subject.invalid");
             var second=VerifyRoles.login("student@subject.invalid");
@@ -1360,6 +1408,7 @@ class VerifyAttempts {
     }
     static java.net.http.HttpResponse<String> sendWithClient(AcceptAuth auth,String route,String form,String client)throws Exception{
         var builder=java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve(route)).header("X-Exam-Client",client);
+        if(form!=null && form.contains("&photoJpeg="))builder.header("X-Exam-Evidence","1");
         if(form!=null) builder.header("Content-Type","application/x-www-form-urlencoded").POST(java.net.http.HttpRequest.BodyPublishers.ofString(form));
         return auth.http.send(builder.build(),java.net.http.HttpResponse.BodyHandlers.ofString());
     }

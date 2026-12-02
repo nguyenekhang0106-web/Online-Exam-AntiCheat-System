@@ -1206,3 +1206,9 @@ Tái sử dụng Warning Popup, heartbeat, bộ đếm và Dashboard WebSocket c
 - **PASS** · Hồi quy Focus Mode và Fullscreen API trên Edge headless, nộp thường/hết giờ/buộc nộp, ảnh JPEG và WebRTC bốn luồng video với camera giả lập, hồi quy LOCAL đã kiểm tra ảnh được giải mã và HTTP Range âm thanh trong cửa sổ có quyền, Profile và Account Lifecycle bằng MySQL cô lập, Edge và SMTP sink. Các log `target/extended-focus.log`, `target/extended-live.log`, `target/extended-media-local.log`, `target/extended-account-final.log`. Runner Profile được đồng bộ với quy định V14 về audit và áp dụng V13–V15 trước bước Account Lifecycle.
 - **PASS** · Trên WAR cuối, tab phụ bị chặn trước khi tải mã webcam, AI Worker và Live Camera. Tab chính vẫn autosave, heartbeat, tạo JPEG bằng MediaPipe, phát video đã giải mã qua WebRTC/HTTPS/WSS và nộp bài thường từ hộp thoại. Cửa sổ đóng phiên video sau nộp. Log `target/extended-guarded-live.log`.
 - **NOT RUN** · Toàn bộ ma trận phím tắt vật lý, crash hoặc restart Tomcat giữa lượt đang giữ quyền, camera vật lý, S3 thật và baseline 100 học viên / 5 Dashboard. Quyền hết hạn và client cũ bị từ chối đã được kiểm tra bằng cách đặt giờ hết hạn trong MySQL cô lập. Giữ 7D.4 PARTIAL.
+
+## Evidence S3 · 02/12/2026
+
+Đã thêm chế độ LOCAL/S3, phục vụ ảnh qua endpoint giảng viên hiện có và giữ tương thích tên file LOCAL. Luồng S3 đóng JDBC trước mỗi thao tác mạng, kiểm tra lại policy/hạn mức khi công bố metadata và dùng journal bền vững để đối soát PUT/commit không xác định. Không cần migration schema cho Evidence. [Hợp đồng và hướng dẫn bàn giao](evidence-s3-storage.md).
+
+Trạng thái PARTIAL. Build WAR và hồi quy MySQL/SDK loopback PASS. Dry-run DEV xác minh 11 ảnh READY, không đổi storage key. Media câu hỏi PNG/WAV PASS trên AWS thật. PutObject Evidence DEV bị HTTP 403. Quyền EC2 và migration production NOT RUN.

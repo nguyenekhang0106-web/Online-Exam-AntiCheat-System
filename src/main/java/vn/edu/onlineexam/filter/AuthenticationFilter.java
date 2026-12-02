@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.sql.SQLException;
 import java.util.UUID;
 import vn.edu.onlineexam.service.AuthenticationService;
+import vn.edu.onlineexam.service.EvidenceService;
 import vn.edu.onlineexam.service.QuestionMedia;
 
 @WebFilter("/*")
@@ -25,7 +26,9 @@ public class AuthenticationFilter implements Filter {
             authenticated(request,response,chain);return;
         }
         res.setHeader("Cache-Control","no-store");
-        if(req.getContentLengthLong()<0 || req.getContentLengthLong()>1024){res.sendError(413);return;}
+        int maxBody=!heartbeat && "1".equals(req.getHeader("X-Exam-Evidence"))
+            ? 1024+EvidenceService.MAX_ENCODED_BYTES : 1024;
+        if(req.getContentLengthLong()<0 || req.getContentLengthLong()>maxBody){res.sendError(413);return;}
         if(req.getQueryString()!=null || req.getContentType()==null ||
                 !req.getContentType().split(";",2)[0].equalsIgnoreCase("application/x-www-form-urlencoded")){res.sendError(400);return;}
         boolean acquired;
