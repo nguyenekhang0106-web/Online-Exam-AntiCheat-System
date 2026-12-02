@@ -71,3 +71,11 @@ Windows dùng dấu `;` phân cách classpath và đường dẫn tuyệt đối
 | Evidence production bằng EC2 IAM Role, migration production, camera vật lý và Edge trên WAR S3 | NOT RUN |
 
 Tổng thể PARTIAL do quyền thực tế cho Evidence chưa được xác nhận. WAR `target/evidence-s3-war/online-exam.war`, SHA-256 `19742B0522E0F340A9377BF8E23C123FF9E441A22557D2EB439B046791E4E15E`. Bản build chưa được triển khai.
+
+### Nghiệm thu lại sau khi cấp quyền DEV
+
+- AWS thật PASS cho PUT/GET/SHA-256/DELETE với JPEG thử riêng trong `evidence/dev/`. PNG và WAV câu hỏi PASS khi upload và đọc qua URL ký sẵn. Các object được xóa đều do lần thử tạo. Log `target/evidence-s3-aws-retest.log`.
+- Edge có giao diện PASS trên WAR cuối, với camera giả lập và MySQL cô lập đã có schema V15. AI tạo một cảnh báo `NO_FACE` và buộc nộp. Điểm gốc 2, trừ 1, còn 1. SHA-256 của object trùng metadata, hạn dùng 7 ngày, giảng viên mở được JPEG từ Dashboard và sinh viên nhận HTTP 403 ở endpoint giảng viên. Đã dọn object Edge riêng. Log `target/evidence-s3-edge-real.log`. Lần thử đầu dừng fixture trước khi chờ metadata; object của lần đó được đối soát và dọn riêng theo marker.
+- DEV `online_exam_dev` đã có V15. Tomcat 18080 chạy `EVIDENCE_STORAGE=S3` và `EVIDENCE_S3_ENV=dev`, 418/418 tệp khớp WAR cuối. Dry-run lại 11 ảnh cũ đều READY. Log `target/evidence-s3-dev-v15-check.log`, `target/evidence-s3-retest-dev-verification.log` và `target/evidence-s3-dev-dry-run-retest.log`.
+- DDL V15 và DDL ngược PASS trên bảng mẫu MySQL 8.0.46. Bản sao schema đầy đủ trên MySQL 9.6 giữ số bản ghi khi xuống rồi lên V15. Log `target/evidence-v15-mysql8046.log` và `target/evidence-v15-ddl-rehearsal.log`.
+- WAR cuối `target/evidence-s3-final-war/online-exam.war`, SHA-256 `059E6A7F3BB05DA502DB81E2E56E774A7BC45CC53ACCC167D8AD3B64051E549E`. [Runbook V15, backup, rollback và chuyển ảnh production](evidence-s3-production-runbook.md).
