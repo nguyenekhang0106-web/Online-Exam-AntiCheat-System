@@ -7,7 +7,7 @@ const nav = paper.querySelector(".exam-navigator");
 const questions = paper.querySelector(".exam-questions");
 const topbar = document.querySelector(".topbar");
 const workspace = paper.closest(".workspace");
-const desktop = matchMedia("(min-width: 901px)");
+const compact = matchMedia("(max-width: 900px), (pointer: coarse) and (max-height: 520px)");
 const inset = 10;
 let drag, left;
 
@@ -22,7 +22,7 @@ function layout() {
     const top = Math.max(0, topbar?.getBoundingClientRect().bottom ?? 0);
     panel.style.setProperty("--camera-top", top + "px");
     if (!drag) {
-        if (desktop.matches) {
+            if (!compact.matches) {
             const navRect = nav?.getBoundingClientRect();
             if (navRect && navRect.width > 0) {
                 panel.style.width = Math.round(navRect.width) + "px";
@@ -36,19 +36,13 @@ function layout() {
             }
         } else {
             panel.style.width = "";
-            if (left !== undefined) {
-                panel.style.left = horizontal(left) + "px";
-                panel.style.right = "auto";
-            } else {
-                panel.style.left = "";
-                panel.style.right = "";
-            }
+            panel.style.left = panel.style.right = "";
         }
     }
     const camRect = panel.getBoundingClientRect();
     const navRect = nav?.getBoundingClientRect();
     const qRect = questions?.getBoundingClientRect();
-    if (desktop.matches && navRect) {
+    if (!compact.matches && navRect) {
         const overlapsNavCol = panel.dataset.dock !== "top"
             && camRect.left < navRect.right - 2
             && camRect.right > navRect.left + 2
@@ -60,7 +54,7 @@ function layout() {
     } else {
         paper.style.removeProperty("--exam-nav-max-h");
     }
-    const overlapsQuestions = qRect && camRect.left < qRect.right - 2 && camRect.right > qRect.left + 2;
+    const overlapsQuestions = !compact.matches && qRect && camRect.left < qRect.right - 2 && camRect.right > qRect.left + 2;
     if (overlapsQuestions) {
         if (panel.dataset.dock === "top") {
             paper.style.setProperty("--camera-q-top", Math.ceil(panel.offsetHeight + 16) + "px");
@@ -81,7 +75,7 @@ if (nav) resize.observe(nav);
 if (header) resize.observe(header);
 if (topbar) resize.observe(topbar);
 window.addEventListener("resize", layout);
-desktop.addEventListener("change", layout);
+compact.addEventListener("change", layout);
 document.addEventListener("fullscreenchange", layout);
 layout();
 
@@ -92,7 +86,7 @@ toggle.addEventListener("click", () => {
     layout();
 });
 handle.addEventListener("pointerdown", event => {
-    if (!event.isPrimary || event.button !== 0) return;
+    if (compact.matches || !event.isPrimary || event.button !== 0) return;
     const rect = panel.getBoundingClientRect();
     drag = {id:event.pointerId, x:event.clientX - rect.left, y:event.clientY - rect.top};
     handle.setPointerCapture(event.pointerId);

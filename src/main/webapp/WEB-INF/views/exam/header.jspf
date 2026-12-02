@@ -5,7 +5,7 @@
 <html lang="vi">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1<%=request.getAttribute("paper")!=null?",viewport-fit=cover":""%>">
   <title>Đề và lịch thi | DUT Online Exam</title>
   <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
   <link rel="stylesheet" href="<%=examAsset(application,"css/app.css")%>">

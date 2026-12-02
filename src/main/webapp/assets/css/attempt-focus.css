@@ -578,9 +578,7 @@ body:has([data-exam-header]) .topbar {
     cursor: grab;
     touch-action: none;
     user-select: none;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
 }
 .exam-camera[data-dragging] .exam-camera-header h2 { cursor: grabbing; }
 .exam-camera-header h2::before {
@@ -629,12 +627,16 @@ body:has([data-exam-header]) .topbar {
 /* Keep the same video decoding frames for AI and evidence when the preview is folded. */
 .exam-camera[data-collapsed] .exam-camera-video {
     position: absolute;
-    width: 1px;
-    height: 1px;
+    inset: 0 auto auto 0;
+    width: 2px;
+    height: 2px;
     padding: 0;
     overflow: hidden;
-    clip-path: inset(50%);
+    opacity: .02;
     pointer-events: none;
+}
+.exam-camera[data-collapsed] .exam-camera-video video {
+    height: 2px;
 }
 .exam-camera-footer {
     padding: .42rem .55rem .48rem;
@@ -902,15 +904,17 @@ body:has([data-exam-header]) .topbar {
 }
 
 /* ---------- Tablet & Mobile Responsive (<= 900px) ---------- */
-@media (max-width: 900px) {
+@media (max-width: 900px), (pointer: coarse) and (max-height: 520px) {
     [data-exam-header].exam-bar {
         margin-bottom: 0;
-        padding: .55rem clamp(.65rem, 2.5vw, 1.15rem);
+        padding: max(.55rem, env(safe-area-inset-top)) max(.65rem, env(safe-area-inset-right))
+            .55rem max(.65rem, env(safe-area-inset-left));
     }
     .exam-paper {
         grid-template-columns: minmax(0, 1fr);
         gap: .65rem;
-        padding-inline: clamp(.65rem, 2.5vw, 1.15rem);
+        padding-inline: max(.65rem, env(safe-area-inset-left)) max(.65rem, env(safe-area-inset-right));
+        padding-bottom: max(.65rem, env(safe-area-inset-bottom));
     }
     .exam-navigator {
         position: sticky;
@@ -942,10 +946,20 @@ body:has([data-exam-header]) .topbar {
         max-height: min(34dvh, 13.5rem);
     }
     .exam-camera.card {
-        left: auto;
-        right: 10px;
-        bottom: max(10px, env(safe-area-inset-bottom));
-        width: min(204px, calc(100vw - 20px));
+        position: relative;
+        inset: auto;
+        width: auto;
+        max-height: none;
+        margin: .5rem max(.65rem, env(safe-area-inset-right)) .5rem max(.65rem, env(safe-area-inset-left));
+        z-index: 0;
+    }
+    .exam-camera-header h2 {
+        cursor: auto;
+        touch-action: auto;
+    }
+    .exam-camera-video {
+        max-width: 12rem;
+        margin-inline: auto;
     }
     .exam-camera-video video {
         max-height: 112px;
@@ -984,9 +998,6 @@ body:has([data-exam-header]) .topbar {
     .exam-questions form.answer {
         padding: .95rem .95rem .8rem;
     }
-    .exam-camera.card {
-        width: min(176px, calc(100vw - 20px));
-    }
     .exam-camera-header {
         padding: .36rem .52rem;
     }
@@ -995,5 +1006,23 @@ body:has([data-exam-header]) .topbar {
     }
     .exam-camera-video video {
         max-height: 92px;
+    }
+}
+
+@media (max-width: 900px) and (max-height: 520px), (pointer: coarse) and (max-height: 520px) {
+    .exam-camera.card:not([data-collapsed]):has(video:not([hidden])) {
+        display: grid;
+        grid-template-columns: minmax(0, 8rem) minmax(0, 1fr);
+        align-items: center;
+    }
+    .exam-camera-header {
+        grid-column: 1 / -1;
+    }
+    .exam-camera-video {
+        width: 100%;
+        padding: .35rem;
+    }
+    .exam-camera-video video {
+        max-height: 68px;
     }
 }

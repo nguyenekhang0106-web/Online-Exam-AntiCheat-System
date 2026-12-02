@@ -10,7 +10,15 @@ Servlet dùng cùng POST, CSRF, stamp, kiểm tra chủ sở hữu, khóa đề 
 
 Trang chuẩn bị giải thích mục đích trước khi sinh viên bấm bật. Module yêu cầu video và tắt audio, chờ khung hình đầu tiên, kiểm tra kích thước hình và trạng thái track trước khi xác nhận sẵn sàng. Thông báo phân biệt quyền bị từ chối, thiếu thiết bị, camera bận và trình duyệt thiếu hỗ trợ. Sinh viên có thể thử lại. Xác nhận gửi lên server là khai báo của trình duyệt. Server kiểm tra khai báo trước khi cấp lượt theo chính sách REQUIRED; nó không có khả năng xác thực độc lập thiết bị hoặc người ngồi trước camera.
 
-Trang làm bài hiển thị preview trong luồng bố cục. Đề bắt buộc có thể khởi động lại preview khi quyền camera đã được cấp. Đề tùy chọn chờ sinh viên bấm bật. Track kết thúc hoặc bị mute sẽ dừng stream và cung cấp nút thử lại. Nộp bài, hết giờ, kết thúc liên lạc do lượt đã đóng và rời trang giải phóng tài nguyên. Không gửi hình ảnh, âm thanh, bằng chứng hay tín hiệu xử phạt. Việc cấp quyền thuộc về từng origin của trình duyệt. Dùng localhost/loopback khi phát triển và HTTPS khi triển khai.
+Đề bắt buộc có thể khởi động lại preview khi quyền camera đã được cấp. Đề tùy chọn chờ sinh viên bấm bật. Nộp bài, hết giờ, kết thúc liên lạc do lượt đã đóng và rời trang giải phóng tài nguyên. Việc cấp quyền thuộc về từng origin của trình duyệt. Dùng localhost/loopback khi phát triển và HTTPS khi triển khai.
+
+### Tương thích preview và AI trên điện thoại
+
+Trang thi dùng một camera video-only. Tín hiệu có track nguồn cho Live Camera và tín hiệu có khung hình dùng được cho preview là hai trạng thái riêng. Preview phát inline và tắt tiếng. Nếu trình duyệt từ chối phát tự động, nút **Phát lại hình camera** gọi `play()` trực tiếp từ cú nhấn. Khi tab hiện lại hoặc track hết mute, preview có thể phát tiếp từ stream cũ. Nếu khung hình ngừng tiến triển, ứng dụng thử phục hồi tối đa hai lần trong mỗi đợt gián đoạn. Khi track kết thúc, sinh viên có thể dùng **Thử lại webcam** để xin nguồn mới.
+
+AI chỉ lấy mẫu từ khung hình mới có kích thước và nội dung dùng được. Khung gần như đen, mất khung hoặc chuyển nền ngắt chuỗi phát hiện. Khung vẫn có thời gian phát mới nhưng chứa cùng cảnh tĩnh nằm ngoài khả năng phát hiện của cơ chế này. Bình thường MediaPipe dùng CPU delegate trong Worker ở tối đa 4 FPS. Nếu thiếu Worker, OffscreenCanvas, ImageBitmap hoặc đường xử lý trong Worker lỗi, trình duyệt thử một lần cùng model và CPU delegate với canvas DOM ở tối đa 2 FPS. SDK vẫn cần WebAssembly và hỗ trợ WebGL cho đường nhập hình. Nếu cả hai đường thất bại, giao diện hiển thị AI không khả dụng và gửi trạng thái kỹ thuật theo cơ chế hiện hành.
+
+Ở chế độ bố cục gọn, preview nằm giữa header và vùng câu hỏi, có khoảng đệm safe-area và cuộn cùng nội dung. Desktop tiếp tục dùng panel nổi kéo được. Thu gọn không dừng track, AI hay phiên Live Camera. Cấu hình giám sát, điều kiện lưu Evidence và cách xử lý cảnh báo tiếp tục theo snapshot của đề.
 
 ## Điểm tích hợp dành cho 7D.2
 

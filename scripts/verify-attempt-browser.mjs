@@ -72,6 +72,110 @@ try{ await (async()=>{
     await evaluate("document.querySelector('input[name=email]').value='student@subject.invalid';document.querySelector('input[type=password]').value="+JSON.stringify(password)+";document.querySelector('form').requestSubmit()");
     await until(()=>evaluate("location.pathname.endsWith('/account')"),"student login");
     }
+    if(process.argv.includes("--mobile-camera")){
+        const face=await readFile("scripts/fixtures/astronaut.png");
+        const resources=[];
+        ws.addEventListener("message",event=>{
+            const {method,params}=JSON.parse(event.data);
+            if(method==="Network.responseReceived" && /\/mediapipe\/|face-worker/.test(params.response.url)){
+                const {url,status,mimeType}=params.response;
+                resources.push([new URL(url).pathname.split("/").at(-1),status,mimeType]);
+            }
+        });
+        await call("Page.addScriptToEvaluateOnNewDocument",{source:`
+            window.acquisitions=0;
+            window.faceStates=[];
+            window.workers=0;
+            window.longTasks=[];
+            if(PerformanceObserver.supportedEntryTypes.includes("longtask"))
+                new PerformanceObserver(list=>longTasks.push(...list.getEntries().map(entry=>entry.duration))).observe({type:"longtask"});
+            const realWorker=window.Worker;
+            window.Worker=class extends realWorker {
+                constructor(url){super(url);if(String(url).includes("face-worker")){this.tracked=true;workers++;}}
+                terminate(){if(this.tracked){this.tracked=false;workers--;}super.terminate();}
+            };
+            const bitmap=window.createImageBitmap;
+            window.createImageBitmap=(...args)=>window.failBitmap
+                ? Promise.reject(new Error("fixture bitmap failure")) : bitmap(...args);
+            if(${correct===1}) HTMLVideoElement.prototype.requestVideoFrameCallback=undefined;
+            navigator.mediaDevices.getUserMedia=async()=>{
+                acquisitions++;
+                const img=new Image();img.src=${JSON.stringify("data:image/png;base64,"+face.toString("base64"))};await img.decode();
+                const canvas=document.createElement("canvas");canvas.width=384;canvas.height=192;
+                const ctx=canvas.getContext("2d");window.scene=1;
+                const draw=()=>{ctx.fillStyle=scene<0?"#000":"#444";ctx.fillRect(0,0,384,192);
+                    for(let i=0;i<scene;i++)ctx.drawImage(img,145,30,164,164,192*i,0,192,192);};
+                draw();window.sceneTimer=setInterval(draw,80);
+                return window.source=canvas.captureStream(12);
+            };
+            const play=HTMLMediaElement.prototype.play;
+            HTMLVideoElement.prototype.play=function(){
+                if(!window.allowPlayback)return Promise.reject(new DOMException("fixture autoplay block","NotAllowedError"));
+                return play.call(this);
+            };
+            window.addEventListener("DOMContentLoaded",()=>{
+                document.querySelector("[data-webcam]")?.addEventListener("face:state",e=>faceStates.push(e.detail.state));
+            });
+        `});
+        await call("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+        await navigate("student/attempts?action=take&id="+id);
+        await until(()=>evaluate("document.readyState==='complete' && !!document.querySelector('[data-camera-start]')"),"mobile paper");
+        await evaluate("document.querySelector('[data-camera-start]').click()");
+        try{
+            await until(()=>evaluate("document.querySelector('[data-camera-start]').textContent.includes('Phát lại') && acquisitions===1 && source.active"),"blocked autoplay retains source");
+        }catch(error){
+            console.log(await evaluate("({camera:document.querySelector('[data-camera-status]').textContent,acquisitions:window.acquisitions,source:window.source?.active})"));
+            throw error;
+        }
+        await evaluate("window.allowPlayback=true;document.querySelector('[data-camera-start]').click()");
+        await until(()=>evaluate("faceStates.includes('NORMAL') && workers===1"),"decoded preview and real worker face");
+        const dir="target/mobile-camera-screenshots";
+        await mkdir(dir,{recursive:true});
+        for(const [width,height,mobile] of [[390,844,true],[844,390,true],[1280,900,false]]){
+            await call("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile});
+            await until(()=>evaluate(`(() => {
+                const panel=document.querySelector(".exam-camera"), video=panel.querySelector("video");
+                const title=panel.querySelector("h2"), question=document.querySelector(".exam-questions").getBoundingClientRect();
+                return innerWidth===${width} && document.documentElement.scrollWidth<=innerWidth
+                    && title.scrollWidth===title.clientWidth && video.srcObject===source && video.videoWidth>0
+                    && getComputedStyle(panel).position==="${mobile?"relative":"fixed"}"
+                    && (!${mobile} || (panel.getBoundingClientRect().bottom<=question.top && question.top<innerHeight));
+            })()`),"preview layout "+width);
+            const picture=await call("Page.captureScreenshot",{format:"png"});
+            await writeFile(join(dir,width+"x"+height+".png"),Buffer.from(picture.data,"base64"));
+        }
+        await evaluate("document.querySelector('[data-camera-toggle]').click();window.failBitmap=true");
+        await until(()=>evaluate("workers===0 && faceStates.filter(s=>s==='NORMAL').length>=2"),"CPU fallback real detector after bitmap failure");
+        await evaluate("window.scene=-1");
+        await pause(5000);
+        if(!await evaluate("!faceStates.includes('NO_FACE') && !document.querySelector('#face-state').dataset.faceState && acquisitions===1 && source.active"))
+            throw Error("black frame generated a violation or replaced source");
+        await evaluate("window.scene=2");
+        await until(()=>evaluate("document.querySelector('#face-state').dataset.faceState==='MULTIPLE_FACES'"),"two real faces after black frame recovery");
+        await evaluate("document.querySelector('[data-camera-toggle]').click();document.querySelector('video').pause()");
+        await until(()=>evaluate("!document.querySelector('video').paused && document.querySelector('#face-state').dataset.faceState==='MULTIPLE_FACES'"),"automatic preview recovery while AI resumes");
+        await evaluate("window.scene=0");
+        await until(()=>evaluate("document.querySelector('#face-state').dataset.faceState==='NO_FACE'"),"valid scene without faces");
+        await call("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+        const audioPlay=await call("Runtime.evaluate",{expression:"document.querySelector('audio[data-question-media]').play()",userGesture:true,awaitPromise:true});
+        if(audioPlay.exceptionDetails)throw Error("question audio refused playback");
+        await until(()=>evaluate("document.querySelector('audio[data-question-media]').currentTime > 0"),"question audio plays");
+        await evaluate("const audio=document.querySelector('audio[data-question-media]');audio.currentTime=1");
+        await until(()=>evaluate("document.querySelector('audio[data-question-media]').currentTime>=1"),"question audio seek");
+        await evaluate("document.querySelector('.answer input[type=radio]').click()");
+        await until(()=>evaluate("Number(document.querySelector('.answer [name=revision]').value)>0"),"answer autosaved");
+        const timing=await evaluate("({longTasks:longTasks.length,maxLongTaskMs:Math.round(Math.max(0,...longTasks))})");
+        await evaluate(`window.addEventListener('pagehide',()=>sessionStorage.setItem('mobileCleanup',
+            String(acquisitions===1 && workers===0 && source.getVideoTracks()[0].readyState==='ended')));
+            document.querySelector('#confirm').click()`);
+        await until(()=>evaluate("sessionStorage.getItem('mobileCleanup')==='true' && !!document.querySelector('button[value=submit]')"),"camera released on leaving paper");
+        await evaluate("document.querySelector('button[value=submit]').click()");
+        await until(()=>evaluate("!!document.querySelector('[data-exam-ended]')"),"normal submission");
+        if(!resources.some(([name,status,mime])=>name.endsWith(".wasm") && status===200 && mime==="application/wasm"))
+            throw Error("MediaPipe WASM response MIME");
+        console.log("PASS Edge camera playback/recovery, real Worker→CPU fallback, 0/1/2 faces, black-frame exclusion, one video source, compact layout, question audio play/seek, autosave and submit",JSON.stringify({resources,timing}));
+        return;
+    }
     if(process.argv.includes("--student-exam-lists")){
         const screenshots=join("target","screenshots-student-exam-lists");
         await mkdir(screenshots,{recursive:true});
@@ -352,7 +456,8 @@ try{ await (async()=>{
             if(width!==768)await shot(label+"-"+width+"-scrolled");
             console.log("GEOMETRY",width,JSON.stringify({top,end}));
             if(versioned && (end.header.position!=="sticky" || end.header.top>top.header.top+2 || end.header.top<0
-                || end.nav.position!=="sticky" || end.camera.position!=="fixed" || Math.abs(end.camera.top-top.camera.top)>2
+                || end.nav.position!=="sticky" || end.camera.position!==(width>900?"fixed":"relative")
+                || (width>900 && Math.abs(end.camera.top-top.camera.top)>2)
                 || end.keyDisplay!=="flex" || end.gridOverflow>1 || end.scrollWidth>end.innerWidth || end.camera.right>end.innerWidth))
                 throw Error("runtime geometry "+width);
             if(!versioned && width===1280 && (end.camera.position==="fixed" || end.nav.position==="sticky"))
@@ -549,8 +654,9 @@ try{ await (async()=>{
                     throw Error(`Unexpected nested scrollbar on .exam-questions at ${width}px`);
                 if(end.header.position!=="sticky" || end.header.top<0 || end.header.top>12 || !end.timerVisible || !end.submitVisible)
                     throw Error(`Sticky header/controls failed at ${width}px: `+JSON.stringify(end));
-                if(mid.camera.position!=="fixed" || end.camera.top!==mid.camera.top)
-                    throw Error(`Floating camera did not stay fixed at ${width}px`);
+                if(mid.camera.position!==(width>900?"fixed":"relative")
+                    || (width>900 && end.camera.top!==mid.camera.top))
+                    throw Error(`Unexpected camera position at ${width}px`);
                 if(width>=1280){
                     if(mid.nav.width<220 || mid.nav.width>264)
                         throw Error(`Sidebar width out of 220-260px target at ${width}px: ${mid.nav.width}`);
@@ -1074,7 +1180,8 @@ try{ await (async()=>{
                 main.scrollTop=main.scrollHeight;
                 const pr=p.getBoundingClientRect(), mr=main.getBoundingClientRect(), fr=foot.getBoundingClientRect();
                 const overlaps=pr.left<fr.right-1 && pr.right>fr.left+1 && pr.top<fr.bottom-1 && pr.bottom>fr.top+1;
-                return innerWidth===${width} && main.scrollTop>0 && pr.top===y
+                return innerWidth===${width} && main.scrollTop>0
+                    && getComputedStyle(p).position===(${width}>900?"fixed":"relative") && (${width}<=900 || pr.top===y)
                     && mr.bottom>=innerHeight-2 && !overlaps && !p.querySelector('[data-camera-stop]');
             })()`),"floating panel and clear scroll area "+width);
             else await evaluate("window.scrollTo(0,document.documentElement.scrollHeight)");
@@ -1272,8 +1379,10 @@ try{ await (async()=>{
         await until(()=>evaluate("workerStats.active===0"),"released worker");
         const failing=await evaluate("(async()=>{const path=new URL('../assets/js/face-worker.js',location.href);const src=(await(await fetch(path)).text()).replace('self.location.href',JSON.stringify(path.href));const fail='const realFetch=self.fetch.bind(self);self.fetch=(url,...args)=>String(url).includes(\".tflite\")?Promise.reject(TypeError(\"missing fixture model\")):realFetch(url,...args);';return URL.createObjectURL(new Blob([fail,src],{type:'text/javascript'}))})()");
         await evaluate("window.missingModelWorker="+JSON.stringify(failing)+";document.querySelector('[data-camera-start]').click()");
+        await evaluate(`window.testFetch=window.fetch;window.fetch=(url,...args)=>String(url).includes(".tflite")
+            ? Promise.reject(new Error("fixture model missing")) : testFetch(url,...args)`);
         await until(()=>evaluate("document.querySelector('#face-state').textContent.includes('không khả dụng') && workerStats.active===0"),"missing model");
-        await evaluate("URL.revokeObjectURL(window.missingModelWorker);delete window.missingModelWorker;document.querySelector('video').srcObject.getVideoTracks()[0].dispatchEvent(new Event('ended'));document.querySelector('[data-camera-start]').click()");
+        await evaluate("window.fetch=window.testFetch;URL.revokeObjectURL(window.missingModelWorker);delete window.missingModelWorker;document.querySelector('video').srcObject.getVideoTracks()[0].dispatchEvent(new Event('ended'));document.querySelector('[data-camera-start]').click()");
         await until(()=>evaluate(ready),"camera after model failure");
         await evaluate("window.cam=document.querySelector('video').srcObject;window.dispatchEvent(new Event('attempt:leaving'))");
         if(!await evaluate("cam.getAudioTracks().length===0 && cam.getTracks().every(t=>t.readyState==='ended')"))throw Error("camera cleanup");
@@ -1282,6 +1391,8 @@ try{ await (async()=>{
         const key=spawnSync(join(process.env.JAVA_HOME,"bin","keytool.exe"),["-genkeypair","-alias","fixture","-keyalg","RSA","-storetype","PKCS12","-keystore",pfxPath,"-storepass",passphrase,"-dname","CN=localhost","-ext","SAN=IP:127.0.0.1,DNS:localhost","-validity","1"],{stdio:"ignore"});
         if(key.status!==0)throw Error("TLS fixture certificate");
         for(const terminal of ["forced","timeout"]){
+            await call("Page.reload");
+            await until(()=>evaluate("document.readyState==='complete' && !!document.querySelector('[data-webcam]')"),"paper before "+terminal);
             await evaluate("document.querySelector('[data-camera-start]').click()");
             await until(()=>evaluate(ready+" && workerStats.active===1"),"worker before "+terminal);
             await evaluate("window.terminalCam=document.querySelector('video').srcObject");
@@ -1289,6 +1400,8 @@ try{ await (async()=>{
             else await evaluate("document.querySelector('#timeout').dispatchEvent(new Event('submit',{cancelable:true}))");
             if(!await evaluate("workerStats.active===0 && terminalCam.getTracks().every(t=>t.readyState==='ended')"))throw Error("terminal cleanup "+terminal);
         }
+        await call("Page.reload");
+        await until(()=>evaluate("document.readyState==='complete' && !!document.querySelector('[data-webcam]')"),"paper before submission");
         const markup=await evaluate("document.querySelector('[data-webcam]').outerHTML");
         await evaluate("document.querySelector('[data-camera-start]').click()");
         await until(()=>evaluate(ready),"camera before submission");

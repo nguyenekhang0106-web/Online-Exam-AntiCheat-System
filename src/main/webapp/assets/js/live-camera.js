@@ -119,9 +119,9 @@ if (student) {
     }
 
     const ready = () => { available = true; listen(); };
-    panel.addEventListener("webcam:ready", ready);
+    panel.addEventListener("webcam:source", ready);
     panel.addEventListener("webcam:stopped", () => { available = false; clearTimeout(retry); stopStudent(); });
-    if (preview.srcObject && preview.readyState >= 2) ready();
+    if (preview.srcObject?.getVideoTracks().some(track => track.readyState === "live")) ready();
     window.addEventListener("pagehide", () => { available = false; clearTimeout(retry); stopStudent(); });
 }
 

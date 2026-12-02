@@ -12,7 +12,7 @@
   <p>Bạn có thể kiểm tra hình ảnh để chuẩn bị cho việc giám sát lượt thi. Trong khi làm bài, giảng viên có thể xem trạng thái camera và các lần phát hiện bất thường theo quy định của đề. <%=p.live()?"Giảng viên phụ trách có thể yêu cầu xem video trực tiếp trong khi bạn thi. Bạn sẽ thấy chỉ báo khi camera được chia sẻ. Không thu âm hay ghi hình.":"Hệ thống không ghi hình, thu âm hoặc gửi video."%></p>
   <% if(p.photo()){ %><p>Khi đủ ngưỡng không có mặt hoặc nhiều khuôn mặt, hệ thống có thể lưu một ảnh JPEG để giảng viên xem xét. Tối đa một ảnh mỗi phút, 30 ảnh mỗi lượt, lưu trong 7 ngày.</p><% } %>
   <% } %>
-  <div <%=floating?"id=\"exam-camera-video\" class=\"exam-camera-video\"":""%>><video muted playsinline hidden <%=floating?"":"style=\"max-width:100%;width:220px;height:auto\""%>></video></div>
+  <div <%=floating?"id=\"exam-camera-video\" class=\"exam-camera-video\"":""%>><video muted playsinline webkit-playsinline disablepictureinpicture disableremoteplayback hidden <%=floating?"":"style=\"max-width:100%;width:220px;height:auto\""%>></video></div>
   <% if(floating){ %><div class="exam-camera-footer"><div class="exam-camera-badges"><% } %>
   <p role="status" data-camera-status><%=floating?"Chưa bật camera":"Chưa kiểm tra camera."%></p>
 <% if(facePaper!=null && (facePaper.noFaceSeconds()>0 || facePaper.manyFaceSeconds()>0)){ %>
