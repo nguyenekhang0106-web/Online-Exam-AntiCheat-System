@@ -56,6 +56,24 @@ public final class LiveCameraSocket {
         }
     }
 
+    // Coturn's REST credentials are issued only for an authorized, paired viewer.
+    private static String turnConfig(long user) throws java.security.GeneralSecurityException {
+        String host = System.getenv("ONLINE_EXAM_TURN_HOST");
+        if (host == null || host.isBlank()) return null;
+        String secret = System.getenv("ONLINE_EXAM_TURN_SECRET");
+        if (!host.matches("[A-Za-z0-9.-]{1,253}") || secret == null || secret.length() < 32)
+            throw new IllegalStateException("TURN_CONFIG_INVALID");
+        long expires = java.time.Instant.now().getEpochSecond() + 1800;
+        String username = expires + ":" + user;
+        var mac = javax.crypto.Mac.getInstance("HmacSHA1");
+        var utf8 = java.nio.charset.StandardCharsets.UTF_8;
+        mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(utf8), "HmacSHA1"));
+        String password = Base64.getEncoder().encodeToString(mac.doFinal(username.getBytes(utf8)));
+        return """
+            CONFIG [{"urls":"stun:%1$s:3478"},{"urls":["turn:%1$s:3478?transport=udp","turn:%1$s:3478?transport=tcp"],"username":"%2$s","credential":"%3$s"}]"""
+            .formatted(host, username, password).stripLeading();
+    }
+
     private long authorized() throws SQLException {
         if(ref==null || !ref.equals(http.getAttribute("sessionRef")))return 0;
         String scope=teacher() ? " AND e.created_by=l.user_id AND e.id=?" : """
@@ -116,6 +134,12 @@ public final class LiveCameraSocket {
             }
             if(teacher()){
                 if(peer.authorized()!=peer.user)throw new SecurityException("CAMERA_UNAVAILABLE");
+                var sender = peer;
+                String viewerConfig = turnConfig(user);
+                if (viewerConfig != null) {
+                    sender.send(turnConfig(sender.user));
+                    send(viewerConfig);
+                }
                 send("START");
             }
         }catch(Exception denied){

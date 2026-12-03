@@ -17,6 +17,28 @@ function buildLiveUrl(endpoint, side, exam, attempt) {
     return url;
 }
 
+// Keep only media counters and candidate types. Addresses, credentials and SDP stay in the peer.
+async function mediaStats(pc, direction) {
+    const report = await pc.getStats();
+    const rows = [...report.values()];
+    const rtp = rows.find(r => r.type === direction && (r.kind || r.mediaType) === "video");
+    const transport = report.get(rtp?.transportId) || rows.find(r => r.type === "transport" && r.selectedCandidatePairId);
+    const pair = report.get(transport?.selectedCandidatePairId) ||
+        rows.find(r => r.type === "candidate-pair" && r.nominated && r.state === "succeeded");
+    const stats = {
+        signaling: pc.signalingState, gathering: pc.iceGatheringState,
+        ice: pc.iceConnectionState, connection: pc.connectionState,
+        local: report.get(pair?.localCandidateId)?.candidateType,
+        remote: report.get(pair?.remoteCandidateId)?.candidateType,
+        rtt: pair?.currentRoundTripTime, codec: report.get(rtp?.codecId)?.mimeType
+    };
+    for (const key of ["packetsSent", "bytesSent", "framesEncoded", "packetsReceived",
+        "bytesReceived", "framesReceived", "framesDecoded", "framesPerSecond", "packetsLost"]) {
+        if (rtp?.[key] !== undefined) stats[key] = rtp[key];
+    }
+    return stats;
+}
+
 if (student) {
     let active = null;
     let retry = null;
@@ -28,6 +50,7 @@ if (student) {
         clearInterval(session.timer);
         clearTimeout(session.negotiation);
         session.pc?.close();
+        delete student.dataset.liveStats;
         session.clone?.stop();
         session.ws.close();
         student.textContent = "";
@@ -80,6 +103,7 @@ if (student) {
             else if (type === "OFFER" && available) {
                 const source = preview.srcObject?.getVideoTracks()[0];
                 if (!source || source.readyState !== "live") throw Error("camera unavailable");
+                if (session.pc || !source.enabled || source.muted) throw Error("camera unavailable");
                 const pc = createPeer();
                 await applyRemote(pc, "offer", value);
                 if (active !== session) return;
@@ -110,7 +134,16 @@ if (student) {
         ws.onclose = ws.onerror = () => stopStudent(session, true);
         session.timer = setInterval(() => {
             if (performance.now() - session.last > 15000) stopStudent(session, true);
-            else if (ws.readyState === WebSocket.OPEN) send("PING");
+            else if (ws.readyState === WebSocket.OPEN) {
+                send("PING");
+                if (session.pc && !session.sampling) {
+                    session.sampling = true;
+                    mediaStats(session.pc, "outbound-rtp").then(stats => {
+                        if (active === session) student.dataset.liveStats = JSON.stringify({...stats,
+                            track: session.clone?.readyState, enabled: session.clone?.enabled, muted: session.clone?.muted});
+                    }).catch(() => {}).finally(() => { session.sampling = false; });
+                }
+            }
         }, 5000);
     }
 
@@ -139,6 +172,13 @@ if (viewer) {
     }
 
     function releaseResources(session) {
+        clearInterval(session.monitor);
+        if (session.video) {
+            session.video.cancelVideoFrameCallback?.(session.frameCallback);
+            session.video.pause();
+            session.video.srcObject = null;
+            session.video = null;
+        }
         clearInterval(session.timer);
         clearTimeout(session.negotiation);
         if (session.pc) {
@@ -166,7 +206,10 @@ if (viewer) {
         sessions.delete(session.attempt);
         releaseResources(session);
 
-        if (session.established) {
+        if (session.failureMessage) {
+            outcomes.set(session.attempt, {state: session.established ? "disconnected" : "error",
+                message: session.failureMessage, diagnostics: session.stats});
+        } else if (session.established) {
             outcomes.set(session.attempt, {
                 state: "disconnected",
                 message: "Mất kết nối luồng camera trực tiếp."
@@ -196,6 +239,81 @@ if (viewer) {
         notify(session.attempt, trigger);
     }
 
+    function mediaFailure(session) {
+        const stats = session.stats || {};
+        if (!session.pc?.remoteDescription) return "Chưa hoàn tất trao đổi tín hiệu camera.";
+        if (!["connected", "completed"].includes(session.pc.iceConnectionState))
+            return "Không thể thiết lập đường truyền ICE giữa hai thiết bị.";
+        if (!stats.packetsReceived) return "Đã kết nối nhưng chưa nhận được gói video.";
+        if (!stats.framesDecoded) return "Đã nhận dữ liệu nhưng chưa giải mã được video.";
+        return "Khung hình video đã ngừng cập nhật trên màn hình.";
+    }
+
+    function attachVideo(session, video) {
+        if (sessions.get(session.attempt) !== session || session.video === video) return;
+        session.video = video;
+        video.srcObject = session.stream;
+        const onFrame = (_, frame) => {
+            if (session.video !== video) return;
+            session.presented = frame.presentedFrames;
+            session.frameCallback = video.requestVideoFrameCallback(onFrame);
+        };
+        if (video.requestVideoFrameCallback) session.frameCallback = video.requestVideoFrameCallback(onFrame);
+        video.play().catch(() => {
+            if (session.video !== video) return;
+            session.failureMessage = "Trình duyệt chưa phát được video. Hãy thử kết nối lại.";
+            finalizeUnexpected(session, "play-error");
+        });
+    }
+
+    async function checkVideo(session) {
+        if (sessions.get(session.attempt) !== session) return;
+        const now = performance.now();
+        const video = session.video;
+        // Browsers may stop composing offscreen or collapsed videos while RTP continues.
+        const rect = video?.getBoundingClientRect();
+        const visible = !document.hidden && rect?.height > 0 && rect.bottom > 0 && rect.top < innerHeight;
+        if (session.established && !visible) session.lastRender = now;
+        if ((!session.established && now - session.started > 20000) ||
+            (session.established && (now - session.lastDecode > 15000 || now - session.lastRender > 15000))) {
+            session.failureMessage = mediaFailure(session);
+            finalizeUnexpected(session, "media-timeout");
+            return;
+        }
+        if (!session.pc || session.sampling) return;
+        session.sampling = true;
+        try {
+            const stats = await mediaStats(session.pc, "inbound-rtp");
+            if (sessions.get(session.attempt) !== session) return;
+            const decoded = stats.framesDecoded || 0;
+            const rendered = video?.requestVideoFrameCallback ? session.presented || 0 :
+                Math.max(0, (video?.getVideoPlaybackQuality?.().totalVideoFrames || 0) -
+                    (video?.getVideoPlaybackQuality?.().droppedVideoFrames || 0));
+            const track = session.stream?.getVideoTracks()[0];
+            session.stats = {...stats, rendered, width: video?.videoWidth, height: video?.videoHeight,
+                track: track?.readyState, muted: track?.muted, enabled: track?.enabled};
+            if (decoded > session.decoded) session.lastDecode = now;
+            session.decoded = decoded;
+            if (rendered > session.rendered && video?.videoWidth && video.videoHeight && !video.paused &&
+                video.readyState >= 2 && track?.readyState === "live" && track.enabled && !track.muted) {
+                session.lastRender = now;
+            }
+            session.rendered = rendered;
+            if (session.state !== "watching" && decoded > 0 && session.lastRender &&
+                now - session.lastRender < 3000 && now - session.lastDecode < 3000 &&
+                ["connected","completed"].includes(stats.ice)) {
+                session.established = true;
+                session.state = "watching";
+                notify(session.attempt, "watching");
+            } else if (session.state === "watching" && (now - session.lastDecode > 4000 ||
+                       (visible && now - session.lastRender > 4000) || stats.ice === "disconnected")) {
+                session.state = "waiting";
+                notify(session.attempt, "media-stalled");
+            }
+        } catch (_) { /* The independent media deadline also covers unavailable stats. */ }
+        finally { session.sampling = false; }
+    }
+
     function watch({exam, attempt, name}) {
         const examId = Number(exam);
         const attemptId = Number(attempt);
@@ -218,6 +336,7 @@ if (viewer) {
             exam: examId,
             attempt: attemptId,
             name: name || "",
+            started: performance.now(), decoded: 0, rendered: 0, lastDecode: 0, lastRender: 0,
             state: "connecting",
             established: false,
             receivedStart: false,
@@ -232,6 +351,7 @@ if (viewer) {
             negotiation: null
         };
         sessions.set(attemptId, session);
+        session.monitor = setInterval(() => checkVideo(session), 750);
         notify(attemptId, "connecting");
 
         function send(type, value) {
@@ -241,7 +361,7 @@ if (viewer) {
 
         function createPeer() {
             const pc = session.pc = new RTCPeerConnection({iceServers: session.ice});
-            session.negotiation = setTimeout(() => finalizeUnexpected(session, "negotiation-timeout", "TIMEOUT"), 20000);
+
             pc.onicecandidate = ({candidate}) => {
                 if (candidate?.candidate && sessions.get(attemptId) === session && ws.readyState === WebSocket.OPEN) {
                     try { send("ICE", candidate.toJSON()); } catch (_) { /* ignore */ }
@@ -252,6 +372,7 @@ if (viewer) {
                 if (pc.connectionState === "connected") {
                     clearTimeout(session.negotiation);
                 } else if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+                    session.failureMessage = mediaFailure(session);
                     finalizeUnexpected(session, "rtc-" + pc.connectionState, "RTC_FAILED");
                 } else if (pc.connectionState === "disconnected") {
                     clearTimeout(session.negotiation);
@@ -286,15 +407,13 @@ if (viewer) {
                         stream.getAudioTracks().forEach(t => t.stop());
                     }
                     session.stream = stream;
-                    session.established = true;
-                    session.state = "watching";
-                    clearTimeout(session.negotiation);
+                    session.state = "waiting";
                     track.addEventListener("ended", () => {
                         if (sessions.get(attemptId) === session) {
                             finalizeUnexpected(session, "track-ended", "TRACK_ENDED");
                         }
                     }, {once: true});
-                    notify(attemptId, "watching");
+                    notify(attemptId, "track-received");
                 };
                 pc.addTransceiver("video", {direction: "recvonly"});
                 await pc.setLocalDescription(await pc.createOffer());
@@ -365,6 +484,7 @@ if (viewer) {
 
     window.liveCamera = {
         maxStreams: MAX_STREAMS,
+        attachVideo,
         count: () => sessions.size,
         activeIds: () => [...sessions.keys()],
         getSession: attempt => sessions.get(Number(attempt)) || null,

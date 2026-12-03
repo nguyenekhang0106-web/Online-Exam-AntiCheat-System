@@ -22,6 +22,27 @@ Dùng HTTPS/WSS và Origin của trang thi trong `ONLINE_EXAM_WS_ORIGINS`. TLS c
 
 Registry và giới hạn bốn luồng có phạm vi một JVM. Kiến trúc này dành cho một Tomcat; phân phối nhiều node cần cơ chế điều phối chung trước khi triển khai. Tốc độ khung hình, kích thước và bitrate thực tế phụ thuộc thương lượng, thiết bị và mạng. Số liệu nghiệm thu dùng camera giả trên loopback; không đại diện cho WAN, camera vật lý hoặc máy sinh viên.
 
+## Hotfix Production ngày 03/12/2026
+
+Bản trước đặt trạng thái “Đang xem” ngay khi nhận `ontrack`. Trong phép tái hiện giữ lại ICE candidate, signaling vẫn có offer/answer và `ontrack` nhưng RTP bằng 0, số frame giải mã bằng 0, kích thước video 0 × 0. Tomcat Production trước hotfix gửi danh sách ICE rỗng cho hai phía. Sự cố thực tế trước deploy chưa có mẫu `getStats()` để xác định từng chặng.
+
+Viewer hiện chỉ báo “Đang xem trực tiếp” sau khi ICE kết nối, frame giải mã và frame trình duyệt hiển thị. Phiên chưa có hình hết hạn sau khoảng 20 giây. Viewer hiển thị lỗi theo giai đoạn và có nút **Thử kết nối lại**. Khi mất đường truyền, phiên đóng để giải phóng peer, video và slot. Log chẩn đoán trong phiên giới hạn ở trạng thái, loại candidate, codec, bộ đếm và RTT.
+
+### Coturn trên EC2 Production
+
+- Cấu hình hiện tại dùng UDP/TCP 3478, relay UDP 49160–49175 và tạo credential REST 30 phút khi ghép đúng phiên đã phân quyền. ICE vẫn cho phép kết nối trực tiếp. Caddy tiếp tục phục vụ HTTPS/WSS trên 443. TURN TLS chưa bật.
+- Coturn yêu cầu xác thực và giới hạn 8 allocation mỗi username, 16 allocation tổng, 80.000 byte/s mỗi phiên TURN và 640.000 byte/s toàn server. Dải cấm peer gồm mạng riêng, CGNAT, loopback, link-local, metadata EC2 và IPv6. Probe credential sai bị từ chối 401 và nhận 0 relay candidate.
+- Renderer `scripts/aws/render-coturn.py` lấy public/private IPv4 từ IMDSv2 khi service khởi động. DNS công khai do timer DuckDNS hiện có cập nhật. Drop-in và installer nằm trong `scripts/aws/coturn-dropin.conf` và `scripts/aws/install-coturn.sh`. Khóa nằm trong tệp môi trường Production của Tomcat, quyền 0600, và trong cấu hình Coturn ở `/run`, quyền 0640.
+- Khi cần phục hồi WAR, dùng `scripts/rollback-aws.ps1` theo runbook với backup dưới đây. Nếu public IP đổi, kiểm tra DNS và ánh xạ của Coturn trước khi thử lại. WAR rollback và cấu hình dịch vụ Coturn có vòng đời riêng.
+- Bốn video relay liên tục ở trần 240 kbit/s mỗi video tương đương khoảng 0,43 GB/giờ tải video chiều ra, trước overhead và lưu lượng nền. Chi phí biên phụ thuộc bậc truyền dữ liệu áp dụng cho tài khoản AWS.
+
+### Nghiệm thu WAR
+
+- SHA-256 `87c5fbcbc1d6283a0b4c1b100f56f9abc1a6267619f5129ca342d5cb4ce0204f`. Backup `20261203T011042Z-655ddf469bcc4fd8a5c51f357b9820e0` đã kiểm manifest. Lúc đổi WAR có 0 lượt đang thi. Readiness đạt, Admission Gate đã mở lại, HTTPS 200 và tài nguyên khớp WAR. WSS đã nâng cấp thành công và từ chối đúng kết nối không đăng nhập.
+- Edge trên môi trường cô lập qua HTTPS/WSS đạt 1, 2 và 4 video đồng thời, khoảng 8 FPS mỗi luồng trong cửa sổ 60 giây. Kiểm tra lượt xem thứ năm, phóng lớn, mất kết nối, thử lại, dọn clone và JPEG AI đạt. Xem `target/live-camera-hotfix-20261203/integration5.log`.
+- Chrome dùng mã Student/Teacher được tải từ Production và signaling fixture. Hai peer ép relay qua Coturn Production, video VP8 320 × 240, 0 track audio. TURN UDP có `framesDecoded` 5 → 28, frame hiển thị 4 → 28 và gói nhận 24 → 47. TURN TCP có `framesDecoded` 5 → 29, frame hiển thị 5 → 29 và gói nhận 28 → 52. Mỗi phép đo kéo dài khoảng ba giây, không ghi nhận gói mất. Trong cùng khoảng đó bộ phát WAV TOEIC tiến khoảng ba giây.
+- Exam 17 và 18 đều `PUBLISHED`, mỗi đề 100 câu. Exam 17 có `webcam=REQUIRED/live=1` và Exam 18 có `webcam=OFF/live=0`. **USER TEST PENDING** cho camera vật lý và lượt thi có phân quyền thật qua hai Wi-Fi riêng hoặc Wi-Fi với 4G/5G, gồm Safari iPhone và Chrome Android.
+
 ## Kiểm tra trên môi trường cô lập
 
 Sau khi đóng gói WAR bằng Maven Wrapper offline, đặt JAVA_HOME trỏ tới JDK 21+ trong PowerShell riêng. Chạy từ gốc repository:

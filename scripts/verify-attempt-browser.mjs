@@ -928,17 +928,37 @@ try{ await (async()=>{
                     console.log(process.argv.at(-1),method,type);
             }
         });
+        let storedWhileWatching = 0, observingLive = false;
+        ws.addEventListener("message", event => {
+            const {method,params} = JSON.parse(event.data);
+            if (!observingLive || method !== "Network.responseReceived") return;
+            const response = params.response;
+            if (new URL(response.url).pathname.endsWith("/proctoring/events") && response.status < 300 &&
+                Object.entries(response.headers).some(([k,v]) => k.toLowerCase() === "x-evidence-result" && v === "stored"))
+                storedWhileWatching++;
+        });
         const marker=process.env.WS_FIXTURE_MARKER+"-live";
         if(process.argv.includes("--live-student")){
             await call("Browser.setPermission",{permission:{name:"camera"},setting:"granted",origin:origin.origin});
+            const liveFace = (await readFile("scripts/fixtures/astronaut.png")).toString("base64");
             await call("Page.addScriptToEvaluateOnNewDocument",{source:`
-                window.cameraCalls=0;const acquire=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+                window.cameraCalls=0;
                 const fetchResource=window.fetch;window.fetch=async(...args)=>{
                     const response=await fetchResource(...args);
                     if(response.headers.get('X-Evidence-Result')==='stored')window.liveEvidenceSaved=true;
                     return response;
                 };
-                navigator.mediaDevices.getUserMedia=(...args)=>{cameraCalls++;return acquire(...args)};
+                navigator.mediaDevices.getUserMedia=async ({video,audio})=>{
+                    if(!video || audio) throw Error("video-only fixture required");
+                    cameraCalls++;
+                    const image=new Image(); image.src="data:image/png;base64,"+${JSON.stringify(liveFace)}; await image.decode();
+                    const canvas=document.createElement("canvas");canvas.width=384;canvas.height=192;
+                    const ctx=canvas.getContext("2d");window.showFace=true;
+                    const draw=()=>{ctx.fillStyle="#444";ctx.fillRect(0,0,384,192);
+                        if(showFace)ctx.drawImage(image,145,30,164,164,0,0,192,192);
+                        ctx.fillStyle="#ddd";ctx.fillRect(204+Math.floor(performance.now()/80)%152,150,10,10)};
+                    draw();setInterval(draw,80);return canvas.captureStream(12);
+                };
                 window.sockets=[];const WS=WebSocket;window.WebSocket=class extends WS{constructor(...args){super(...args);sockets.push(this)}};
                 window.peers=[];const PC=RTCPeerConnection;window.RTCPeerConnection=class extends PC{constructor(...args){super(...args);peers.push(this)}};
                 window.aiFrames=0;const W=Worker;window.Worker=class extends W{constructor(...args){super(...args);this.addEventListener("message",({data})=>{if(data.type==="count")aiFrames++})}};
@@ -997,6 +1017,7 @@ try{ await (async()=>{
                 window.foldedLive={peer:peers[0],source:document.querySelector('video').srcObject,cameraCalls,length:peers.length};
                 toggle.click();
             })()`);
+            observingLive = true;
             await sample("ON");
             if(await evaluate("!!window.foldedLive")){
                 if(!await evaluate(`(() => {
@@ -1014,21 +1035,11 @@ try{ await (async()=>{
                 return {width:stats.frameWidth,height:stats.frameHeight,fps:stats.framesPerSecond,bytesSent:stats.bytesSent,framesEncoded:stats.framesEncoded};
             })()`));
             // Drive a known face -> empty transition through the real worker while the cloned track is live.
-            const reference=await readFile("scripts/fixtures/astronaut.png");
-            await evaluate(`(async()=>{
-                const img=new Image();img.src=${JSON.stringify("data:image/png;base64,"+reference.toString("base64"))};await img.decode();
-                const video=document.querySelector('[data-webcam] video');window.liveSource=video.srcObject;
-                const canvas=document.createElement('canvas');canvas.width=384;canvas.height=192;
-                const ctx=canvas.getContext('2d');window.showFace=true;
-                const draw=()=>{ctx.fillStyle='#444';ctx.fillRect(0,0,384,192);if(showFace)ctx.drawImage(img,145,30,164,164,0,0,192,192)};
-                draw();window.drawLive=setInterval(draw,80);window.sceneStream=canvas.captureStream(12);
-                video.srcObject=sceneStream;await video.play();
-            })()`);
             await until(()=>evaluate("document.querySelector('#face-state').textContent.includes('một khuôn mặt')"),"live known face",180);
             await evaluate("showFace=false");
-            try{await until(()=>evaluate("window.liveEvidenceSaved===true"),"live JPEG committed",180);}
+            try{await until(()=>storedWhileWatching>0,"live JPEG committed",180);}
             catch(error){console.log(await evaluate("({face:document.querySelector('#face-state').textContent,threshold:document.querySelector('#face-state').dataset.none,photo:document.querySelector('[data-webcam]').dataset.photo,monitor:document.querySelector('#monitor-status').textContent})"));throw error;}
-            await evaluate("document.querySelector('[data-webcam] video').srcObject=liveSource;clearInterval(drawLive);sceneStream.getTracks().forEach(t=>t.stop())");
+            await evaluate("showFace=true");
             await writeFile(marker+".sampled","ok");
             await until(()=>evaluate("peers[0]?.connectionState==='closed' && !document.querySelector('[data-live-student]').textContent && document.querySelector('video').srcObject.active"),"stop preserves preview");
             await until(()=>evaluate("sockets.length>1 && sockets.at(-1).readyState===1"),"student reconnect");

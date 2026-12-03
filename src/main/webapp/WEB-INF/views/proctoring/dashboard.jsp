@@ -4,8 +4,8 @@
 <title>Giám sát cuộc thi | DUT Online Exam</title>
 <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
 <link rel="stylesheet" href="<%=request.getContextPath()%>/assets/css/app.css">
-<link rel="stylesheet" href="<%=request.getContextPath()%>/assets/css/proctoring-dashboard.css">
-<script type="module" src="<%=request.getContextPath()%>/assets/js/live-camera.js"></script>
+<link rel="stylesheet" href="<%=examAsset(application,"css/proctoring-dashboard.css")%>">
+<script type="module" src="<%=examAsset(application,"js/live-camera.js")%>"></script>
 <script defer src="<%=examAsset(application,"js/proctoring-dashboard.js")%>"></script></head><body>
 <% request.setAttribute("pageCrumb","Giám sát cuộc thi"); %>
 <%@ include file="../layout/app-shell-start.jspf" %>

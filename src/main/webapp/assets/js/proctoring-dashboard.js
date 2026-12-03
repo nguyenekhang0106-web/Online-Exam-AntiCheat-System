@@ -874,7 +874,7 @@
       if (session.state === "watching" && session.stream) {
         return {
           state: "watching",
-          badge: "Đang xem",
+          badge: "Đang xem trực tiếp",
           overlay: "",
           primaryLabel: "Dừng xem",
           primaryMode: "stop",
@@ -883,9 +883,9 @@
         };
       }
       return {
-        state: "connecting",
-        badge: "Đang kết nối",
-        overlay: "Đang thiết lập kết nối video trực tiếp…",
+        state: session.state,
+        badge: session.stream ? "Đang chờ video" : "Đang kết nối camera",
+        overlay: session.stream ? "Đang chờ khung hình video…" : "Đang thiết lập đường truyền camera…",
         primaryLabel: "Dừng xem",
         primaryMode: "stop",
         primaryDisabled: false,
@@ -959,7 +959,7 @@
         overlay: full && outcome.state !== "error"
           ? "Đã mở tối đa 4/4 camera. Hãy dừng một luồng để xem lại."
           : outcome.message,
-        primaryLabel: "Xem lại",
+        primaryLabel: "Thử kết nối lại",
         primaryMode: "watch",
         primaryDisabled: full,
         canEnlarge: false
@@ -1065,6 +1065,7 @@
     rec.mode = view.primaryMode;
     rec.el.classList.toggle("is-watching", view.state === "watching");
     rec.stage.classList.toggle("is-live", view.state === "watching");
+    rec.stage.classList.toggle("has-stream", Boolean(session?.stream));
 
     const badgeCls = "camera-viewer-badge is-" + view.state;
     if (rec.viewerBadge.className !== badgeCls) rec.viewerBadge.className = badgeCls;
@@ -1080,11 +1081,8 @@
     if (rec.btnEnlarge.hidden !== hideEnlarge) rec.btnEnlarge.hidden = hideEnlarge;
     if (rec.btnEnlarge.disabled !== hideEnlarge) rec.btnEnlarge.disabled = hideEnlarge;
 
-    if (view.state === "watching" && session?.stream) {
-      if (rec.video.srcObject !== session.stream) {
-        rec.video.srcObject = session.stream;
-        rec.video.play().catch(() => {});
-      }
+    if (session?.stream) {
+      window.liveCamera.attachVideo(session, rec.video);
     } else if (rec.video.srcObject !== null) {
       rec.video.srcObject = null;
     }

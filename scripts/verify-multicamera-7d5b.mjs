@@ -25,6 +25,7 @@ const profile = await mkdtemp(join(process.cwd(), "target", "mc7d5b-edge-"));
 const edge = spawn(join(process.env["ProgramFiles(x86)"], "Microsoft", "Edge", "Application", "msedge.exe"), [
     "--headless",
     "--ignore-certificate-errors",
+    "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
     "--use-fake-device-for-media-stream",
     "--use-fake-ui-for-media-stream",
     "--enable-unsafe-swiftshader",
@@ -106,6 +107,16 @@ try {
         if (trackWebRtc) {
             await send("Page.addScriptToEvaluateOnNewDocument", {
                 source: `
+                    if (location.pathname.includes("/student/attempts")) {
+                        navigator.mediaDevices.getUserMedia = async ({video, audio}) => {
+                            if (!video || audio) throw Error("video-only fixture");
+                            const canvas=document.createElement("canvas"); canvas.width=320;canvas.height=240;
+                            const ctx=canvas.getContext("2d"); let tick=0;
+                            const draw=()=>{ctx.fillStyle="#486879";ctx.fillRect(0,0,320,240);
+                                ctx.fillStyle="#eee";ctx.fillRect((tick+=4)%280,110,40,20)};
+                            draw();setInterval(draw,100);return canvas.captureStream(10);
+                        };
+                    }
                     window.__peers = [];
                     window.__liveSockets = [];
                     const NativePC = window.RTCPeerConnection;
@@ -310,7 +321,7 @@ try {
         return ids.every(id => {
             const card = document.querySelector('#live-view .camera-card[data-attempt-id="' + id + '"]');
             const v = card?.querySelector('video');
-            return card?.querySelector('.camera-viewer-badge')?.textContent === 'Đang xem' &&
+            return card?.querySelector('.camera-viewer-badge')?.textContent === 'Đang xem trực tiếp' &&
                 v && v.videoWidth > 0 &&
                 v.getVideoPlaybackQuality().totalVideoFrames > 0 &&
                 v.srcObject?.getAudioTracks().length === 0;
@@ -481,7 +492,7 @@ try {
     await until(() => teacher.eval(`(() => {
         const card = document.querySelector('#live-view .camera-card[data-attempt-id="${fifthStudent.attemptId}"]');
         const v = card?.querySelector('video');
-        return card?.querySelector('.camera-viewer-badge')?.textContent === 'Đang xem' &&
+        return card?.querySelector('.camera-viewer-badge')?.textContent === 'Đang xem trực tiếp' &&
             v?.videoWidth > 0 &&
             document.querySelector('#camera-active-count')?.textContent === '4 / 4';
     })()`), "5th student connected after slot freed", 220);
@@ -492,7 +503,7 @@ try {
     await until(() => teacher.eval(`(() => {
         const card = document.querySelector('#live-view .camera-card[data-attempt-id="${fifthStudent.attemptId}"]');
         return card?.querySelector('.camera-viewer-badge')?.textContent === 'Mất kết nối' &&
-            card?.querySelector('.camera-card-actions button')?.textContent === 'Xem lại' &&
+            card?.querySelector('.camera-card-actions button')?.textContent === 'Thử kết nối lại' &&
             document.querySelector('#camera-active-count')?.textContent === '3 / 4';
     })()`), "unexpected drop shows 'Mất kết nối' and 'Xem lại'");
 
@@ -502,7 +513,7 @@ try {
         document.querySelector('#live-view .camera-card[data-attempt-id="${fifthStudent.attemptId}"] .camera-card-actions button').click()
     `);
     await until(() => teacher.eval(`
-        document.querySelector('#live-view .camera-card[data-attempt-id="${fifthStudent.attemptId}"] .camera-viewer-badge')?.textContent === 'Đang xem'
+        document.querySelector('#live-view .camera-card[data-attempt-id="${fifthStudent.attemptId}"] .camera-viewer-badge')?.textContent === 'Đang xem trực tiếp'
     `), "MC004 rewatched via 'Xem lại'", 220);
     console.log("PASS 7D.5B slot reuse, 'Mất kết nối' detection, and 'Xem lại' recovery");
 
