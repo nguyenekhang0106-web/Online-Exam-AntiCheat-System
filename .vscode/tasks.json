@@ -10,6 +10,69 @@
       "group": { "kind": "build", "isDefault": true },
       "problemMatcher": [],
       "presentation": { "reveal": "always", "panel": "dedicated" }
+    },
+    {
+      "label": "AWS: Status",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/status-aws.ps1", "-Transport", "Ssm"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "AWS: Deploy Dry Run",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/deploy-aws.ps1", "-Transport", "Ssm", "-Mobile"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "AWS: Deploy",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/deploy-aws.ps1", "-Transport", "Ssm", "-Mobile", "-Apply", "-ConfirmProduction", "${input:awsDeploy}"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "AWS: Backup",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/backup-aws.ps1", "-Transport", "Ssm", "-Apply", "-ConfirmProduction", "${input:awsBackup}"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "AWS: Logs",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/logs-aws.ps1", "-Transport", "Ssm"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "AWS: Rollback",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/rollback-aws.ps1", "-Transport", "Ssm", "-BackupId", "${input:awsBackupId}", "-Apply", "-ConfirmProduction", "${input:awsRollback}"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "AWS: DB Tunnel",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/connect-db-aws.ps1"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" }
     }
+  ],
+  "inputs": [
+    { "id": "awsDeploy", "type": "promptString", "description": "Type DEPLOY to deploy the verified Mobile WAR to Production" },
+    { "id": "awsBackup", "type": "promptString", "description": "Type BACKUP to create a private backup on Production" },
+    { "id": "awsBackupId", "type": "promptString", "description": "Enter the verified Production backup ID" },
+    { "id": "awsRollback", "type": "promptString", "description": "Type ROLLBACK to restore the selected Production WAR" }
   ]
 }

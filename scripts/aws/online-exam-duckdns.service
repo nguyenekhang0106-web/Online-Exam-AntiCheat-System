@@ -1,0 +1,14 @@
+[Unit]
+Description=Update DUT Online Exam DuckDNS from EC2 IMDSv2
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/online-exam/duckdns.token
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/online-exam-duckdns
+TimeoutStartSec=30
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

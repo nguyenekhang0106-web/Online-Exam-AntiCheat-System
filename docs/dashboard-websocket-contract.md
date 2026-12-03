@@ -71,6 +71,38 @@ Từ root, đặt JAVA_HOME cho JDK 21+, chạy `.\mvnw.cmd clean package` và `
 - **Connection Pool đọc/ghi tích hợp (`ConnectionFactory`):** tách Write Pool (mặc định 48 kết nối, cấu hình qua `ONLINE_EXAM_DB_POOL_MAX`) và Read Pool (32 kết nối) cho Dashboard REST, `DashboardSocket.revalidate()` và `AuthenticationService.currentReadOnly`; giải phóng sạch khi undeploy/reload thông qua `JdbcDeployment.contextDestroyed`.
 - **Triển khai HTTPS/WSS qua reverse proxy (production):** đặt `ONLINE_EXAM_WS_ORIGINS=https://exam.example.edu` (không có path, không wildcard). Trên Nginx/Apache phía trước Tomcat, chuyển tiếp `Upgrade` và `Connection "upgrade"`, `Host`, `X-Forwarded-Proto https`, tăng `proxy_read_timeout` ≥ 180s để phù hợp idle timeout 120s và `PING` 30s của Dashboard. Kiểm thử local bằng `scripts/verify-7f4.ps1` (MySQL cô lập cổng 13368, Tomcat 18086, TLS proxy `https://127.0.0.1:18443`).
 
+### Caddy HTTPS và HTTP 403 trên WebSocket
+
+Dashboard và Live Camera dùng chung `DashboardSocket.Handshake.checkOrigin`. Browser gửi Origin của trang, ví dụ `https://dut-online-exam.duckdns.org`, kể cả khi Caddy chuyển tiếp vào Tomcat qua HTTP loopback. Allowlist so khớp nguyên chuỗi Origin gồm scheme, host và cổng nếu cổng khác mặc định. Với HTTPS cổng 443 dùng `https://dut-online-exam.duckdns.org`, không ghi thêm `:443`, dấu `/`, path hay `wss://`. Thiếu biến môi trường, giá trị sai hoặc chỉ có Origin local khiến Tomcat trả 403 trước khi gọi `modifyHandshake` và `@OnOpen`. Phiên và RBAC được kiểm tra sau HTTP 101 qua quyền truy cập của từng endpoint. Dashboard đóng phiên không hợp lệ bằng close code 1008. Live Camera đóng với lý do `UNAUTHORIZED` đối với tài khoản không đủ quyền.
+
+Trên EC2, đặt đúng một dòng trong `/etc/online-exam/production.env`:
+
+```ini
+ONLINE_EXAM_WS_ORIGINS=https://dut-online-exam.duckdns.org
+```
+
+Kiểm tra service Tomcat đang đọc file bằng `sudo systemctl show tomcat10 -p EnvironmentFiles --no-pager`. Nếu file chưa được khai báo, dùng `sudo systemctl edit tomcat10` và thêm:
+
+```ini
+[Service]
+EnvironmentFile=/etc/online-exam/production.env
+```
+
+Sau khi chọn thời điểm restart phù hợp, chạy `sudo systemctl daemon-reload` nếu vừa đổi drop-in, rồi `sudo systemctl restart tomcat10`. Xác minh **tiến trình thực** đã nạp đúng biến mà không in các biến khác:
+
+```bash
+pid=$(systemctl show tomcat10 -p MainPID --value)
+test "$pid" -gt 0 &&
+  sudo grep -zFxq 'ONLINE_EXAM_WS_ORIGINS=https://dut-online-exam.duckdns.org' "/proc/$pid/environ" &&
+  printf '%s\n' 'Tomcat WebSocket origin loaded'
+```
+
+Với Caddy, site HTTPS có thể dùng `reverse_proxy 127.0.0.1:8080`. Giữ `Host` và `Origin` mà trình duyệt gửi. Caddy tự nâng cấp WebSocket và đặt `X-Forwarded-Proto` cho backend HTTP. Giữ connector Tomcat trên loopback và RemoteIpValve chỉ tin proxy loopback. Allowlist ứng dụng không suy ra Origin từ `Host` hoặc `X-Forwarded-*`. [Caddy reverse_proxy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) · [Tomcat RemoteIpValve](https://tomcat.apache.org/tomcat-10.1-doc/api/org/apache/catalina/valves/RemoteIpValve.html)
+
+Sau restart, đăng nhập lại bằng trình duyệt. DevTools Network → WS phải thấy 101 cho Dashboard, Live Camera STUDENT khi bật camera, và Live Camera TEACHER khi chọn xem. Kiểm tra Dashboard nhận sự kiện, video giải mã và dừng được. Nếu cả ba trả 101, các socket đã qua xác thực nhưng WebRTC báo ICE failed, điều tra kết nối NAT/STUN/TURN riêng. Không chia sẻ HAR, cookie hoặc query `view` của Live Camera khi gửi log.
+
+**Kiểm chứng ngày 02/12/2026:** cùng WAR, Caddy 2.10.2 kết thúc TLS tại `https://127.0.0.1:18445` và chuyển HTTP đến Tomcat 10.1.61 có RemoteIpValve giới hạn loopback. Khi chỉ có Origin HTTP trong allowlist, cả ba endpoint trả 403. Sau khi thêm đúng Origin HTTPS vào môi trường của Tomcat, Edge đăng nhập qua Caddy và nhận 101 cho cả ba endpoint. Origin sai, sai cổng, thiếu hoặc `null` vẫn trả 403 dù chèn forwarded headers. Sinh viên dùng vai trò giảng viên và giảng viên mở sai đề bị chặn khi kiểm tra phiên/quyền. Dashboard nhận thay đổi sau khi subscribe. Hai lần xem video giải mã ở 320×240, dừng xem giữ camera nguồn, xem lại thành công và nộp bài đóng phiên xem. Kiểm thử trực tiếp HTTP local cũng nhận 101 và PONG. Log `target/caddy-wss-verify.log`. Chưa đọc biến môi trường của JVM trên EC2 hoặc kiểm thử lại production sau đổi cấu hình.
+
 ## 7D.3 · Webcam trong REST snapshot
 
 Participants trả webcamState, webcamReportedAt, faceEventCount và latestFaceAt. Thời điểm hiển thị dùng server_received_at UTC. Số tín hiệu AI chỉ đếm NO_FACE/MULTIPLE_FACES của lượt tương ứng. Lịch sử events cung cấp từng mã, thời điểm, nguồn và trạng thái review. CAMERA_READY là lần báo sẵn sàng gần nhất; OFF biểu thị đề tắt webcam, NOT_STARTED là chưa bật, UNKNOWN là thiếu thông tin hoặc lượt không còn kết nối. CAMERA_INTERRUPTED và AI_UNAVAILABLE phân biệt gián đoạn camera với lỗi nhận diện.

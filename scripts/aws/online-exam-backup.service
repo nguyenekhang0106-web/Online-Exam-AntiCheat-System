@@ -1,0 +1,13 @@
+[Unit]
+Description=Verified Online Exam Production backup
+Wants=network-online.target
+After=network-online.target mysql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/online-exam/scheduled-backup.sh
+TimeoutStartSec=20min
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes

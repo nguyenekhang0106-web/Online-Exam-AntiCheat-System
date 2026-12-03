@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily Online Exam backup at 03:00 Vietnam time
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 Asia/Ho_Chi_Minh
+Persistent=true
+
+[Install]
+WantedBy=timers.target

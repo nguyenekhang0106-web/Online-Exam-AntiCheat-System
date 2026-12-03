@@ -1,0 +1,20 @@
+# Import inside the existing reverse_proxy block. This only localizes an
+# upstream response. The MySQL trigger is the enforcement point.
+@onlineExamUnavailable status 503
+handle_response @onlineExamUnavailable {
+    @onlineExamAttemptPost {
+        method POST
+        path /online-exam/student/attempts
+    }
+    route {
+        route @onlineExamAttemptPost {
+            header {
+                Content-Type "text/plain; charset=utf-8"
+                Cache-Control "no-store"
+                Content-Security-Policy "frame-ancestors 'self'"
+            }
+            respond "Tạm thời chưa thể xử lý yêu cầu thi. Nếu hệ thống đang bảo trì, vui lòng thử lại sau. Nếu đang làm bài, hãy quay lại lượt thi." 503
+        }
+        copy_response
+    }
+}

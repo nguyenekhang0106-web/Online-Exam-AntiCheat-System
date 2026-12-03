@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh DUT Online Exam DuckDNS every five minutes
+
+[Timer]
+OnBootSec=30s
+OnCalendar=*:0/5
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

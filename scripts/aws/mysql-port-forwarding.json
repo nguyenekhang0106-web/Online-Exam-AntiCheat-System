@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Forward to the loopback MySQL listener on the Online Exam EC2 instance.",
+  "sessionType": "Port",
+  "parameters": {
+    "localPortNumber": {
+      "type": "String",
+      "default": "13306",
+      "allowedPattern": "^[0-9]{4,5}$"
+    }
+  },
+  "properties": {
+    "portNumber": "3306",
+    "localPortNumber": "{{ localPortNumber }}",
+    "type": "LocalPortForwarding"
+  }
+}
