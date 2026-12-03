@@ -51,7 +51,13 @@ new_id() {
 preflight() { printf 'fixture preflight\n'; }
 disk_ok() { return 0; }
 topology_ok() { return 0; }
-schema_ok() { return 0; }
+schema_ok() {
+    schema=V15
+    if [[ -e $catalina/schema-v16 ]]; then schema=V16; fi
+}
+war_requires_v16() {
+    [[ -e $catalina/migration && $(sha "$1") == "$new" ]]
+}
 gate_available() { [[ ! -e $catalina/no-gate ]]; }
 gate_call() {
     case "$1" in
@@ -238,3 +244,46 @@ switch_case "$old"
 [[ $(sha "$war") == "$old" && ! -e $catalina/gate-held ]]
 [[ $(grep -c 'success$' "$backups/history.tsv") == 2 ]]
 echo 'PASS verified backup, successful swap and explicit WAR-only rollback'
+
+runuser() { shift 3; "$@"; }
+timeout() {
+    if [[ $2 != mysql ]]; then command timeout "$@"; return; fi
+    cat >/dev/null
+    [[ -e $catalina/gate-held && ! -e $catalina/service && ! -e $catalina/ddl-fails ]] || return 1
+    [[ $(find "$backups" -name VERIFIED.sha256 -print -quit) ]]
+    touch "$catalina/schema-v16"
+}
+v16_fixture() {
+    setup "$1"
+    printf 'fixture DDL\n' >"$catalina/migration"
+    mkdir -- "$catalina/stage"
+    candidate=$catalina/stage/release.war
+    cp -- "$incoming" "$candidate"
+    cp -- "$catalina/migration" "$catalina/stage/migration.sql"
+    stage_user=fixture
+}
+v16_switch() (
+    set -e
+    action=deploy-v16
+    begin_operation
+    switch_release "$candidate" "$new" "$catalina/stage/migration.sql" "$(sha "$catalina/migration")" "$old"
+)
+v16_fixture migrate-old-warsafe
+touch "$catalina/health-fail"
+expect_failure v16_switch
+[[ -f $catalina/schema-v16 && ! -e $catalina/gate-held && $(sha "$war") == "$old" ]]
+grep -q 'auto-rollback$' "$backups/history.tsv"
+echo 'PASS backup predates V16 DDL, failed V16 readiness restores only V15 WAR and preserves additive schema'
+
+v16_fixture migrate-ddl-failure
+touch "$catalina/ddl-fails"
+expect_failure v16_switch
+[[ -f $catalina/gate-held && ! -e $catalina/service && $(sha "$war") == "$old" ]]
+grep -q 'recovery-required$' "$backups/history.tsv"
+echo 'PASS migration failure preserves old WAR and keeps the gate closed for inspection'
+
+v16_fixture migrate-success
+v16_switch
+[[ -f $catalina/schema-v16 && ! -e $catalina/gate-held && $(sha "$war") == "$new" ]]
+grep -q 'success$' "$backups/history.tsv"
+echo 'PASS V16 gate, verified backup, migration, readiness and release'

@@ -293,7 +293,18 @@ Bật **Require SSL** trong tab SSL của Workbench. Cổng 3306 trên EC2 giữ
 
 Backup ở `/var/backups/online-exam/<id>/`, thư mục 0700 và file 0600. Bản sao gồm WAR, `production.env`, Caddyfile, `server.xml` và dump gzip schema ứng dụng. Dump dùng một transaction cho các bảng InnoDB và được kiểm gzip, dấu kết thúc và SHA-256. Tránh thao tác DDL trong lúc dump. Chỉ thư mục có manifest `VERIFIED.sha256` được dùng để rollback. Evidence và schema vận hành nằm ngoài phạm vi dump. Khi phục hồi DB sang instance mới, chuẩn bị schema vận hành bằng SQL bootstrap trước khi cấp quyền mở truy cập. Gate owner của instance cũ nằm trong lịch sử vận hành. [Tham chiếu MySQL mysqldump](https://dev.mysql.com/doc/refman/8.0/en/mysqldump.html)
 
-Nếu readiness của WAR mới thất bại, giữ gate, kiểm tra lại lượt thi và thử phục hồi WAR từ backup trước thao tác. Rollback được ghi là `auto-rollback` khi WAR cũ đã qua cùng readiness. Exit khác 0 cho biết lần triển khai yêu cầu không thành công. Rollback do người dùng yêu cầu cũng chụp backup hiện tại trước khi đổi WAR. Cả hai đường dùng schema tương thích đã kiểm, và dữ liệu/config vẫn tại chỗ. Công cụ không áp dụng migration hoặc restore DB.
+Nếu readiness của WAR mới thất bại, giữ gate, kiểm tra lại lượt thi và thử phục hồi WAR từ backup trước thao tác. Rollback được ghi là `auto-rollback` khi WAR cũ đã qua cùng readiness. Exit khác 0 cho biết lần triển khai yêu cầu không thành công. Rollback do người dùng yêu cầu cũng chụp backup hiện tại trước khi đổi WAR. Cả hai đường dùng schema tương thích đã kiểm, và dữ liệu/config vẫn tại chỗ. Chế độ deploy thông thường giữ nguyên schema.
+
+### Nâng cấp V15 lên V16
+
+Dùng WAR V16 đã nghiệm thu, SHA-256 của WAR đó và SHA-256 V15 đang chạy đã xác minh. Chế độ mặc định chỉ đọc. Sau khi đủ điều kiện và được phép áp dụng migration, thêm `-Apply -ConfirmProduction MIGRATE-V16` vào cùng lệnh.
+
+```powershell
+.\scripts\deploy-aws.ps1 -Transport Ssm -AwsProfile online-exam-ops -MigrateV16 `
+    -War '<WAR V16 đã nghiệm thu>' -Sha256 '<SHA-256 V16>' -BaselineSha256 '<SHA-256 V15 đang chạy>'
+```
+
+Công cụ kiểm SHA-256 của SQL V16 đã duyệt, đóng gate, kiểm lại lượt thi và tạo backup đã xác minh dưới cùng deployment lock. MySQL root qua socket áp dụng DDL có timeout. Readiness xác minh schema, WAR và cả các asset phân trang và Audio qua HTTP nội bộ và HTTPS. Nếu DDL thất bại hoặc không xác minh được schema thì giữ gate đóng để kiểm tra. Nếu WAR V16 thất bại, có thể phục hồi riêng WAR V15 khi schema V16 vẫn hợp lệ và chưa có chính sách V16 đang được áp dụng trên đề đã công bố. Dùng `status-aws.ps1` và quy trình recovery bên dưới khi cần. Giữ lại bảng `attempt_audio_plays` cùng dữ liệu của nó khi rollback ứng dụng.
 
 Nếu có `recovery-required` hoặc `gate-release-failed`, xem run ID, `status-aws.ps1` và lịch sử tại `/var/backups/online-exam/history.tsv`. Sau khi lấy lock, mỗi run ghi log riêng quyền 0600 tại `/var/backups/online-exam/run-<id>.log`. Việc khôi phục và ghi lịch sử tiếp tục khi bên đọc SSH đóng luồng output. SIGHUP/TERM sử dụng cùng logic phục hồi. Nếu SSH gián đoạn hoặc bị kill cưỡng bức, kiểm tra lịch sử và gate trước khi chạy lại. Staging có tên `/tmp/online-exam-upload-<uuid>/` và swap workspace có tên `.online-exam-swap.*`. Chỉ dọn đường dẫn đúng run đã kết thúc. Backup được giữ lại.
 

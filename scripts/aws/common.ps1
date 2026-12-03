@@ -74,7 +74,7 @@ function Get-AwsWar {
         if ($LASTEXITCODE -ne 0 -or "$version" -notmatch 'javac (\d+)' -or [int]$Matches[1] -lt 21) { throw 'Build requires JDK 21+.' }
         $migrations = Get-ChildItem (Join-Path $AwsRepository 'database/migrations') -Filter 'V*__*.sql'
         $latest = $migrations | ForEach-Object { if ($_.Name -match '^V(\d+)__') {[int]$Matches[1]} } | Measure-Object -Maximum
-        if ($latest.Maximum -ne 15) { throw 'Source migration baseline differs from the V15 contract.' }
+        if ($latest.Maximum -notin @(15,16)) { throw 'Source migration baseline differs from the V15/V16 contract.' }
         $buildDirectory = "target/aws-build/$([guid]::NewGuid().ToString('N'))"
         $maven = if ($MavenPath) { (Get-Item -LiteralPath $MavenPath).FullName } else { Join-Path $AwsRepository 'mvnw.cmd' }
         Push-Location $AwsRepository

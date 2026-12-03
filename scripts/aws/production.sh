@@ -34,7 +34,7 @@ new_id() {
 }
 
 schema_ok() {
-    local match
+    local match has_audio
     match=$(sql "
         SELECT COUNT(*)=3 AND
           (SELECT COUNT(*)=1 FROM information_schema.columns
@@ -47,7 +47,79 @@ schema_ok() {
         WHERE table_schema=DATABASE() AND table_name='exam_attempts' AND is_nullable='YES' AND
           ((column_name IN ('client_owner_hash','client_owner_ref') AND column_type='char(64)' AND collation_name='ascii_bin')
             OR (column_name='client_lease_until' AND column_type='datetime(3)'))") || return 1
+    [[ $match == 1 ]] || return 1
+    has_audio=$(sql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='attempt_audio_plays'") || return 1
+    schema=V15
+    if [[ $has_audio != 0 ]]; then
+        verify_audio_schema || return 1
+        schema=V16
+    fi
+}
+
+verify_audio_schema() {
+    local match
+    match=$(sql "
+        SELECT
+         (SELECT COUNT(*)=1 FROM information_schema.tables WHERE table_schema=DATABASE()
+          AND table_name='attempt_audio_plays' AND engine='InnoDB') AND
+         (SELECT COUNT(*)=11 FROM information_schema.columns WHERE table_schema=DATABASE()
+          AND table_name='attempt_audio_plays' AND
+           ((column_name='id' AND column_type='bigint' AND is_nullable='NO' AND extra='auto_increment')
+            OR (column_name='attempt_id' AND column_type='bigint' AND is_nullable='NO')
+            OR (column_name='audio_key' AND column_type='binary(32)' AND is_nullable='NO')
+            OR (column_name IN ('request_id','play_token','recovery_id') AND column_type='char(36)'
+                AND collation_name='ascii_bin' AND is_nullable=IF(column_name='recovery_id','YES','NO'))
+            OR (column_name='session_ref' AND column_type='varchar(128)' AND collation_name='ascii_bin' AND is_nullable='NO')
+            OR (column_name IN ('opened_at','touched_at','finished_at') AND column_type='datetime(3)'
+                AND is_nullable=IF(column_name='finished_at','YES','NO'))
+            OR (column_name='progress_ms' AND column_type='int' AND is_nullable='NO' AND column_default='0'))) AND
+         (SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index)='id'
+          FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='attempt_audio_plays'
+          AND index_name='PRIMARY') AND
+         (SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index)='attempt_id,audio_key,request_id'
+          FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='attempt_audio_plays'
+          AND index_name='uq_attempt_audio_request' AND non_unique=0) AND
+         (SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index)='attempt_id,audio_key,id'
+          FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='attempt_audio_plays'
+          AND index_name='ix_attempt_audio_latest') AND
+         (SELECT COUNT(*)=1 FROM information_schema.key_column_usage WHERE table_schema=DATABASE()
+          AND table_name='attempt_audio_plays' AND constraint_name='fk_attempt_audio_attempt'
+          AND column_name='attempt_id' AND referenced_table_schema=DATABASE()
+          AND referenced_table_name='exam_attempts' AND referenced_column_name='id') AND
+         (SELECT COUNT(*)=1 FROM information_schema.referential_constraints WHERE constraint_schema=DATABASE()
+          AND table_name='attempt_audio_plays' AND constraint_name='fk_attempt_audio_attempt' AND delete_rule='CASCADE') AND
+         (SELECT COUNT(*)=1 FROM information_schema.table_constraints WHERE constraint_schema=DATABASE()
+          AND table_name='attempt_audio_plays' AND constraint_name='ck_attempt_audio_progress' AND enforced='YES')") || return 1
     [[ $match == 1 ]]
+}
+
+war_requires_v16() {
+    python3 - "$1" <<'PY'
+import sys
+from zipfile import BadZipFile, ZipFile
+try:
+    with ZipFile(sys.argv[1]) as war:
+        sys.exit(0 if "WEB-INF/classes/vn/edu/onlineexam/dao/AttemptAudioDao.class" in war.namelist() else 1)
+except (OSError, BadZipFile):
+    sys.exit(2)
+PY
+}
+
+release_schema_compatible() {
+    local requirement
+    war_requires_v16 "$1" && requirement=0 || requirement=$?
+    case $requirement in
+        0) [[ $schema == V16 ]]; return ;;
+        1) ;;
+        *) return 1 ;;
+    esac
+    [[ $schema == V15 ]] || [[ $(sql "
+        SELECT COUNT(*) FROM exams WHERE status='PUBLISHED' AND
+        (COALESCE(JSON_VALUE(policy_snapshot_json,'$.experience.page_size' RETURNING UNSIGNED),0)>0
+        OR COALESCE(JSON_VALUE(policy_snapshot_json,'$.experience.listen_limit' RETURNING UNSIGNED),0)>0
+        OR COALESCE(JSON_VALUE(policy_snapshot_json,'$.experience.pause_allowed' RETURNING UNSIGNED),1)=0
+        OR COALESCE(JSON_VALUE(policy_snapshot_json,'$.experience.seek_allowed' RETURNING UNSIGNED),1)=0
+        OR COALESCE(JSON_VALUE(policy_snapshot_json,'$.experience.speed_allowed' RETURNING UNSIGNED),1)=0)") == 0 ]]
 }
 
 read_attempts() {
@@ -133,7 +205,7 @@ preflight() {
     systemctl is-active --quiet "$tomcat" && systemctl is-active --quiet caddy || fail 'Tomcat and Caddy must be active.'
     [[ -f $war && ! -L $war && -s $war && -r $env_file && -r $server_xml && -r $caddy_file ]] ||
         fail 'Expected WAR or Production config is missing.'
-    schema_ok || fail 'Could not verify the V15 schema footprint over the local MySQL socket.'
+    schema_ok || fail 'Could not verify the V15/V16 schema footprint over the local MySQL socket.'
     current_sha=$(sha "$war")
     printf 'schema_footprint=%s deployed_war_sha256=%s\n' "$schema" "$current_sha"
     read_attempts
@@ -203,9 +275,14 @@ validate_backup() {
     valid_id "$1" || fail 'Invalid backup ID.'
     rollback_path=$backups/$1
     [[ -d $rollback_path && ! -L $rollback_path && $(stat -c '%u:%a' "$rollback_path") == 0:700 &&
-       -f $rollback_path/VERIFIED.sha256 && $(cat "$rollback_path/schema") == "$schema" ]] ||
-        fail 'Backup has no verified V15 manifest.'
+       -f $rollback_path/VERIFIED.sha256 && -f $rollback_path/schema ]] ||
+        fail 'Backup has no verified manifest.'
     (cd "$rollback_path" && sha256sum -c --status VERIFIED.sha256) || fail 'Backup verification failed.'
+    case $(cat "$rollback_path/schema") in
+        V15|V16) ;;
+        *) fail 'Backup is outside the supported V15/V16 schema range.' ;;
+    esac
+    schema_ok && release_schema_compatible "$rollback_path/online-exam.war" || fail 'Backup WAR is incompatible with the current schema or published policies.'
 }
 
 check_release() {
@@ -244,7 +321,10 @@ try:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), Direct(),
                                          urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     with zipfile.ZipFile(archive) as release:
-        for name in ("assets/css/app.css", "assets/js/webcam.js"):
+        assets = ["assets/css/app.css", "assets/js/webcam.js"]
+        if "WEB-INF/classes/vn/edu/onlineexam/dao/AttemptAudioDao.class" in release.namelist():
+            assets += ["assets/js/attempt-audio.js", "assets/js/attempt-navigator.js", "assets/js/exam-experience.js"]
+        for name in assets:
             expected = hashlib.sha256(release.read(name)).digest()
             for origin in (local, public):
                 assert hashlib.sha256(expect(opener, f"{origin}/{name}?deploy={expected.hex()[:16]}", 200)).digest() == expected
@@ -305,9 +385,11 @@ finish_operation() {
         result=recovery-required
         if schema_ok && gate_call held "$run" && (assert_idle) &&
             [[ $(sha "$backup_path/online-exam.war") == "$original_sha" ]] &&
+            release_schema_compatible "$backup_path/online-exam.war" &&
             systemctl stop "$tomcat" >/dev/null 2>&1 &&
             replace_war "$backup_path/online-exam.war" "$original_sha" failed-expanded &&
-            systemctl start "$tomcat" >/dev/null 2>&1 && ready_release "$original_sha" "$previous_invocation"; then
+            systemctl start "$tomcat" >/dev/null 2>&1 && ready_release "$original_sha" "$previous_invocation" &&
+            release_schema_compatible "$war"; then
             result=auto-rollback
         else
             printf 'RECOVERY REQUIRED. Admission remains closed. Recovery backup %s\n' "$run" >&2
@@ -325,7 +407,7 @@ finish_operation() {
         rm -rf -- "$scratch" || rc=1
     fi
     if [[ -n ${stage_user:-} ]]; then
-        runuser -u "$stage_user" -- rm -f -- "$candidate" &&
+        runuser -u "$stage_user" -- rm -f -- "$candidate" "${candidate%/*}/migration.sql" &&
             runuser -u "$stage_user" -- rmdir -- "${candidate%/*}" ||
             printf 'Staging cleanup needs checking for %s\n' "$run" >&2
     fi
@@ -358,7 +440,7 @@ begin_operation() {
 }
 
 switch_release() {
-    local candidate=$1
+    local candidate=$1 migration=${3:-} migration_sha=${4:-} baseline_sha=${5:-}
     requested_sha=$2
     preflight "$(stat -c '%s' "$candidate")"
     switch_precheck
@@ -372,6 +454,15 @@ switch_release() {
     [[ $(sha "$scratch/verified.war") == "$requested_sha" ]] || fail 'Remote staged SHA-256 mismatch.'
     python3 -m zipfile -t "$scratch/verified.war" >/dev/null 2>&1 || fail 'Staged WAR ZIP verification failed.'
     original_sha=$(sha "$war")
+    if [[ -n $migration ]]; then
+        [[ $schema == V15 && $original_sha == "$baseline_sha" ]] ||
+            fail 'Migration requires the verified current V15 WAR and V15 schema.'
+        war_requires_v16 "$scratch/verified.war" || fail 'Migration requires a V16 WAR.'
+        runuser -u "$stage_user" -- cat -- "$migration" >"$scratch/migration.sql"
+        [[ $(sha "$scratch/migration.sql") == "$migration_sha" ]] || fail 'Migration SHA-256 mismatch.'
+    else
+        release_schema_compatible "$scratch/verified.war" || fail 'WAR is incompatible with the current schema or published policies.'
+    fi
     previous_invocation=$(systemctl show "$tomcat" -p InvocationID --value)
     gate_requested=1
     gate_call acquire "$run" && gate_call held "$run" || fail 'Admission gate did not confirm closure and drain.'
@@ -382,6 +473,19 @@ switch_release() {
     schema_ok || fail 'Schema changed after backup.'
     gate_call held "$run" || fail 'Admission gate was lost.'
     assert_idle
+    if [[ -n $migration ]]; then
+        [[ $schema == V15 ]] || fail 'Schema changed before migration.'
+        outcome=recovery-required
+        timeout 35 mysql "${mysql_options[@]}" --init-command='SET SESSION lock_wait_timeout=15' "$db" <"$scratch/migration.sql" ||
+            fail 'V16 DDL did not complete. Verify schema before recovering admission.'
+        schema_ok && [[ $schema == V16 ]] || fail 'Applied schema failed the V16 fingerprint.'
+        release_schema_compatible "$war" || fail 'The V15 baseline cannot safely serve the current published policies.'
+        printf 'migration=V16 verified=true\n'
+        outcome=failed
+        gate_call held "$run" || fail 'Admission gate was lost after migration.'
+        assert_idle
+    fi
+    release_schema_compatible "$scratch/verified.war" || fail 'Candidate failed the post-backup schema check.'
     restore=1
     systemctl stop "$tomcat" >/dev/null 2>&1 || fail 'Tomcat stop failed.'
     replace_war "$scratch/verified.war" "$requested_sha" previous-expanded || fail 'WAR swap failed.'
@@ -416,7 +520,7 @@ recover_gate() {
         systemctl start "$tomcat" >/dev/null 2>&1 || fail 'Recovery Tomcat start failed.'
         ready_release "$expected" "$invocation" || fail 'Recovery WAR failed readiness. Gate remains closed.'
     else
-        systemctl is-active --quiet "$tomcat" && topology_ok && check_release "$expected" ||
+        systemctl is-active --quiet "$tomcat" && topology_ok && release_schema_compatible "$war" && check_release "$expected" ||
             fail 'Current WAR failed readiness. Gate remains closed.'
     fi
     gate_call release "$owner" || fail 'Gate release could not be verified.'
@@ -474,14 +578,29 @@ main() {
             preflight "$1"
             switch_precheck
             printf 'preflight=%s ready=true\n' "$action" ;;
-        deploy)
-            [[ $# == 3 && $1 =~ ^[a-f0-9]{32}$ && $2 =~ ^[a-f0-9]{64}$ ]] && number "$3" || fail 'Invalid staged artifact.'
+        deploy-v16-plan|deploy-v16-check)
+            [[ $# == 2 && $2 =~ ^[a-f0-9]{64}$ ]] && number "$1" || fail 'Invalid artifact size or baseline SHA-256.'
+            preflight "$1"
+            switch_precheck
+            [[ $schema == V15 && $(sha "$war") == "$2" ]] || fail 'Current deployment does not match the verified V15 baseline.'
+            printf 'preflight=%s ready=true baseline_sha256=%s\n' "$action" "$2" ;;
+        deploy|deploy-v16)
+            local migration= migration_sha= baseline_sha=
+            if [[ $action == deploy-v16 ]]; then
+                [[ $# == 5 && $4 =~ ^[a-f0-9]{64}$ && $5 =~ ^[a-f0-9]{64}$ ]] || fail 'Invalid migration or baseline SHA-256.'
+                migration=/tmp/online-exam-upload-$1/migration.sql
+                migration_sha=$4 baseline_sha=$5
+            elif [[ $# != 3 ]]; then
+                fail 'Invalid staged artifact.'
+            fi
+            [[ $1 =~ ^[a-f0-9]{32}$ && $2 =~ ^[a-f0-9]{64}$ ]] && number "$3" || fail 'Invalid staged artifact.'
             candidate=/tmp/online-exam-upload-$1/release.war
             [[ -f $candidate && ! -L $candidate && $(stat -c '%s' "$candidate") == "$3" ]] || fail 'Staged WAR is missing or incomplete.'
+            [[ -z $migration || ( -f $migration && ! -L $migration && -s $migration ) ]] || fail 'Staged migration is missing.'
             stage_user=${SUDO_USER:-}
             [[ $stage_user =~ ^[a-z][a-z0-9_-]*$ && $stage_user != root ]] || fail 'WAR upload requires an unprivileged SSH user.'
             begin_operation
-            switch_release "$candidate" "$2" ;;
+            switch_release "$candidate" "$2" "$migration" "$migration_sha" "$baseline_sha" ;;
         rollback-plan|rollback)
             [[ $# == 1 ]] || fail 'Specify a backup ID.'
             if [[ $action == rollback ]]; then begin_operation; fi
