@@ -1,6 +1,8 @@
 "use strict";
 (() => {
     const toggle = document.querySelector("[data-nav-toggle]");
+    const collapse = document.querySelector("[data-sidebar-toggle]");
+    const account = document.querySelector("[data-account-menu]");
     const backdrop = document.querySelector("[data-nav-backdrop]");
     const setOpen = open => {
         document.body.classList.toggle("nav-open", open);
@@ -12,8 +14,42 @@
     if (backdrop) {
         backdrop.addEventListener("click", () => setOpen(false));
     }
+    if (collapse) {
+        const root = document.documentElement;
+        const key = "dut-online-exam.sidebar";
+        const sync = condensed => {
+            root.toggleAttribute("data-sidebar-condensed", condensed);
+            collapse.setAttribute("aria-pressed", String(condensed));
+            const label = condensed ? "Mở rộng điều hướng" : "Thu gọn điều hướng";
+            collapse.setAttribute("aria-label", label);
+            collapse.title = label;
+        };
+        sync(root.hasAttribute("data-sidebar-condensed"));
+        collapse.addEventListener("click", () => {
+            const condensed = !root.hasAttribute("data-sidebar-condensed");
+            sync(condensed);
+            try { localStorage.setItem(key, condensed ? "1" : "0"); } catch {}
+        });
+        for (const link of document.querySelectorAll(".sidebar-nav a")) {
+            link.title = link.textContent.trim();
+            if (link.classList.contains("is-active")) link.setAttribute("aria-current", "page");
+        }
+    }
+    if (account) {
+        document.addEventListener("click", event => {
+            if (!account.contains(event.target)) account.open = false;
+        });
+    }
     document.addEventListener("keydown", e => {
-        if (e.key === "Escape") setOpen(false);
+        if (e.key !== "Escape") return;
+        if (document.body.classList.contains("nav-open")) {
+            setOpen(false);
+            toggle?.focus();
+        }
+        if (account?.open) {
+            account.open = false;
+            account.querySelector("summary").focus();
+        }
     });
 })();
 

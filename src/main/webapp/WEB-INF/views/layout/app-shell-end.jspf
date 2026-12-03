@@ -3,4 +3,4 @@
   </div>
 </div>
 <div class="sidebar-backdrop" data-nav-backdrop></div>
-<script src="<%=request.getContextPath()%>/assets/js/ui.js" defer></script>
+<script src="<%=vn.edu.onlineexam.util.ExamAssets.examAsset(application,"js/ui.js")%>" defer></script>

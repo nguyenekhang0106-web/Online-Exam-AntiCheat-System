@@ -1,0 +1,13 @@
+<%@ page pageEncoding="UTF-8" %>
+<details class="theme-picker" data-theme-picker>
+  <summary class="chrome-button" aria-label="Giao diện" title="Giao diện">
+    <svg class="theme-current theme-current-light" aria-hidden="true"><use href="${pageContext.request.contextPath}/assets/img/ui-icons.svg#sun"/></svg>
+    <svg class="theme-current theme-current-dark" aria-hidden="true"><use href="${pageContext.request.contextPath}/assets/img/ui-icons.svg#moon"/></svg>
+    <svg class="theme-current theme-current-system" aria-hidden="true"><use href="${pageContext.request.contextPath}/assets/img/ui-icons.svg#device"/></svg>
+  </summary>
+  <div class="chrome-popover" role="group" aria-label="Chọn giao diện">
+    <button type="button" data-theme-value="light"><svg aria-hidden="true"><use href="${pageContext.request.contextPath}/assets/img/ui-icons.svg#sun"/></svg>Sáng</button>
+    <button type="button" data-theme-value="dark"><svg aria-hidden="true"><use href="${pageContext.request.contextPath}/assets/img/ui-icons.svg#moon"/></svg>Tối</button>
+    <button type="button" data-theme-value="system"><svg aria-hidden="true"><use href="${pageContext.request.contextPath}/assets/img/ui-icons.svg#device"/></svg>Theo hệ thống</button>
+  </div>
+</details>

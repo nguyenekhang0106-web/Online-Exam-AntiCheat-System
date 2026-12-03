@@ -24,17 +24,24 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title><%=title%> | DUT Online Exam</title>
   <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
-  <link rel="stylesheet" href="<%=ctx%>/assets/css/app.css?v=otp-diagnostics-1">
+  <%@ include file="layout/theme-head.jspf" %>
   <script defer src="<%=ctx%>/assets/js/password-visibility.js"></script>
   <script defer src="<%=ctx%>/assets/js/account-lifecycle.js?v=otp-diagnostics-1"></script>
 </head>
 <body>
 <div class="public-shell">
   <header class="public-nav">
-    <a class="btn btn-sm" href="<%=ctx%>/home">DUT Online Exam</a>
-    <a class="btn btn-sm" href="<%=ctx%>/login">Đăng nhập</a>
+    <a class="sidebar-brand public-brand" href="<%=ctx%>/home">
+      <img class="brand-mark brand-mark-dut" src="<%=ctx%>/assets/img/dut-logo.jpg" alt="" width="44" height="44">
+      <span class="brand-name">DUT Online Exam</span>
+    </a>
+    <div class="public-nav-actions">
+      <%@ include file="layout/theme-picker.jspf" %>
+      <a class="btn btn-sm" href="<%=ctx%>/login">Đăng nhập</a>
+    </div>
   </header>
-  <main class="public-main">
+  <main class="public-main auth-layout">
+    <%@ include file="layout/auth-academic.jspf" %>
     <div class="auth-card">
       <header class="auth-header"><h1><%=title%></h1></header>
       <% if (request.getAttribute("formError") != null) { %>

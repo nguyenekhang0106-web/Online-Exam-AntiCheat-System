@@ -1,0 +1,9 @@
+<%@ page pageEncoding="UTF-8" %>
+<aside class="auth-academic academic-hero" aria-label="Cổng thi DUT Online Exam">
+  <div>
+    <p class="hero-kicker">TRƯỜNG ĐẠI HỌC BÁCH KHOA</p>
+    <p class="auth-academic-title">DUT Online Exam</p>
+    <p>Cổng thi và đánh giá trực tuyến</p>
+  </div>
+  <img src="<%=vn.edu.onlineexam.util.ExamAssets.examAsset(application,"img/academic-art.svg")%>" alt="" width="460" height="282">
+</aside>

@@ -5,127 +5,89 @@
   boolean isAdmin = "ADMIN".equals(role);
   boolean isTeacher = "TEACHER".equals(role);
   boolean isStudent = "STUDENT".equals(role);
+  boolean registrationsEnabled = Boolean.TRUE.equals(application.getAttribute("accountLifecycleEnabled"));
 %>
 <!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Tài khoản | DUT Online Exam</title>
+  <title>Bảng điều khiển | DUT Online Exam</title>
   <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
-  <link rel="stylesheet" href="../assets/css/app.css">
+  <%@ include file="layout/theme-head.jspf" %>
 </head>
 <body>
 <%@ include file="layout/app-shell-start.jspf" %>
-
-<div class="page-header">
-  <div class="page-header-info">
-    <h1>Bảng điều khiển</h1>
-    <p class="page-subtitle">Xin chào, <strong><%=vn.edu.onlineexam.util.Html.escape(uiDisplayName)%></strong>! Bạn đang đăng nhập với vai trò <span class="<%=uiBadge(role)%>"><%=uiRoleVi%></span>.</p>
-  </div>
-</div>
-
-<div class="board-columns">
-  <% if (isStudent) { %>
-  <section class="board-col">
-    <div class="board-col-head"><h2 class="board-col-title">Kỳ thi của tôi</h2><span class="badge badge-pink">Sinh viên</span></div>
-    <a class="task-card" href="schedule">
-      <div class="task-card-tags"><span class="badge badge-green">Sẵn sàng</span><span class="badge badge-purple">Lịch thi</span></div>
-      <div class="task-card-title">Lịch thi của tôi</div>
-      <p class="task-card-desc">Xem danh sách bài thi đã được phân công, thời gian mở/đóng cửa sổ và kiểm tra quyền vào thi.</p>
-      <div class="task-card-foot"><span>Mở lịch thi</span><span>→</span></div>
-    </a>
-    <a class="task-card" href="attempts">
-      <div class="task-card-tags"><span class="badge badge-purple">Kết quả</span><span class="badge badge-pink">Lịch sử</span></div>
-      <div class="task-card-title">Lượt thi và kết quả</div>
-      <p class="task-card-desc">Tiếp tục lượt thi đang mở hoặc xem điểm số, phần trăm đạt của các lượt đã nộp.</p>
-      <div class="task-card-foot"><span>Xem lượt thi</span><span>→</span></div>
-    </a>
+<%
+  String dashboardIcons = vn.edu.onlineexam.util.ExamAssets.examAsset(application,"img/ui-icons.svg");
+  String[][] primaryCards = isStudent ? new String[][]{
+    {"schedule","calendar","blue","Lịch thi của tôi","Xem lịch mở, hạn đóng và điều kiện tham gia."},
+    {"attempts","chart","teal","Lượt thi và kết quả","Tiếp tục lượt đang mở hoặc xem điểm đã công bố."}
+  } : isTeacher ? new String[][]{
+    {"exams","calendar","blue","Điều hành kỳ thi","Tạo đề, cấu hình giám sát và xếp lịch thi."},
+    {"proctoring/dashboard","camera","indigo","Giám sát cuộc thi","Theo dõi lượt thi, camera và tín hiệu giám sát."},
+    {"proctoring/events","history","indigo","Lịch sử giám sát","Tra cứu sự kiện và mở lượt cần xem xét."},
+    {"attempts","chart","teal","Lượt thi và kết quả","Xem trạng thái nộp và kết quả của các lượt thi."}
+  } : new String[][]{
+    {"users","person","blue","Quản lý người dùng","Quản lý tài khoản, quyền và trạng thái truy cập."},
+    {"registrations","check","indigo","Yêu cầu đăng ký","Xét duyệt hồ sơ cấp tài khoản sinh viên."},
+    {"exams","calendar","blue","Đề và phân công thi","Tra cứu cấu hình đề và các lịch phân công."},
+    {"attempts","chart","teal","Lượt thi và kết quả","Theo dõi trạng thái nộp bài và kết quả."},
+    {"proctoring/events","history","indigo","Lịch sử giám sát","Tra cứu tín hiệu kỹ thuật và sự kiện giám sát."}
+  };
+  String[][] catalogCards = {
+    {"topics","file","blue","Chủ đề môn học","Tổ chức và phân loại nội dung theo môn."},
+    {"banks","layers","indigo","Ngân hàng câu hỏi","Mở các ngân hàng câu hỏi theo môn học."},
+    {"questions","check","teal","Câu hỏi và đáp án","Tra cứu câu hỏi và các phiên bản nội dung."}
+  };
+  String[][] academicCards = {
+    {"subjects","book","blue","Môn học","Tra cứu danh mục môn học."},
+    {"classes","group","indigo","Lớp hành chính","Xem thông tin lớp và danh sách thành viên."},
+    {"offerings","graduate","teal","Lớp học phần","Tra cứu học phần theo môn và học kỳ."},
+    {"enrollments","person","blue",isStudent ? "Ghi danh của tôi" : "Ghi danh sinh viên","Xem học phần và trạng thái ghi danh."}
+  };
+  String[][][] dashboardSections = {primaryCards, catalogCards, academicCards};
+  String[] dashboardSectionTitles = {
+    isStudent ? "Kỳ thi của tôi" : isAdmin ? "Công việc quản trị" : "Điều hành kỳ thi",
+    "Ngân hàng câu hỏi", "Đào tạo và học vụ"
+  };
+%>
+<div class="education-dashboard">
+  <section class="academic-hero dashboard-hero" aria-labelledby="dashboard-heading">
+    <div>
+      <p class="hero-kicker"><%=uiRoleVi%></p>
+      <h1 id="dashboard-heading">Xin chào, <%=vn.edu.onlineexam.util.Html.escape(uiDisplayName)%></h1>
+      <p><%=isStudent ? "Xem lịch thi, tiếp tục làm bài và theo dõi kết quả." :
+          isTeacher ? "Điều hành kỳ thi và quản lý học liệu trong một không gian." :
+          "Quản lý người dùng, học vụ và hoạt động thi."%></p>
+      <a class="btn hero-action" href="<%=uiCtaHref%>"><%=isStudent ? "Xem lịch thi" : isTeacher ? "Mở danh sách đề" : "Thêm tài khoản"%>
+        <svg class="ui-icon" aria-hidden="true"><use href="<%=dashboardIcons%>#arrow"/></svg>
+      </a>
+    </div>
+    <img src="<%=vn.edu.onlineexam.util.ExamAssets.examAsset(application,"img/academic-art.svg")%>" alt="" width="460" height="282">
   </section>
-  <% } %>
-
-  <% if (isTeacher || isAdmin) { %>
-    <a class="task-card" href="proctoring/events"><span class="task-card-title">Lịch sử giám sát</span></a>
-  <section class="board-col">
-    <div class="board-col-head"><h2 class="board-col-title">Ngân hàng câu hỏi</h2><span class="badge badge-purple">Nội dung</span></div>
-    <a class="task-card" href="topics">
-      <div class="task-card-tags"><span class="badge badge-green">Cấu trúc</span><span class="badge badge-purple">Chủ đề</span></div>
-      <div class="task-card-title">Chủ đề môn học</div>
-      <p class="task-card-desc">Tổ chức cây chủ đề theo từng môn học để phân loại câu hỏi rõ ràng.</p>
-      <div class="task-card-foot"><span>Quản lý chủ đề</span><span>→</span></div>
-    </a>
-    <a class="task-card" href="banks">
-      <div class="task-card-tags"><span class="badge badge-purple">Kho đề</span><span class="badge badge-pink">Phân quyền</span></div>
-      <div class="task-card-title">Ngân hàng câu hỏi</div>
-      <p class="task-card-desc">Tạo và quản lý các bộ ngân hàng câu hỏi riêng tư hoặc chia sẻ theo môn học.</p>
-      <div class="task-card-foot"><span>Mở ngân hàng</span><span>→</span></div>
-    </a>
-    <a class="task-card" href="questions">
-      <div class="task-card-tags"><span class="badge badge-green">Phiên bản</span><span class="badge badge-pink">Trắc nghiệm</span></div>
-      <div class="task-card-title">Câu hỏi &amp; Đáp án</div>
-      <p class="task-card-desc">Soạn thảo câu hỏi một/nhiều đáp án, công bố bản chính thức và lưu trữ lịch sử phiên bản.</p>
-      <div class="task-card-foot"><span>Quản lý câu hỏi</span><span>→</span></div>
-    </a>
-  </section>
-
-  <section class="board-col">
-    <div class="board-col-head"><h2 class="board-col-title">Tổ chức thi &amp; Kết quả</h2><span class="badge badge-green">Kỳ thi</span></div>
-    <a class="task-card" href="exams">
-      <div class="task-card-tags"><span class="badge badge-green">Đề thi</span><span class="badge badge-purple">Phân công</span></div>
-      <div class="task-card-title">Đề và phân công thi</div>
-      <p class="task-card-desc">Cấu hình đề cố định/rút ngẫu nhiên, biên soạn câu hỏi, công bố đề và xếp lịch cho lớp hoặc cá nhân.</p>
-      <div class="task-card-foot"><span>Quản lý đề thi</span><span>→</span></div>
-    </a>
-    <a class="task-card" href="attempts">
-      <div class="task-card-tags"><span class="badge badge-purple">Chấm điểm</span><span class="badge badge-pink">Theo dõi</span></div>
-      <div class="task-card-title">Lượt thi và kết quả</div>
-      <p class="task-card-desc">Tra cứu danh sách lượt làm bài, trạng thái nộp và điểm kết quả cuối cùng của thí sinh.</p>
-      <div class="task-card-foot"><span>Xem kết quả</span><span>→</span></div>
-    </a>
-  </section>
-  <% } %>
-
-  <section class="board-col">
-    <div class="board-col-head"><h2 class="board-col-title">Đào tạo &amp; Học vụ</h2><span class="badge badge-green">Học vụ</span></div>
-    <a class="task-card" href="subjects">
-      <div class="task-card-tags"><span class="badge badge-green">Danh mục</span></div>
-      <div class="task-card-title">Môn học</div>
-      <p class="task-card-desc">Tra cứu danh sách môn học <%=isAdmin ? "và tạo/chỉnh sửa/lưu trữ môn học" : "thuộc phạm vi phụ trách hoặc đã đăng ký"%>.</p>
-      <div class="task-card-foot"><span>Mở môn học</span><span>→</span></div>
-    </a>
-    <a class="task-card" href="classes">
-      <div class="task-card-tags"><span class="badge badge-purple">Lớp</span></div>
-      <div class="task-card-title">Lớp hành chính</div>
-      <p class="task-card-desc">Xem thông tin lớp hành chính và danh sách thành viên sinh viên.</p>
-      <div class="task-card-foot"><span>Mở lớp hành chính</span><span>→</span></div>
-    </a>
-    <a class="task-card" href="offerings">
-      <div class="task-card-tags"><span class="badge badge-pink">Học kỳ</span></div>
-      <div class="task-card-title">Lớp học phần</div>
-      <p class="task-card-desc">Theo dõi lớp học phần theo môn, lớp, giảng viên phụ trách và học kỳ.</p>
-      <div class="task-card-foot"><span>Mở lớp học phần</span><span>→</span></div>
-    </a>
-    <a class="task-card" href="enrollments">
-      <div class="task-card-tags"><span class="badge badge-green">Ghi danh</span></div>
-      <div class="task-card-title"><%=isStudent?"Ghi danh của tôi":"Ghi danh sinh viên"%></div>
-      <p class="task-card-desc"><%=isStudent?"Xem các học phần bạn đã ghi danh và trạng thái của từng học phần.":"Xem trạng thái ghi danh, rút lớp hoặc hoàn thành học phần của sinh viên."%></p>
-      <div class="task-card-foot"><span>Mở ghi danh</span><span>→</span></div>
-    </a>
-  </section>
-
-  <% if (isAdmin) { %>
-  <section class="board-col">
-    <div class="board-col-head"><h2 class="board-col-title">Quản trị hệ thống</h2><span class="badge badge-purple">Quản trị</span></div>
-    <a class="task-card" href="users">
-      <div class="task-card-tags"><span class="badge badge-purple">Người dùng</span><span class="badge badge-pink">Phân quyền</span></div>
-      <div class="task-card-title">Quản lý người dùng</div>
-      <p class="task-card-desc">Tạo tài khoản, chỉnh sửa hồ sơ, cấp/thu hồi vai trò và khóa/mở khóa phiên truy cập.</p>
-      <div class="task-card-foot"><span>Mở quản lý người dùng</span><span>→</span></div>
-    </a>
+  <% for (int i = 0; i < dashboardSections.length; i++) {
+      if (isStudent && i == 1) continue;
+  %>
+  <section class="dashboard-section" aria-labelledby="dash-section-<%=i%>">
+    <h2 id="dash-section-<%=i%>"><%=dashboardSectionTitles[i]%></h2>
+    <div class="quick-grid <%=i == 0 ? "quick-grid-primary" : ""%>">
+      <% for (String[] card : dashboardSections[i]) {
+          if (!registrationsEnabled && "registrations".equals(card[0])) continue;
+      %>
+      <a class="quick-card <%=i == 0 ? "quick-card-priority" : ""%>" href="<%=card[0]%>">
+        <span class="icon-tile tone-<%=card[2]%>"><svg class="ui-icon" aria-hidden="true"><use href="<%=dashboardIcons%>#<%=card[1]%>"/></svg></span>
+        <div class="quick-card-copy">
+          <h3><%=card[3]%></h3>
+          <p><%=card[4]%></p>
+        </div>
+        <svg class="ui-icon quick-card-arrow" aria-hidden="true"><use href="<%=dashboardIcons%>#arrow"/></svg>
+      </a>
+      <% } %>
+    </div>
   </section>
   <% } %>
 </div>
-
 <%@ include file="layout/app-shell-end.jspf" %>
 </body>
 </html>

@@ -4,9 +4,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DUT Online Exam | Hệ thống Thi Trắc Nghiệm Trực Tuyến</title>
+  <title>DUT Online Exam | Cổng thi và đánh giá trực tuyến</title>
   <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
-  <link rel="stylesheet" href="${pageContext.request.contextPath}/assets/css/app.css">
+  <%@ include file="layout/theme-head.jspf" %>
 </head>
 <body>
 <div class="public-shell">
@@ -18,40 +18,45 @@
         <span class="brand-sub">Cổng thi trực tuyến</span>
       </span>
     </div>
+    <%@ include file="layout/theme-picker.jspf" %>
   </header>
 
-  <main class="public-main">
-    <div class="hero-card">
-      <h1 class="hero-title">Hệ thống Thi Trắc Nghiệm Trực Tuyến</h1>
-      <p class="hero-lead">Nền tảng tổ chức kiểm tra và đánh giá học tập hiện đại dành cho nhà trường, giảng viên và sinh viên — quản lý lớp học, biên soạn đề thi linh hoạt và làm bài an toàn, ổn định.</p>
-
-      <div class="page-actions">
-        <a class="btn btn-primary" href="${pageContext.request.contextPath}/login">Đăng nhập</a>
+  <main class="public-main public-landing">
+    <section class="hero-card" aria-labelledby="landing-title">
+      <div class="landing-hero academic-hero">
+        <div>
+          <p class="hero-kicker">TRƯỜNG ĐẠI HỌC BÁCH KHOA</p>
+          <h1 class="hero-title" id="landing-title">DUT Online Exam</h1>
+          <p class="hero-lead">Cổng thi và đánh giá trực tuyến</p>
+          <a class="btn hero-action" href="${pageContext.request.contextPath}/login">Đăng nhập
+            <svg class="ui-icon" aria-hidden="true"><use href="${pageContext.request.contextPath}/assets/img/ui-icons.svg#arrow"/></svg>
+          </a>
+        </div>
+        <img src="<%=vn.edu.onlineexam.util.ExamAssets.examAsset(application,"img/academic-art.svg")%>" alt="" width="460" height="282">
       </div>
 
       <div class="hero-features">
         <div class="hero-feature">
-          <div class="task-card-tags"><span class="badge badge-purple">Quản trị &amp; Học vụ</span></div>
-          <h3>Tổ chức đào tạo chặt chẽ</h3>
-          <p>Quản lý tài khoản, phân quyền vai trò, môn học, lớp hành chính, lớp học phần và ghi danh sinh viên tập trung.</p>
+          <span class="icon-tile tone-blue"><svg class="ui-icon" aria-hidden="true"><use href="${pageContext.request.contextPath}/assets/img/ui-icons.svg#graduate"/></svg></span>
+          <h2>Quản trị và học vụ</h2>
+          <p>Quản lý tài khoản, môn học, lớp và ghi danh sinh viên.</p>
         </div>
         <div class="hero-feature">
-          <div class="task-card-tags"><span class="badge badge-green">Ngân hàng &amp; Đề thi</span></div>
-          <h3>Biên soạn &amp; Rút đề linh hoạt</h3>
-          <p>Hỗ trợ đề cố định hoặc rút câu ngẫu nhiên mỗi lượt thi, trộn câu hỏi/đáp án và xếp lịch theo lớp hoặc cá nhân.</p>
+          <span class="icon-tile tone-indigo"><svg class="ui-icon" aria-hidden="true"><use href="${pageContext.request.contextPath}/assets/img/ui-icons.svg#layers"/></svg></span>
+          <h2>Ngân hàng câu hỏi và đề thi</h2>
+          <p>Biên soạn câu hỏi, cấu hình đề và phân công lịch thi.</p>
         </div>
         <div class="hero-feature">
-          <div class="task-card-tags"><span class="badge badge-pink">Làm bài &amp; An toàn</span></div>
-          <h3>Lưu bài tức thời &amp; Tự động chấm</h3>
-          <p>Tự động lưu đáp án khi chọn, bảo toàn bài làm khi gián đoạn mạng, đồng hồ đếm ngược chính xác và công bố điểm rõ ràng.</p>
+          <span class="icon-tile tone-teal"><svg class="ui-icon" aria-hidden="true"><use href="${pageContext.request.contextPath}/assets/img/ui-icons.svg#check"/></svg></span>
+          <h2>Làm bài và xem kết quả</h2>
+          <p>Vào thi, theo dõi thời gian, lưu đáp án và xem điểm khi được công bố.</p>
         </div>
       </div>
 
       <div class="hero-footer">
         <span>© 2026 DUT Online Exam</span>
-        <span>Cổng thi trắc nghiệm trực tuyến</span>
       </div>
-    </div>
+    </section>
   </main>
 </div>
 </body>

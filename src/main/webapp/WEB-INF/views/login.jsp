@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Đăng nhập | DUT Online Exam</title>
   <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
-  <link rel="stylesheet" href="assets/css/app.css">
+  <%@ include file="layout/theme-head.jspf" %>
   <script defer src="assets/js/password-visibility.js"></script>
 </head>
 <body>
@@ -19,10 +19,14 @@
         <span class="brand-sub">Cổng thi trực tuyến</span>
       </span>
     </a>
-    <a class="btn btn-sm" href="${pageContext.request.contextPath}/home">Trang chủ</a>
+    <div class="public-nav-actions">
+      <%@ include file="layout/theme-picker.jspf" %>
+      <a class="btn btn-sm" href="${pageContext.request.contextPath}/home">Trang chủ</a>
+    </div>
   </header>
 
-  <main class="public-main">
+  <main class="public-main auth-layout">
+    <%@ include file="layout/auth-academic.jspf" %>
     <div class="auth-card">
       <div class="auth-header">
         <h1>Đăng nhập</h1>

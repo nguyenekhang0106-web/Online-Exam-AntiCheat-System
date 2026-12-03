@@ -55,7 +55,7 @@
   <meta name="referrer" content="no-referrer">
   <title>Thông tin cá nhân | DUT Online Exam</title>
   <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
-  <link rel="stylesheet" href="<%=request.getContextPath()%>/assets/css/app.css">
+  <%@ include file="layout/theme-head.jspf" %>
 </head>
 <body>
 <%@ include file="layout/app-shell-start.jspf" %>

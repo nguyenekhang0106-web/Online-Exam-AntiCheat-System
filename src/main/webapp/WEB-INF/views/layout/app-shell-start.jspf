@@ -97,7 +97,10 @@
       </div>
 
       <% if (uiTeacher) { %>
-      <a class="nav-link <%=uiPath.endsWith("/proctoring/dashboard") ? "is-active" : ""%>" href="<%=uiBase%>/proctoring/dashboard">Giám sát cuộc thi</a>
+      <a class="nav-link <%=uiPath.endsWith("/proctoring/dashboard") ? "is-active" : ""%>" href="<%=uiBase%>/proctoring/dashboard">
+        <svg class="ui-icon" aria-hidden="true"><use href="${pageContext.request.contextPath}/assets/img/ui-icons.svg#camera"/></svg>
+        <span>Giám sát cuộc thi</span>
+      </a>
       <% } %>
       <% if (uiAdmin || uiTeacher) { %>
       <div class="nav-group">
@@ -149,7 +152,10 @@
           <span>Quản lý người dùng</span>
         </a>
         <% if (Boolean.TRUE.equals(application.getAttribute("accountLifecycleEnabled"))) { %>
-        <a class="nav-link <%=uiPath.equals("/admin/registrations") ? "is-active" : ""%>" href="<%=uiBase%>/registrations">Yêu cầu đăng ký</a>
+        <a class="nav-link <%=uiPath.equals("/admin/registrations") ? "is-active" : ""%>" href="<%=uiBase%>/registrations">
+          <svg class="ui-icon" aria-hidden="true"><use href="${pageContext.request.contextPath}/assets/img/ui-icons.svg#check"/></svg>
+          <span>Yêu cầu đăng ký</span>
+        </a>
         <% } %>
       </div>
       <% } %>
@@ -184,6 +190,9 @@
         <button type="button" class="menu-toggle" data-nav-toggle aria-label="Mở menu" aria-expanded="false">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
         </button>
+        <button type="button" class="chrome-button sidebar-collapse" data-sidebar-toggle aria-label="Thu gọn điều hướng" aria-pressed="false" title="Thu gọn điều hướng">
+          <svg class="ui-icon" aria-hidden="true"><use href="${pageContext.request.contextPath}/assets/img/ui-icons.svg#sidebar"/></svg>
+        </button>
         <div class="breadcrumb">
           <a href="<%=uiBase%>/account">DUT Online Exam</a>
           <span class="breadcrumb-sep">›</span>
@@ -191,8 +200,27 @@
         </div>
       </div>
       <div class="topbar-right">
-        <span class="<%=uiBadge(uiRole)%>"><%=uiRoleVi%></span>
-        <a class="btn btn-sm" href="<%=uiBase%>/profile">Tài khoản</a>
+        <%@ include file="theme-picker.jspf" %>
+        <details class="topbar-account" data-account-menu>
+          <summary class="topbar-account-trigger" aria-label="Tài khoản">
+            <span class="user-avatar avatar-box" data-avatar-box data-sidebar-avatar>
+              <span class="avatar-initials" data-avatar-initials><%=vn.edu.onlineexam.util.Html.escape(uiInitials)%></span>
+              <% if (uiAvatarUrl != null) { %>
+              <img class="avatar-img" data-avatar-img src="<%=vn.edu.onlineexam.util.Html.escape(uiAvatarUrl)%>" alt="" referrerpolicy="no-referrer" decoding="async">
+              <% } %>
+            </span>
+            <span class="topbar-identity"><strong data-sidebar-name><%=vn.edu.onlineexam.util.Html.escape(uiDisplayName)%></strong><small><%=uiRoleVi%></small></span>
+            <svg class="ui-icon account-chevron" aria-hidden="true"><use href="${pageContext.request.contextPath}/assets/img/ui-icons.svg#chevron"/></svg>
+          </summary>
+          <div class="chrome-popover account-popover">
+            <p><span class="<%=uiBadge(uiRole)%>"><%=uiRoleVi%></span></p>
+            <a href="<%=uiBase%>/profile">Thông tin cá nhân</a>
+            <form method="post" action="<%=uiCtx%>/logout">
+              <input type="hidden" name="csrf" value="<%=vn.edu.onlineexam.util.Html.escape(session.getAttribute("csrf"))%>">
+              <button type="submit">Đăng xuất</button>
+            </form>
+          </div>
+        </details>
       </div>
     </header>
     <main class="page-content">

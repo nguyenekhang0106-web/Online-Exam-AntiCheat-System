@@ -539,11 +539,14 @@ try {
             location.pathname.endsWith('/account') &&
             document.querySelector('[data-sidebar-name]')?.textContent?.trim() === ${JSON.stringify(item.updatedName)} &&
             document.querySelector('[data-sidebar-avatar]')?.classList.contains('is-loaded') &&
-            document.querySelector('.page-subtitle')?.textContent?.includes(${JSON.stringify(item.updatedName)})
+            document.querySelector('#dashboard-heading')?.textContent?.includes(${JSON.stringify(item.updatedName)})
         `), "updated name persisted on /account without re-login " + item.role);
 
         // Return to /profile and change password via AJAX, then logout & verify login with new password!
-        await tab.eval("document.querySelector('.topbar-right a[href$=\"/profile\"]').click()");
+        await tab.eval(`(() => {
+            document.querySelector('[data-account-menu] summary').click();
+            document.querySelector('[data-account-menu][open] a[href$="/profile"]').click();
+        })()`);
         await until(() => tab.eval("location.pathname.endsWith('/profile') && !!document.querySelector('form[data-form-key=\"password-change\"]')"), "open profile via topbar " + item.role);
 
         // Wrong current password -> 400 error feedback
