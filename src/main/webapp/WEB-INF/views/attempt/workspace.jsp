@@ -7,7 +7,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Cửa sổ thi | DUT Online Exam</title>
   <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
-  <link rel="stylesheet" href="<%=examAsset(application,"css/app.css")%>">
+  <%@ include file="../layout/theme-head.jspf" %>
   <link rel="stylesheet" href="<%=examAsset(application,"css/attempt-focus.css")%>">
   <script src="<%=examAsset(application,"js/exam-window.js")%>" defer></script>
 </head>

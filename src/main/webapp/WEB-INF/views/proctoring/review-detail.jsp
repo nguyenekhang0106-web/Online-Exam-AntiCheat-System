@@ -28,22 +28,22 @@
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Chi tiết xem xét lượt thi | DUT Online Exam</title>
 <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
-<link rel="stylesheet" href="<%=ctx%>/assets/css/app.css">
+<%@ include file="../layout/theme-head.jspf" %>
 <style>
 .detail-section { margin-bottom:24px }
 .detail-section h2 { border-bottom:2px solid var(--primary,#675bd3); padding-bottom:6px; margin-bottom:12px }
 .event-card { border-inline-start:4px solid var(--primary,#675bd3); margin-bottom:10px; padding:12px; overflow-wrap:anywhere }
-.event-card.reviewed { border-color:#27ae60 }
-.event-card.pending { border-color:#e74c3c }
-.review-form { margin-top:10px; padding:10px; background:#f9f9fb; border-radius:6px }
+.event-card.reviewed { border-color:#237a35 }
+.event-card.pending { border-color:var(--red-solid) }
+.review-form { margin-top:10px; padding:10px; background:var(--bg-subtle); border-radius:6px }
 .review-form label { display:block; margin-bottom:8px }
 .review-form select, .review-form textarea { width:100%; max-width:400px; box-sizing:border-box }
 .review-form textarea { height:80px; resize:vertical }
-.review-history { margin-top:8px; padding:8px; background:#f4f4f8; border-radius:4px; overflow-wrap:anywhere }
+.review-history { margin-top:8px; padding:8px; background:var(--bg-hover); border-radius:4px; overflow-wrap:anywhere }
 .meta-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr)); gap:8px 16px }
-.meta-grid dt { font-weight:600; font-size:0.85em; color:#666 }
+.meta-grid dt { font-weight:600; font-size:0.85em; color:var(--text-muted) }
 .meta-grid dd { margin:0 0 8px }
-.saved-msg { background:#27ae60; color:#fff; padding:8px 16px; border-radius:4px; margin-bottom:12px }
+.saved-msg { background:#237a35; color:#fff; padding:8px 16px; border-radius:4px; margin-bottom:12px }
 .warning-card { border-inline-start:4px solid #e67e22; margin-bottom:10px; padding:12px }
 </style></head><body>
 <% request.setAttribute("pageCrumb","Chi tiết xem xét"); %>
@@ -69,7 +69,9 @@
 <% if("FORCED_SUBMITTED".equals(attempt.get("status"))){ %>
 <dt>Lý do</dt><dd>Đạt ngưỡng cảnh báo · Cảnh báo #<%=attempt.get("trigger_warning_id")%>
 <% for(var w:warnings){ if(Objects.equals(w.get("id"),attempt.get("trigger_warning_id"))){ %> · Sự kiện #<%=w.get("source_event_id")%><% }} %></dd>
-<dt>Điểm gốc / trừ / cuối</dt><dd><%=attempt.get("raw_score")%> / <%=attempt.get("penalty_score")%> / <%=attempt.get("total_score")%></dd>
+<dt>Điểm cuối</dt><dd><strong><%=escape(attempt.get("total_score"))%></strong></dd>
+<dt>Điểm gốc</dt><dd><%=escape(attempt.get("raw_score"))%></dd>
+<dt>Điểm phạt</dt><dd><%=escape(attempt.get("penalty_score"))%></dd>
 <% } %>
 <dt>Đề thi</dt><dd><%=escape(attempt.get("title"))%></dd>
 <dt>Sinh viên</dt><dd><%=escape(attempt.get("full_name"))%> · <%=escape(attempt.get("user_code"))%></dd>
@@ -81,7 +83,7 @@
 <% if (!warnings.isEmpty()) { %>
 <div class="detail-section">
 <h2>Cảnh báo đã phát (<%=warnings.size()%>)</h2>
-<p style="color:#666;font-size:0.9em">Các cảnh báo dưới đây được tạo tự động bởi hệ thống khi vượt ngưỡng chính sách. Chúng độc lập với quyết định review.</p>
+<p style="color:var(--text-muted);font-size:0.9em">Các cảnh báo dưới đây được tạo tự động bởi hệ thống khi vượt ngưỡng chính sách. Chúng độc lập với quyết định review.</p>
 <% for (var w : warnings) { %>
 <div class="warning-card card">
 <p><strong><%=escape(w.get("rule_code"))%></strong> · <%=w.get("observed_count")%> lần · Giới hạn <%=w.get("applied_limit")%></p>
@@ -96,7 +98,7 @@
 <%-- ═══ Events ═══ --%>
 <div class="detail-section">
 <h2>Sự kiện giám sát (<%=detail.eventCount()%>)</h2>
-<p style="color:#666;font-size:0.9em">Mỗi sự kiện bên dưới là một tín hiệu được ghi nhận. "Đã xem xét" chỉ cho biết giảng viên đã ghi quyết định, không đồng nghĩa với kết luận gian lận.</p>
+<p style="color:var(--text-muted);font-size:0.9em">Mỗi sự kiện bên dưới là một tín hiệu được ghi nhận. "Đã xem xét" chỉ cho biết giảng viên đã ghi quyết định, không đồng nghĩa với kết luận gian lận.</p>
 <% for (var event : events) {
     long eid = ((Number) event.get("id")).longValue();
     long aid = ((Number) event.get("attempt_id")).longValue();
@@ -124,8 +126,8 @@
 <p><strong>Nguồn:</strong> <%=escape(source)%>
  · <strong>Số lần cùng mã/nguồn trong lượt:</strong> <%=count%></p>
 <% if(Set.of("NO_FACE","MULTIPLE_FACES").contains(code)){ %>
-<p>Ảnh bằng chứng · <% switch(String.valueOf(event.get("photo_state"))){case "AVAILABLE": %>
-<a href="../evidence?attempt=<%=aid%>&amp;event=<%=eid%>" target="_blank" rel="noopener noreferrer">Xem ảnh</a>
+<p class="evidence-status"><svg class="ui-icon" aria-hidden="true"><use href="${pageContext.request.contextPath}/assets/img/ui-icons.svg#camera"/></svg><strong>Ảnh bằng chứng</strong> <% switch(String.valueOf(event.get("photo_state"))){case "AVAILABLE": %>
+<a class="btn btn-sm" href="../evidence?attempt=<%=aid%>&amp;event=<%=eid%>" target="_blank" rel="noopener noreferrer">Xem ảnh bằng chứng</a>
 <% break; case "EXPIRED": %>Đã hết hạn<% break; case "PENDING": %>Đang chờ ảnh<% break; case "INCOMPLETE": %>Chưa nhận được ảnh từ trình duyệt<% break; case "FAILED": %>Tải ảnh thất bại<% break; default: %>Không lưu ảnh<% } %></p><% } %>
 <p><strong>Đánh giá theo chính sách:</strong> <%=escape(assessment)%></p>
 <% if(!officialWarning){ %><p class="cell-sub">Sự kiện này không có cảnh báo chính thức liên kết.</p><% } %>

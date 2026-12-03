@@ -3,7 +3,7 @@
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Lịch sử giám sát | DUT Online Exam</title>
 <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
-<link rel="stylesheet" href="<%=request.getContextPath()%>/assets/css/app.css">
+<%@ include file="../layout/theme-head.jspf" %>
 <style>
 .event-filter { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:14px; align-items:end }
 .event-search { grid-column:1/-1 }

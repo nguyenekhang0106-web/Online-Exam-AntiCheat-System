@@ -1,6 +1,6 @@
 <%@ page pageEncoding="UTF-8" import="java.util.*,static vn.edu.onlineexam.util.Html.escape" %>
 <!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Nhắc nhở trong lượt thi</title><link rel="stylesheet" href="<%=request.getContextPath()%>/assets/css/app.css"></head><body>
+<title>Nhắc nhở trong lượt thi</title><%@ include file="../layout/theme-head.jspf" %></head><body>
 <% request.setAttribute("pageCrumb","Nhắc nhở trong lượt thi"); %>
 <%@ include file="../layout/app-shell-start.jspf" %>
 <h1>Nhắc nhở trong lượt thi</h1>

@@ -74,8 +74,9 @@
       Lượt <%=a.get("attempt_no")%> · <%=vn.edu.onlineexam.util.VietnamTime.display(Objects.requireNonNullElse(a.get("submitted_at"),a.get("started_at")))%>
     </p>
     <% if(a.get("score")!=null){ %>
-      <p style="font-size:.95rem;font-weight:600;margin-bottom:0">
-        Điểm <%=a.get("score")%> / <%=a.get("maximum")%> · <%=a.get("percentage")%>% · <%=Set.of("true","1").contains(a.get("passed").toString())?"Đạt":"Chưa đạt"%><% if("1".equals(a.get("chosen").toString())){ %> · Kết quả được chọn<% } %>
+      <p class="result-score">
+        Điểm <strong><%=escape(a.get("score"))%></strong>
+        <span>/ <%=escape(a.get("maximum"))%> · <%=escape(a.get("percentage"))%>%</span>
       </p>
     <% } else if(student && "IN_PROGRESS".equals(a.get("status"))){ %>
       <a class="btn btn-primary btn-sm" href="?action=take&amp;id=<%=a.get("id")%>">Mở lượt thi</a>

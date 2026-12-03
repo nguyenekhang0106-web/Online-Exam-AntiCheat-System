@@ -3,7 +3,7 @@
 <!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Giám sát cuộc thi | DUT Online Exam</title>
 <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
-<link rel="stylesheet" href="<%=request.getContextPath()%>/assets/css/app.css">
+<%@ include file="../layout/theme-head.jspf" %>
 <link rel="stylesheet" href="<%=examAsset(application,"css/proctoring-dashboard.css")%>">
 <script type="module" src="<%=examAsset(application,"js/live-camera.js")%>"></script>
 <script defer src="<%=examAsset(application,"js/proctoring-dashboard.js")%>"></script></head><body>

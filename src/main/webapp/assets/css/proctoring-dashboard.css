@@ -5,28 +5,28 @@
 #monitor .card{margin-bottom:1rem;min-width:0}
 #monitor .picker,#monitor .pager{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
 #monitor .picker label{flex:1 1 18rem;min-width:0}
-#monitor #updated{align-self:center;font-size:.9rem;color:#4a4f63}
+#monitor #updated{align-self:center;font-size:.9rem;color:var(--text-muted)}
 #monitor .rt-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;flex:1 1 100%;min-width:0}
-#monitor .rt-status{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:.86rem;font-weight:600;background:#eef0f6;color:#33394d}
+#monitor .rt-status{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:.86rem;font-weight:600;background:var(--neutral-bg);color:var(--neutral-text)}
 #monitor .rt-status::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor;flex:0 0 auto}
-#monitor .rt-status.is-live{background:#e6f6ec;color:#146c3a}
-#monitor .rt-status.is-sync{background:#e5f1ff;color:#17477e}
-#monitor .rt-status.is-warn{background:#fff4e5;color:#8a4b00}
-#monitor .rt-status.is-error{background:#fdecec;color:#9b1c1c}
-#monitor .rt-stale{display:inline-block;padding:3px 9px;border-radius:999px;font-size:.84rem;font-weight:600;background:#fff4e5;color:#8a4b00}
+#monitor .rt-status.is-live{background:var(--green-bg);color:var(--green-text)}
+#monitor .rt-status.is-sync{background:var(--blue-bg);color:var(--blue-text)}
+#monitor .rt-status.is-warn{background:var(--amber-bg);color:var(--amber-text)}
+#monitor .rt-status.is-error{background:var(--red-bg);color:var(--red-text)}
+#monitor .rt-stale{display:inline-block;padding:3px 9px;border-radius:999px;font-size:.84rem;font-weight:600;background:var(--amber-bg);color:var(--amber-text)}
 #monitor .metrics,#monitor form{display:grid;gap:12px}
 #monitor .metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr))}
-#monitor .metric{border-inline-start:3px solid #695cc8;background:#f6f5fb;padding:10px 12px;border-radius:4px}
-#monitor .metric strong{display:block;font-size:1.55rem}
+#monitor .metric{border:1px solid var(--border-subtle);background:var(--bg-subtle);padding:var(--space-3);border-radius:var(--radius-md);color:var(--text-secondary)}
+#monitor .metric strong{display:block;font-size:1.55rem;color:var(--text-primary);font-variant-numeric:tabular-nums}
 #monitor form{grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));align-items:end;margin-bottom:1rem}
 #monitor form label{min-width:0}
 #monitor .scroll{max-width:100%;overflow-x:auto}
 #monitor table{min-width:780px;width:100%}
 #monitor small{display:block}
-#monitor progress{width:90px;accent-color:#6359cf}
-#monitor .badge-blue{background:#e5f1ff;color:#17477e}
+#monitor progress{width:90px;accent-color:var(--primary)}
+#monitor .badge-blue{background:var(--blue-bg);color:var(--blue-text)}
 #monitor .pager{margin-top:12px;align-items:center}
-#monitor .notice{padding:12px;background:#f6f5fb;border-radius:8px;margin:0}
+#monitor .notice{padding:var(--space-3);background:var(--bg-subtle);border-radius:var(--radius-md);margin:0}
 
 /* ---------- Dashboard Tabs ---------- */
 #monitor .dashboard-tabs{
@@ -102,7 +102,7 @@
   min-width:0;
 }
 #monitor .camera-counter{
-  background:#f6f5fb;
+  background:var(--bg-subtle);
   border:1px solid var(--border-subtle, #E5E7F0);
   border-inline-start:3px solid var(--primary, #5B5FC7);
   border-radius:var(--radius-sm, 6px);
@@ -150,7 +150,7 @@
   transition:border-color .15s ease, box-shadow .15s ease;
 }
 #monitor .camera-card.has-ai-alert{
-  border-color:#e08c99;
+  border-color:var(--red-border);
   box-shadow:0 0 0 1px rgba(196,49,75,.14);
 }
 #monitor .camera-card.is-watching{
@@ -234,11 +234,11 @@
   flex:0 0 auto;
 }
 .camera-viewer-badge.is-idle{background:rgba(38,44,58,.82);color:#e2e6f2}
-.camera-viewer-badge.is-connecting{background:#e5f1ff;color:#17477e}
-.camera-viewer-badge.is-watching{background:#ddf3d5;color:#146c3a}
-.camera-viewer-badge.is-disconnected{background:#fff4d6;color:#8a4b00}
-.camera-viewer-badge.is-unavailable{background:#eceef4;color:#4b5563}
-.camera-viewer-badge.is-error{background:#fde7e9;color:#a4262c}
+.camera-viewer-badge.is-connecting{background:var(--blue-bg);color:var(--blue-text)}
+.camera-viewer-badge.is-watching{background:var(--green-bg);color:var(--green-text)}
+.camera-viewer-badge.is-disconnected{background:var(--amber-bg);color:var(--amber-text)}
+.camera-viewer-badge.is-unavailable{background:var(--neutral-bg);color:var(--neutral-text)}
+.camera-viewer-badge.is-error{background:var(--red-bg);color:var(--red-text)}
 
 #monitor .camera-ai-pill{
   display:inline-flex;

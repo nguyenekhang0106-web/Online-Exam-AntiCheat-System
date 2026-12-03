@@ -2,6 +2,7 @@
 <% var schedule=(List<Map<String,Object>>)request.getAttribute("schedule");
    boolean studentCalendar="STUDENT".equals(request.getAttribute("roleLabel"));
    var windowLabels=Map.of("OPEN","Đang mở","UPCOMING","Sắp mở","ENDED","Đã kết thúc");
+   var cameraLabels=Map.of("REQUIRED","Bắt buộc webcam","OPTIONAL","Webcam tùy chọn");
    if(schedule.isEmpty()){ %><div class="empty-state"><%=request.getAttribute("studentExamList")!=null?"Không có lịch thi phù hợp.":"Chưa có lịch thi."%></div><% } else { %>
 <div class="schedule-list<%=studentCalendar?" student-calendar":""%>">
 <% for(var slot:schedule){
@@ -13,13 +14,14 @@
       <span class="<%=uiBadge(windowState)%>"><%=windowLabels.getOrDefault(windowState,"—")%></span>
       <span class="badge badge-purple"><%=Map.of("COURSE","Lớp học phần","STUDENT","Cá nhân","PUBLIC","Thi công khai","CLASS","Lớp hành chính").get(slot.get("scope"))%><% if(!"PUBLIC".equals(slot.get("scope"))){ %> #<%=slot.get("target")%><% } %></span>
     </div>
-    <h3 style="margin-bottom:.4rem"><%=escape(slot.get("title"))%></h3>
+    <h3><%=escape(slot.get("title"))%></h3>
     <% if(studentCalendar){ %>
+      <p class="schedule-facts"><%=escape(slot.get("duration_minutes"))%> phút <span aria-hidden="true">·</span> Tối đa <%=escape(attempts)%> lượt</p>
+      <p class="schedule-camera"><%=cameraLabels.getOrDefault(String.valueOf(slot.get("webcam_mode")),"Không yêu cầu webcam")%></p>
       <dl class="schedule-times">
-        <div><dt>Mở lúc</dt><dd><%=vn.edu.onlineexam.util.VietnamTime.display(slot.get("opens_at"))%></dd></div>
         <div class="schedule-deadline"><dt>Đóng lúc</dt><dd><%=vn.edu.onlineexam.util.VietnamTime.display(slot.get("closes_at"))%></dd></div>
+        <div><dt>Mở lúc</dt><dd><%=vn.edu.onlineexam.util.VietnamTime.display(slot.get("opens_at"))%></dd></div>
       </dl>
-      <p class="cell-sub">Tối đa <strong><%=escape(attempts)%></strong> lượt theo phân công</p>
     <% } else { %>
     <p class="cell-sub" style="margin-bottom:.5rem"><%=vn.edu.onlineexam.util.VietnamTime.display(slot.get("opens_at"))%> – <%=vn.edu.onlineexam.util.VietnamTime.display(slot.get("closes_at"))%></p>
     <p style="font-size:.86rem;color:var(--text-secondary);margin-bottom:.75rem">

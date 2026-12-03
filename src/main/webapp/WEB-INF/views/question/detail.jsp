@@ -15,7 +15,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title><%=title%> #<%=h(row.get("id"))%> | DUT Online Exam</title>
   <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
-  <link rel="stylesheet" href="<%=root%>/assets/css/app.css">
+  <%@ include file="../layout/theme-head.jspf" %>
   <link rel="stylesheet" href="<%=root%>/assets/css/subjects.css">
 </head>
 <body>
@@ -111,7 +111,7 @@
   </div>
   <ol style="margin:0;padding-left:1.3rem;display:grid;gap:.55rem">
   <% for(var a:detail.options()){ %>
-    <li class="description" style="padding:.55rem .75rem;border-radius:8px;border:1px solid <%=a.correct()?"#B4E1A6":"var(--border-subtle)"%>;background:<%=a.correct()?"var(--green-bg)":"var(--bg-subtle)"%>">
+    <li class="description" style="padding:.55rem .75rem;border-radius:8px;border:1px solid <%=a.correct()?"var(--green-border)":"var(--border-subtle)"%>;background:<%=a.correct()?"var(--green-bg)":"var(--bg-subtle)"%>">
       <%=h(a.text())%><%=a.correct()?" (đúng)":""%>
     </li>
   <% } %>

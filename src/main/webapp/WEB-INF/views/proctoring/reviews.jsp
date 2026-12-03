@@ -4,7 +4,7 @@
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Xem xét lượt thi | DUT Online Exam</title>
 <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
-<link rel="stylesheet" href="<%=request.getContextPath()%>/assets/css/app.css">
+<%@ include file="../layout/theme-head.jspf" %>
 <style>
 .review-filter { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:14px; align-items:end }
 .review-search { grid-column:1/-1 }
@@ -13,8 +13,8 @@
 .review-list article { border-inline-start:4px solid var(--primary,#675bd3); overflow-wrap:anywhere }
 .review-list .counts { display:flex; flex-wrap:wrap; gap:16px }
 .review-list .counts span { white-space:nowrap }
-.pending-badge { background:#e74c3c; color:#fff; padding:2px 8px; border-radius:4px; font-size:0.85em }
-.done-badge { background:#27ae60; color:#fff; padding:2px 8px; border-radius:4px; font-size:0.85em }
+.pending-badge { background:var(--red-solid); color:#fff; padding:2px 8px; border-radius:4px; font-size:0.85em }
+.done-badge { background:#237a35; color:#fff; padding:2px 8px; border-radius:4px; font-size:0.85em }
 </style></head><body>
 <% request.setAttribute("pageCrumb","Xem xét lượt thi"); %>
 <%@ include file="../layout/app-shell-start.jspf" %>
