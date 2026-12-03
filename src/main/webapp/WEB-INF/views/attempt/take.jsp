@@ -1,5 +1,6 @@
 <%@ page pageEncoding="UTF-8" %>
 <%@ page import="vn.edu.onlineexam.model.WarningRule" %>
+<%@ page import="vn.edu.onlineexam.util.ListeningAudioGroups" %>
 <% request.setAttribute("pageCrumb", "Làm bài thi"); %>
 <%@ include file="../exam/header.jspf" %>
 <%@ page import="vn.edu.onlineexam.service.AttemptService.*" %>
@@ -137,8 +138,12 @@
 </details>
 <div class="exam-questions">
 
-<% for(var item:p.items()){
+<% var listeningGroups=ListeningAudioGroups.forPaper(p.items());
+   for(var item:p.items()){
    var q=item.question();
+   var listening=listeningGroups.get(Integer.parseInt(String.valueOf(q.get("display_order"))));
+   String stem=String.valueOf(q.get("content"));
+   if(listening!=null) stem=stem.substring(listening.prefixLength());
    boolean answered=item.options().stream().anyMatch(o->"1".equals(o.get("selected").toString())); %>
 <form class="answer" id="q<%=q.get("id")%>" method="post" action="attempts" tabindex="-1">
   <input type="hidden" name="action" value="save">
@@ -149,7 +154,16 @@
   <% if(focused){ %><input type="hidden" name="focus" value="1"><% } %>
   <fieldset>
     <legend><span class="question-badge">Câu <%=q.get("display_order")%></span><span class="question-sep" aria-hidden="true"> · </span><span class="question-points"><%=q.get("points_snapshot")%> điểm</span></legend>
-    <p class="question-stem"><%=escape(q.get("content"))%></p>
+    <% if(listening!=null){ %>
+    <p class="small">
+      <% if(q.get("audio_id")!=null){ %>
+      Đoạn nghe cho câu <%=listening.first()%>–<%=listening.last()%>
+      <% } else { %>
+      <a href="#q<%=escape(listening.firstQuestionId())%>" data-listening-audio-link>Về đoạn nghe câu <%=listening.first()%>–<%=listening.last()%></a>
+      <% } %>
+    </p>
+    <% } %>
+    <p class="question-stem"><%=escape(stem)%></p>
     <% if(q.get("image_id")!=null){ %>
     <div class="question-media-box"><img data-question-media referrerpolicy="no-referrer" alt="Ảnh minh họa câu hỏi" <%=p.guarded()?"data-src":"src"%>="?action=media&amp;id=<%=p.id()%>&amp;attachment=<%=q.get("image_id")%>"></div>
     <% } if(q.get("audio_id")!=null){ %>

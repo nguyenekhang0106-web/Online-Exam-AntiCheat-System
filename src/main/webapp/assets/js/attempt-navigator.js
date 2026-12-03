@@ -44,13 +44,13 @@
         navigator.open = !mobile.matches;
         measure();
     }
-    navigator.addEventListener("click", event => {
-        const link = event.target.closest(".q-pill");
+    paper.addEventListener("click", event => {
+        const link = event.target.closest(".q-nav .q-pill, [data-listening-audio-link]");
         if (!link || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         const question = document.getElementById(link.hash.slice(1));
         if (!question) return;
         event.preventDefault();
-        if (mobile.matches) navigator.open = false;
+        if (mobile.matches && navigator.contains(link)) navigator.open = false;
         question.scrollIntoView({block:"start"});
         question.focus({preventScroll:true});
         schedule();
