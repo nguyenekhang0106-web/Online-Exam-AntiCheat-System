@@ -1,5 +1,5 @@
 <%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"
-         import="java.util.Locale,vn.edu.onlineexam.model.AccountProfile,vn.edu.onlineexam.model.AccountProfile.EditableInput,vn.edu.onlineexam.util.Html,vn.edu.onlineexam.util.VietnamTime" %>
+         import="java.util.Locale,vn.edu.onlineexam.model.AccountProfile,vn.edu.onlineexam.model.AccountProfile.EditableInput,vn.edu.onlineexam.model.AuthUser,vn.edu.onlineexam.service.AvatarStorage,vn.edu.onlineexam.util.AvatarUrls,vn.edu.onlineexam.util.Html,vn.edu.onlineexam.util.VietnamTime" %>
 <%!
   String esc(Object v) { return v == null ? "" : Html.escape(v); }
   String roleLabelVi(String code) {
@@ -31,7 +31,10 @@
   EditableInput draft = (EditableInput) request.getAttribute("draftInput");
   String formName = draft != null ? draft.name() : profile.fullName();
   String formPhone = draft != null ? draft.phone() : profile.phone();
-  String formAvatar = draft != null ? draft.avatarUrl() : profile.avatarUrl();
+  String formAvatar = draft != null ? draft.avatarUrl() : AvatarUrls.externalUrl(profile.avatarUrl());
+  AuthUser profileActor = (AuthUser) request.getAttribute("authenticatedUser");
+  String profilePath = request.getContextPath() + "/" + currentRole.toLowerCase(Locale.ROOT) + "/profile";
+  String profileAvatarSrc = AvatarUrls.imageSource(profile.avatarUrl(), profileActor.id(), profilePath);
   String formVersion = request.getAttribute("draftVersion") != null
       ? String.valueOf(request.getAttribute("draftVersion"))
       : profile.version().toString();
@@ -77,12 +80,12 @@
            data-profile-sync
            data-sync-name="<%=esc(profile.fullName())%>"
            data-sync-initials="<%=esc(profile.initials())%>"
-           data-sync-avatar="<%=esc(profile.avatarUrl())%>">
+           data-sync-avatar="<%=esc(profileAvatarSrc)%>">
     <div class="profile-hero-main">
       <span class="profile-avatar avatar-box" data-avatar-box>
         <span class="avatar-initials" data-avatar-initials><%=esc(profile.initials())%></span>
-        <% if (profile.avatarUrl() != null) { %>
-          <img class="avatar-img" data-avatar-img src="<%=esc(profile.avatarUrl())%>" alt="" referrerpolicy="no-referrer" decoding="async">
+        <% if (profileAvatarSrc != null) { %>
+          <img class="avatar-img" data-avatar-img src="<%=esc(profileAvatarSrc)%>" alt="" referrerpolicy="no-referrer" decoding="async">
         <% } %>
       </span>
       <div class="profile-hero-text">
@@ -106,6 +109,30 @@
 
   <div class="profile-layout-grid">
     <div class="profile-col-forms">
+      <% if (AvatarStorage.enabled()) { %>
+        <section class="card form-card">
+          <h2>Ảnh đại diện</h2>
+          <form class="stack-form" data-crud-write data-form-key="avatar-upload" data-avatar-upload
+                method="post" action="profile/avatar" enctype="multipart/form-data">
+            <input type="hidden" name="csrf" value="<%=esc(session.getAttribute("csrf"))%>">
+            <input type="hidden" name="version" value="<%=esc(profile.version())%>">
+            <div class="avatar-upload-picker">
+              <div>
+                <label for="profile-avatar-file">Chọn ảnh từ thiết bị</label>
+                <input id="profile-avatar-file" type="file" name="avatar" accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+                       data-max-bytes="<%=AvatarStorage.MAX_INPUT_BYTES%>" data-size-error="Ảnh đại diện vượt quá 5 MB."
+                       aria-describedby="avatar-file-hint" required>
+                <small id="avatar-file-hint">JPG hoặc PNG, tối đa 5 MB.</small>
+              </div>
+              <canvas width="96" height="96" data-avatar-file-preview aria-label="Xem trước ảnh đã chọn" role="img" hidden></canvas>
+            </div>
+            <p class="avatar-preview-status" data-avatar-file-status aria-live="polite" hidden></p>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary">Tải ảnh lên</button>
+            </div>
+          </form>
+        </section>
+      <% } %>
       <section class="card form-card">
         <div class="profile-section-head">
           <h2>Cập nhật thông tin cá nhân</h2>
@@ -127,24 +154,25 @@
             </label>
           </div>
 
-          <label>Ảnh đại diện (Avatar URL — chỉ nhận https://)
-            <input id="profile-avatar-url" name="avatarUrl" type="url" maxlength="500"
+          <label>Hoặc dùng URL ảnh đại diện
+            <input id="profile-avatar-url" name="avatarUrl" type="url" aria-describedby="avatar-url-hint"
                    value="<%=esc(formAvatar)%>"
                    placeholder="https://example.edu.vn/images/avatar.jpg">
           </label>
+          <small id="avatar-url-hint">Dùng liên kết HTTPS trực tiếp, tối đa 500 ký tự. Liên kết tạm thời có thể hết hạn.</small>
 
           <div class="avatar-preview-panel">
             <span class="profile-preview-avatar avatar-box" data-avatar-box data-avatar-preview-box>
               <span class="avatar-initials" data-avatar-initials><%=esc(profile.initials())%></span>
-              <% if (profile.avatarUrl() != null) { %>
-                <img class="avatar-img" data-avatar-img src="<%=esc(profile.avatarUrl())%>" alt="" referrerpolicy="no-referrer" decoding="async">
+              <% if (profileAvatarSrc != null) { %>
+                <img class="avatar-img" data-avatar-img src="<%=esc(profileAvatarSrc)%>" alt="" referrerpolicy="no-referrer" decoding="async">
               <% } %>
             </span>
             <div class="avatar-preview-copy">
               <strong>Xem trước ảnh đại diện</strong>
-              <p class="avatar-preview-status" data-avatar-preview-status>
-                <%=profile.avatarUrl() != null
-                    ? "Đang sử dụng ảnh đại diện HTTPS. Tự động chuyển về chữ viết tắt nếu ảnh không tải được."
+              <p class="avatar-preview-status" data-avatar-preview-status aria-live="polite">
+                <%=profileAvatarSrc != null
+                    ? "Đang tải ảnh đại diện đã lưu…"
                     : "Chưa đặt ảnh đại diện — đang hiển thị chữ viết tắt họ tên."%>
               </p>
             </div>
@@ -321,7 +349,7 @@
 </div>
 
 <% if (!partial) { %>
-<script defer src="<%=request.getContextPath()%>/assets/js/async-form.js"></script>
+<script defer src="<%=vn.edu.onlineexam.util.ExamAssets.examAsset(application,"js/async-form.js")%>"></script>
 <%@ include file="layout/app-shell-end.jspf" %>
 </body>
 </html>

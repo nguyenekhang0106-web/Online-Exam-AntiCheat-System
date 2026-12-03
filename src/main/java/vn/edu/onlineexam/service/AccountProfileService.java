@@ -1,6 +1,8 @@
 package vn.edu.onlineexam.service;
 
 import java.sql.SQLException;
+import java.io.IOException;
+import java.io.InputStream;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.Arrays;
@@ -32,6 +34,8 @@ public final class AccountProfileService {
     private final AuthDao authDao = new AuthDao();
     private final UserDao userDao = new UserDao();
     private final PasswordAttemptLimit passwordLimit = new PasswordAttemptLimit();
+    private static final java.util.concurrent.Semaphore AVATAR_SLOTS = new java.util.concurrent.Semaphore(2);
+    private static final System.Logger LOG = System.getLogger(AccountProfileService.class.getName());
 
     public AccountProfileService(JdbcUnitOfWork jdbc) {
         this.jdbc = jdbc;
@@ -72,32 +76,100 @@ public final class AccountProfileService {
         }
         String avatarUrl = clearAvatar ? null : AvatarUrls.validate(rawAvatarUrl);
 
-        LocalDateTime expectedVersion;
-        try {
-            expectedVersion = LocalDateTime.parse(rawVersion == null ? "" : rawVersion.strip());
-        } catch (DateTimeParseException bad) {
-            throw new IllegalArgumentException("Phiên bản hồ sơ không hợp lệ. Vui lòng tải lại trang.");
-        }
+        LocalDateTime expectedVersion = version(rawVersion);
 
         try {
-            jdbc.transaction(c -> {
-                Long activeUserId = authDao.active(c, sessionRef);
-                if (activeUserId == null || activeUserId != actor.id()) {
-                    throw new SecurityException();
-                }
-                if (!dao.updatePersonalProfile(c, actor.id(), fullName, phone, avatarUrl, expectedVersion)) {
-                    if (userDao.lockStatus(c, actor.id()) == null) {
-                        throw new NoSuchElementException();
-                    }
-                    throw new Conflict("Thông tin cá nhân đã được cập nhật ở phiên khác. Hãy tải lại trước khi lưu.");
-                }
-                return null;
+            String retired = jdbc.transaction(c -> {
+                var state = editableAvatar(c, actor.id(), sessionRef, expectedVersion);
+                String previous = state.reference();
+                String next = !clearAvatar && avatarUrl == null && AvatarUrls.managedKey(previous) != null
+                        ? previous : avatarUrl;
+                if (!dao.updatePersonalProfile(c, actor.id(), fullName, phone, next, expectedVersion)) throw staleProfile();
+                return java.util.Objects.equals(previous, next) ? null : previous;
             });
+            discardRetired(actor.id(), retired);
         } catch (SQLException ex) {
             if (ex.getErrorCode() == 1213 || ex.getErrorCode() == 1205) {
                 throw new Conflict("Hồ sơ đang được cập nhật đồng thời. Hãy thử lại.");
             }
             throw ex;
+        }
+    }
+
+    public void uploadAvatar(AuthUser actor, String sessionRef, String rawVersion, InputStream input)
+            throws SQLException, IOException {
+        requireActor(actor);
+        LocalDateTime expected = version(rawVersion);
+        jdbc.transaction(c -> editableAvatar(c, actor.id(), sessionRef, expected));
+        if (!AVATAR_SLOTS.tryAcquire()) throw new RateLimited("Máy chủ đang xử lý ảnh khác. Vui lòng thử lại.");
+        try {
+            byte[] jpeg = AvatarImage.normalize(input);
+            AvatarStorage storage = AvatarStorage.configured();
+            String next = storage.newReference(actor.id());
+            String retired;
+            try {
+                storage.put(actor.id(), next, jpeg);
+                retired = jdbc.transaction(c -> {
+                    var state = editableAvatar(c, actor.id(), sessionRef, expected);
+                    dao.updateAvatar(c, actor.id(), next);
+                    return state.reference();
+                });
+            } catch (java.nio.file.FileAlreadyExistsException collision) {
+                throw new IOException("Avatar key conflict", collision);
+            } catch (SQLException | IOException | RuntimeException failed) {
+                // The database may have committed before a connection error was reported.
+                discardUnreferenced(storage, actor.id(), next);
+                throw failed;
+            }
+            storage.discard(actor.id(), retired);
+        } finally {
+            AVATAR_SLOTS.release();
+        }
+    }
+
+    public byte[] avatarImage(AuthUser actor, String revision) throws IOException {
+        requireActor(actor);
+        String key = AvatarUrls.managedKey(actor.avatarUrl());
+        if (key == null || !AvatarUrls.revision(key).equals(revision)) throw new NoSuchElementException();
+        return AvatarStorage.configured().read(actor.id(), actor.avatarUrl());
+    }
+
+    private void discardUnreferenced(AvatarStorage storage, long user, String candidate) {
+        try {
+            // Read on the writer after the failed transaction. No request can reattach a supplied managed key.
+            var current = jdbc.transaction(c -> dao.activeAvatar(c, user, true));
+            if (current != null && !candidate.equals(current.reference())) storage.discard(user, candidate);
+            else if (current == null) cleanupLog(candidate);
+        } catch (SQLException | RuntimeException uncertain) { cleanupLog(candidate); }
+    }
+
+    private static void discardRetired(long user, String reference) {
+        if (AvatarUrls.managedKey(reference) == null) return;
+        try { AvatarStorage.configured().discard(user, reference); }
+        catch (RuntimeException unavailable) { cleanupLog(reference); }
+    }
+
+    private static void cleanupLog(String reference) {
+        LOG.log(System.Logger.Level.WARNING, "Avatar cleanup needs reconciliation for {0}", AvatarUrls.managedKey(reference));
+    }
+
+    private AccountProfileDao.AvatarState editableAvatar(
+            java.sql.Connection c, long user, String sessionRef, LocalDateTime expected) throws SQLException {
+        if (sessionRef == null || !Long.valueOf(user).equals(authDao.active(c, sessionRef))) throw new SecurityException();
+        var state = dao.activeAvatar(c, user, true);
+        if (state == null) throw new NoSuchElementException();
+        if (!expected.equals(state.version())) throw staleProfile();
+        return state;
+    }
+
+    private static Conflict staleProfile() {
+        return new Conflict("Thông tin cá nhân đã được cập nhật ở phiên khác. Hãy tải lại trước khi lưu.");
+    }
+
+    private static LocalDateTime version(String raw) {
+        try { return LocalDateTime.parse(raw == null ? "" : raw.strip()); }
+        catch (DateTimeParseException bad) {
+            throw new IllegalArgumentException("Phiên bản hồ sơ không hợp lệ. Vui lòng tải lại trang.");
         }
     }
 

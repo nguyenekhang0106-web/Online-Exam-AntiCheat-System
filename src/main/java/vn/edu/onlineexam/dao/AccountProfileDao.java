@@ -208,6 +208,31 @@ public final class AccountProfileDao {
         }
     }
 
+    public record AvatarState(String reference, LocalDateTime version) {}
+
+    public AvatarState activeAvatar(Connection c, long userId, boolean lock) throws SQLException {
+        String query = "SELECT avatar_url,updated_at FROM users WHERE id=? AND status='ACTIVE'"
+                + (lock ? " FOR UPDATE" : "");
+        try (var ps = c.prepareStatement(query)) {
+            ps.setLong(1, userId);
+            try (var rs = ps.executeQuery()) {
+                return rs.next() ? new AvatarState(rs.getString(1), rs.getObject(2, LocalDateTime.class)) : null;
+            }
+        }
+    }
+
+    public void updateAvatar(Connection c, long userId, String reference) throws SQLException {
+        try (var ps = c.prepareStatement("""
+                UPDATE users SET avatar_url=?,
+                    updated_at=GREATEST(UTC_TIMESTAMP(3),updated_at+INTERVAL 1000 MICROSECOND)
+                WHERE id=? AND status='ACTIVE'
+                """)) {
+            ps.setString(1, reference);
+            ps.setLong(2, userId);
+            if (ps.executeUpdate() != 1) throw new SQLException("Avatar owner no longer active");
+        }
+    }
+
     public LockedCredentials lockCredentials(Connection c, long userId) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement(
                 "SELECT password_hash, status FROM users WHERE id = ? FOR UPDATE")) {

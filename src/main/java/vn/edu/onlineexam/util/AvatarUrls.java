@@ -10,6 +10,10 @@ import java.util.Locale;
  */
 public final class AvatarUrls {
     public static final int MAX_LENGTH = 500;
+    private static final String MANAGED = "avatar:";
+    private static final String UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+    private static final java.util.regex.Pattern KEY = java.util.regex.Pattern.compile(
+            "avatars/(?:dev|prod)/[1-9][0-9]{0,18}/" + UUID + "\\.jpg");
 
     private AvatarUrls() {}
 
@@ -62,11 +66,38 @@ public final class AvatarUrls {
      */
     public static String safeForDisplay(String stored) {
         if (stored == null || stored.isBlank()) return null;
+        if (managedKey(stored) != null) return stored;
         try {
             return validate(stored);
         } catch (IllegalArgumentException invalid) {
             return null;
         }
+    }
+
+    public static String externalUrl(String stored) {
+        return managedKey(stored) != null ? null : safeForDisplay(stored);
+    }
+
+    public static String managedReference(String key) {
+        if (!KEY.matcher(key).matches()) throw new IllegalArgumentException("Invalid avatar key");
+        return MANAGED + key;
+    }
+
+    public static String managedKey(String stored) {
+        if (stored == null || !stored.startsWith(MANAGED)) return null;
+        String key = stored.substring(MANAGED.length());
+        return KEY.matcher(key).matches() ? key : null;
+    }
+
+    public static String revision(String key) {
+        return key.substring(key.lastIndexOf('/') + 1, key.length() - 4);
+    }
+
+    public static String imageSource(String stored, long owner, String profilePath) {
+        String key = managedKey(stored);
+        if (key == null) return externalUrl(stored);
+        if (!key.split("/")[2].equals(Long.toString(owner))) return null;
+        return profilePath + "/avatar?v=" + revision(key);
     }
 
     /**

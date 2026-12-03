@@ -73,9 +73,11 @@ function bindAvatarBox(box, onStatus) {
     }
     if (img.dataset.avatarBound === img.getAttribute("src")) return;
     img.dataset.avatarBound = img.getAttribute("src") || "";
+    const boundSource = img.dataset.avatarBound;
     box.classList.remove("is-loaded", "is-error");
 
     const markLoaded = () => {
+        if (img.getAttribute("src") !== boundSource || !box.contains(img)) return;
         if (img.naturalWidth > 0) {
             box.classList.add("is-loaded");
             box.classList.remove("is-error");
@@ -85,6 +87,7 @@ function bindAvatarBox(box, onStatus) {
         }
     };
     const markError = () => {
+        if (img.getAttribute("src") !== boundSource || !box.contains(img)) return;
         box.classList.remove("is-loaded");
         box.classList.add("is-error");
         if (onStatus) onStatus("error");
@@ -98,20 +101,23 @@ function bindAvatarBox(box, onStatus) {
     }
 }
 
+function setAvatarPreviewStatus(status, state, source) {
+    if (!status) return;
+    const managed = source?.startsWith("/");
+    status.textContent = state === "loaded"
+        ? "Xem trước ảnh đại diện hợp lệ."
+        : managed
+            ? "Không tải được ảnh đã lưu. Bạn có thể thử lại hoặc chọn ảnh khác."
+            : "Không tải được ảnh từ URL này. Liên kết có thể đã hết hạn hoặc máy chủ ảnh chặn tải.";
+    status.classList.toggle("is-warn", state === "error");
+}
+
 function initAvatars(root = document) {
     for (const box of root.querySelectorAll("[data-avatar-box]")) {
         const isPreview = box.hasAttribute("data-avatar-preview-box");
         const statusEl = isPreview ? document.querySelector("[data-avatar-preview-status]") : null;
-        bindAvatarBox(box, state => {
-            if (!statusEl) return;
-            if (state === "loaded") {
-                statusEl.textContent = "Xem trước ảnh đại diện hợp lệ.";
-                statusEl.classList.remove("is-warn");
-            } else if (state === "error") {
-                statusEl.textContent = "Không tải được ảnh từ URL này — đang hiển thị chữ viết tắt họ tên.";
-                statusEl.classList.add("is-warn");
-            }
-        });
+        bindAvatarBox(box, state => setAvatarPreviewStatus(statusEl, state,
+            box.querySelector("[data-avatar-img]")?.getAttribute("src")));
     }
 }
 
@@ -185,7 +191,9 @@ function initProfileControls() {
                 return;
             }
             urlInput.setCustomValidity("");
-            if (check.empty) {
+            const stored = document.querySelector("[data-profile-sync]")?.dataset.syncAvatar;
+            const source = check.empty && stored?.startsWith("/") ? stored : check.url;
+            if (!source) {
                 const oldImg = previewBox.querySelector("img[data-avatar-img]");
                 if (oldImg) oldImg.remove();
                 previewBox.classList.remove("is-loaded", "is-error");
@@ -195,8 +203,9 @@ function initProfileControls() {
                 }
                 return;
             }
-            if (!loadRemote) return;
+            if (!loadRemote && !check.empty) return;
             let img = previewBox.querySelector("img[data-avatar-img]");
+            if (!loadRemote && img?.getAttribute("src") === source) return;
             if (!img) {
                 img = document.createElement("img");
                 img.className = "avatar-img";
@@ -207,21 +216,12 @@ function initProfileControls() {
                 previewBox.append(img);
             }
             delete img.dataset.avatarBound;
-            img.setAttribute("src", check.url);
+            img.setAttribute("src", source);
             if (previewStatus) {
                 previewStatus.textContent = "Đang tải ảnh xem trước…";
                 previewStatus.classList.remove("is-warn");
             }
-            bindAvatarBox(previewBox, state => {
-                if (!previewStatus) return;
-                if (state === "loaded") {
-                    previewStatus.textContent = "Xem trước ảnh đại diện hợp lệ.";
-                    previewStatus.classList.remove("is-warn");
-                } else {
-                    previewStatus.textContent = "Không tải được ảnh từ URL này — đang hiển thị chữ viết tắt họ tên.";
-                    previewStatus.classList.add("is-warn");
-                }
-            });
+            bindAvatarBox(previewBox, state => setAvatarPreviewStatus(previewStatus, state, source));
         };
 
         nameInput?.addEventListener("input", () => applyPreview(false));
@@ -233,6 +233,38 @@ function initProfileControls() {
             urlInput.dispatchEvent(new Event("input", {bubbles: true}));
             urlInput.focus();
         });
+    }
+
+    const fileInput = document.getElementById("profile-avatar-file");
+    if (fileInput && !fileInput.dataset.profileBound) {
+        fileInput.dataset.profileBound = "1";
+        const canvas = fileInput.form.querySelector("[data-avatar-file-preview]");
+        const status = fileInput.form.querySelector("[data-avatar-file-status]");
+        const preview = async () => {
+            const file = fileInput.files[0];
+            canvas.hidden = status.hidden = true;
+            if (!file || file.size > Number(fileInput.dataset.maxBytes)) return;
+            try {
+                // Bound the preview output. The server independently checks the actual image and pixel count.
+                const bitmap = await createImageBitmap(file, {resizeWidth: 192});
+                try {
+                    if (fileInput.files[0] !== file) return;
+                    const side = Math.min(bitmap.width, bitmap.height);
+                    canvas.getContext("2d").drawImage(bitmap, (bitmap.width - side) / 2,
+                        (bitmap.height - side) / 2, side, side, 0, 0, canvas.width, canvas.height);
+                    canvas.hidden = false;
+                } finally {
+                    bitmap.close();
+                }
+            } catch {
+                if (fileInput.files[0] === file) {
+                    status.textContent = "Trình duyệt chưa xem trước được ảnh. Máy chủ sẽ kiểm tra tệp khi tải lên.";
+                    status.hidden = false;
+                }
+            }
+        };
+        fileInput.addEventListener("change", preview);
+        if (fileInput.files.length) preview();
     }
 
     const newPwd = document.getElementById("profile-new-password");

@@ -1766,6 +1766,25 @@ a.user-chip:focus-visible {
   background: var(--bg-subtle);
   border: 1px solid var(--border-subtle);
 }
+.avatar-upload-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+}
+.avatar-upload-picker > div {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.avatar-upload-picker input {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+}
+.avatar-upload-picker canvas {
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+}
 .profile-preview-avatar {
   width: 48px;
   height: 48px;

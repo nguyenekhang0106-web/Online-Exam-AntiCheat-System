@@ -55,7 +55,9 @@
             : uiRoleVi;
     String uiInitials = vn.edu.onlineexam.util.AvatarUrls.initials(
             uiUser != null ? uiUser.fullName() : null, uiRole);
-    String uiAvatarUrl = uiUser != null ? uiUser.avatarUrl() : null;
+    String uiAvatarUrl = uiUser != null
+        ? vn.edu.onlineexam.util.AvatarUrls.imageSource(uiUser.avatarUrl(), uiUser.id(), uiBase + "/profile")
+        : null;
     String uiCtaHref = uiAdmin ? uiBase + "/users/new" : uiTeacher ? uiBase + "/exams" : uiBase + "/schedule";
     String uiCtaLabel = uiAdmin ? "+ Thêm tài khoản" : uiTeacher ? "+ Tạo & Quản lý đề" : "Lịch thi của tôi";
 %>

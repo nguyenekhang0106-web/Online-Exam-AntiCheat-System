@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.sql.SQLException;
 import java.util.UUID;
 import vn.edu.onlineexam.service.AuthenticationService;
+import vn.edu.onlineexam.service.AvatarStorage;
 import vn.edu.onlineexam.service.EvidenceService;
 import vn.edu.onlineexam.service.QuestionMedia;
 
@@ -64,6 +65,24 @@ public class AuthenticationFilter implements Filter {
                 return;
             }
             Object expected=session==null ? null : session.getAttribute("csrf");
+            if (expected != null && session.getAttribute("sessionRef") != null
+                    && "POST".equals(req.getMethod())
+                    && path.matches("/(?:admin|teacher|student)/profile/avatar")
+                    && req.getContentType() != null && req.getContentType().startsWith("multipart/form-data")) {
+                if (req.getQueryString() != null) { res.sendError(400); return; }
+                try {
+                    if (req.getContentLengthLong() > AvatarStorage.MAX_REQUEST_BYTES) throw new IllegalStateException();
+                    req.getParts();
+                } catch (IllegalStateException tooLarge) {
+                    res.setStatus(413);
+                    res.setContentType("text/plain;charset=UTF-8");
+                    res.getWriter().print("Ảnh đại diện tối đa 5 MB.");
+                    return;
+                } catch (ServletException malformed) {
+                    res.sendError(400);
+                    return;
+                }
+            }
             if(expected!=null && "/teacher/questions".equals(path) && "POST".equals(req.getMethod())
                     && ("/new".equals(req.getPathInfo()) || "/edit".equals(req.getPathInfo()))
                     && req.getContentType()!=null && req.getContentType().startsWith("multipart/form-data")){

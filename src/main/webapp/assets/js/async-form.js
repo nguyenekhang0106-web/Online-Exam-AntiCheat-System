@@ -171,7 +171,7 @@
       blocked = true;
       leaving = true;
       main.hidden = true;
-      location.replace(response.redirected ? response.url : new URL(document.querySelector('script[src$="/assets/js/async-form.js"]').src).pathname.replace(/\/assets\/js\/async-form\.js$/, "/login"));
+      location.replace(response.redirected ? response.url : new URL(document.querySelector('script[src*="/assets/js/async-form.js"]').src).pathname.replace(/\/assets\/js\/async-form\.js$/, "/login"));
       throw Error("Phiên đăng nhập đã hết hạn.");
     }
     if (response.redirected) throw Error("Phản hồi chuyển hướng ngoài dự kiến.");
@@ -397,6 +397,7 @@
     const body = form.enctype === "multipart/form-data" && [...fields.values()].some(v => v instanceof File && v.size)
       ? fields : new URLSearchParams([...fields].filter(([,v]) => typeof v === "string"));
     const mediaUpload=Boolean(saveKey && body instanceof FormData);
+    const avatarUpload=form.hasAttribute("data-avatar-upload") && body instanceof FormData;
     const action = fields.get("action");
     const submittedForm = warning?.contains(form)
       ? [...main.querySelectorAll("details form")].find(f => f.elements.scope.value === body.get("scope")) || form
@@ -411,9 +412,9 @@
     button.dataset.loading = "true";
     form.setAttribute("aria-busy","true");
     const buttonLabel=button.textContent;
-    if(mediaUpload){
+    if(mediaUpload || avatarUpload){
       button.textContent="Đang tải lên…";
-      notify("Đang tải tệp lên và lưu câu hỏi. Vui lòng chờ.","info");
+      notify(avatarUpload ? "Đang tải ảnh đại diện. Vui lòng chờ." : "Đang tải tệp lên và lưu câu hỏi. Vui lòng chờ.","info");
     }
     form.querySelector(".exam-feedback")?.remove();
     for (const el of form.querySelectorAll("[aria-invalid]")) el.removeAttribute("aria-invalid");
@@ -473,7 +474,7 @@
           return;
         }
         await synchronize(action,null,form,button);
-        notify("Đã lưu thay đổi.","success");return;
+        notify(avatarUpload ? "Đã cập nhật ảnh đại diện." : "Đã lưu thay đổi.","success");return;
       }
       result = await response.json();
       if (!/^\d+$/.test(result.examId) || !/^\d+$/.test(result.stamp)
@@ -543,7 +544,7 @@
       }
     } finally {
       form.inert = false;
-      if(mediaUpload){
+      if(mediaUpload || avatarUpload){
         button.textContent=buttonLabel;
         if(toast.dataset.tone==="info")hideToast();
       }
