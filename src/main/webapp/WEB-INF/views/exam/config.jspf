@@ -59,6 +59,7 @@
     <textarea name="instructions" rows="3" placeholder="Nhập hướng dẫn làm bài cho thí sinh…"<%=examFieldAttributes(configErrors,"instructions")%>><%=escape(Objects.toString(e.get("instructions"),""))%></textarea>
     <%=examFieldError(configErrors,"instructions")%>
   </label>
+  <%@ include file="experience.jspf" %>
 
   <div class="form-actions" style="padding-top:0">
     <label class="check-label"><input type="checkbox" name="shuffleQuestions" <%=Set.of("true","1").contains(String.valueOf(e.get("shuffle_questions")))?"checked":""%>> <span>Trộn câu hỏi</span></label>

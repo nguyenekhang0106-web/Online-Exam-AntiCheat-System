@@ -56,6 +56,7 @@
         </section>
       </div>
       <div class="page-actions">
+        <%@ include file="../layout/theme-picker.jspf" %>
         <div class="timer-pill">
           <svg class="timer-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
           <time id="remaining" data-seconds="<%=p.seconds()%>"><%=p.seconds()%> giây</time>
@@ -110,7 +111,9 @@
 </dialog>
 <% } %>
 
-<div class="exam-paper">
+<% var listeningGroups=ListeningAudioGroups.forPaper(p.items()); %>
+<div class="exam-paper" data-paper-id="<%=p.id()%>" data-page-size="<%=p.experience().pageSize()%>"
+     data-keep-audio-groups="<%=p.experience().keepAudioGroups()%>">
 <details class="exam-navigator" open>
   <summary>
     <span class="exam-nav-heading">Danh sách câu hỏi</span>
@@ -137,15 +140,32 @@
   </div>
 </details>
 <div class="exam-questions">
+<% if(p.experience().pageSize()>0){ %>
+<nav class="exam-page-nav" aria-label="Phân trang câu hỏi" data-exam-page-nav hidden>
+  <button type="button" class="btn" data-prev-page>Trang trước</button>
+  <p data-exam-page-status aria-live="polite"></p>
+  <button type="button" class="btn" data-next-page>Trang tiếp</button>
+</nav>
+<section class="exam-audio-shelf" aria-label="Audio của trang hiện tại">
+  <% for(var item:p.items()){
+      var audioQuestion=item.question();
+      if(audioQuestion.get("audio_id")==null)continue;
+      var audioGroup=listeningGroups.get(Integer.parseInt(String.valueOf(audioQuestion.get("display_order"))));
+      if(!ListeningAudioGroups.crossesPages(audioGroup,p.experience().pageSize(),p.experience().keepAudioGroups()))continue; %>
+      <%@ include file="audio-player.jspf" %>
+  <% } %>
+</section>
+<% } %>
 
-<% var listeningGroups=ListeningAudioGroups.forPaper(p.items());
-   for(var item:p.items()){
+<% for(var item:p.items()){
    var q=item.question();
    var listening=listeningGroups.get(Integer.parseInt(String.valueOf(q.get("display_order"))));
+   boolean sharedAcrossPages=ListeningAudioGroups.crossesPages(listening,p.experience().pageSize(),p.experience().keepAudioGroups());
    String stem=String.valueOf(q.get("content"));
    if(listening!=null) stem=stem.substring(listening.prefixLength());
    boolean answered=item.options().stream().anyMatch(o->"1".equals(o.get("selected").toString())); %>
-<form class="answer" id="q<%=q.get("id")%>" method="post" action="attempts" tabindex="-1">
+<form class="answer" id="q<%=q.get("id")%>" method="post" action="attempts" tabindex="-1"
+      data-question-order="<%=q.get("display_order")%>" <%=listening==null?"":"data-group-end='"+listening.last()+"'"%>>
   <input type="hidden" name="action" value="save">
   <input type="hidden" name="csrf" value="${sessionScope.csrf}">
   <input type="hidden" name="id" value="<%=p.id()%>">
@@ -155,9 +175,9 @@
   <fieldset>
     <legend><span class="question-badge">Câu <%=q.get("display_order")%></span><span class="question-sep" aria-hidden="true"> · </span><span class="question-points"><%=q.get("points_snapshot")%> điểm</span></legend>
     <% if(listening!=null){ %>
-    <p class="small">
-      <% if(q.get("audio_id")!=null){ %>
-      Đoạn nghe cho câu <%=listening.first()%>–<%=listening.last()%>
+    <p class="small exam-listening-note">
+      <% if(q.get("audio_id")!=null || sharedAcrossPages){ %>
+      Đoạn nghe cho câu <%=listening.first()%>–<%=listening.last()%><%=sharedAcrossPages?" ở đầu trang.":""%>
       <% } else { %>
       <a href="#q<%=escape(listening.firstQuestionId())%>" data-listening-audio-link>Về đoạn nghe câu <%=listening.first()%>–<%=listening.last()%></a>
       <% } %>
@@ -166,8 +186,10 @@
     <p class="question-stem"><%=escape(stem)%></p>
     <% if(q.get("image_id")!=null){ %>
     <div class="question-media-box"><img data-question-media referrerpolicy="no-referrer" alt="Ảnh minh họa câu hỏi" <%=p.guarded()?"data-src":"src"%>="?action=media&amp;id=<%=p.id()%>&amp;attachment=<%=q.get("image_id")%>"></div>
-    <% } if(q.get("audio_id")!=null){ %>
-    <div class="question-media-box"><audio data-question-media controls preload="none" aria-label="Âm thanh câu hỏi" <%=p.guarded()?"data-src":"src"%>="?action=media&amp;id=<%=p.id()%>&amp;attachment=<%=q.get("audio_id")%>"></audio></div>
+    <% } if(q.get("audio_id")!=null && !sharedAcrossPages){
+      var audioQuestion=q;
+      var audioGroup=listening; %>
+    <%@ include file="audio-player.jspf" %>
     <% } %>
     <div class="option-list">
     <% for(var o:item.options()){ %>
@@ -200,6 +222,9 @@
 <script src="<%=examAsset(application,"js/attempt.js")%>" defer></script>
 <script src="<%=examAsset(application,"js/attempt-navigator.js")%>" defer></script>
 <script src="<%=examAsset(application,"js/question-media.js")%>" defer></script>
+<% if(p.experience().managedAudio()){ %>
+<script src="<%=examAsset(application,"js/attempt-audio.js")%>" defer></script>
+<% } %>
 <script src="<%=examAsset(application,"js/attempt-contact.js")%>" defer></script>
 <script src="<%=examAsset(application,"js/browser-proctoring.js")%>" defer></script>
 </div>

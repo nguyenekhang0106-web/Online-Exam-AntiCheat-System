@@ -1,0 +1,67 @@
+<%@ page pageEncoding="UTF-8" import="vn.edu.onlineexam.model.ExamExperience" %>
+<%
+  var experience=ExamExperience.from(e);
+  String pagePreset=Objects.toString(request.getAttribute("createErrors")!=null?request.getParameter("pageSize"):null,
+      Set.of(0,1,5,10,20).contains(experience.pageSize())?String.valueOf(experience.pageSize()):"CUSTOM");
+  String audioPreset=Objects.toString(request.getAttribute("createErrors")!=null?request.getParameter("listenLimit"):null,
+      experience.listenLimit()<=3?String.valueOf(experience.listenLimit()):"CUSTOM");
+  boolean posted=request.getAttribute("createErrors")!=null;
+%>
+<fieldset class="exam-experience" data-exam-experience>
+  <legend>Bố cục trang làm bài</legend>
+  <div class="form-grid-2">
+    <label>Số câu hỏi trên mỗi trang
+      <select name="pageSize"<%=examFieldAttributes(configErrors,"pageSize")%>>
+        <option value="0" <%="0".equals(pagePreset)?"selected":""%>>Hiển thị tất cả câu hỏi</option>
+        <% for(int preset:List.of(1,5,10,20)){ %><option value="<%=preset%>" <%=String.valueOf(preset).equals(pagePreset)?"selected":""%>><%=preset%> câu hỏi/trang</option><% } %>
+        <option value="CUSTOM" <%="CUSTOM".equals(pagePreset)?"selected":""%>>Tùy chỉnh</option>
+      </select>
+      <%=examFieldError(configErrors,"pageSize")%>
+    </label>
+    <label data-experience-custom="pageSize">Số câu tùy chỉnh (1–100)
+      <input type="number" min="1" max="<%=ExamExperience.MAX_PAGE%>" name="pageSizeCustom"
+        value="<%=escape(posted?request.getParameter("pageSizeCustom"):"CUSTOM".equals(pagePreset)?experience.pageSize():"")%>"<%=examFieldAttributes(configErrors,"pageSizeCustom")%>>
+      <%=examFieldError(configErrors,"pageSizeCustom")%>
+    </label>
+    <label>Nhóm câu hỏi dùng chung audio
+      <select name="audioPaging">
+        <option value="GROUP">Giữ nhóm cùng trang nếu vừa</option>
+        <option value="FIXED" <%=(posted?"FIXED".equals(request.getParameter("audioPaging")):!experience.keepAudioGroups())?"selected":""%>>Chia trang theo số câu cố định</option>
+      </select>
+    </label>
+  </div>
+  <p class="cell-sub" data-experience-estimate aria-live="polite"></p>
+</fieldset>
+<fieldset class="exam-experience">
+  <legend>Chính sách phát Audio</legend>
+  <div class="form-grid-2">
+    <label>Số lần nghe cho mỗi đoạn hoặc nhóm
+      <select name="listenLimit"<%=examFieldAttributes(configErrors,"listenLimit")%>>
+        <option value="0" <%="0".equals(audioPreset)?"selected":""%>>Không giới hạn</option>
+        <% for(int preset:List.of(1,2,3)){ %><option value="<%=preset%>" <%=String.valueOf(preset).equals(audioPreset)?"selected":""%>><%=preset%> lần</option><% } %>
+        <option value="CUSTOM" <%="CUSTOM".equals(audioPreset)?"selected":""%>>Tùy chỉnh</option>
+      </select>
+      <%=examFieldError(configErrors,"listenLimit")%>
+    </label>
+    <label data-experience-custom="listenLimit">Số lần tùy chỉnh (1–100)
+      <input type="number" min="1" max="<%=ExamExperience.MAX_LISTENS%>" name="listenLimitCustom"
+        value="<%=escape(posted?request.getParameter("listenLimitCustom"):"CUSTOM".equals(audioPreset)?experience.listenLimit():"")%>"<%=examFieldAttributes(configErrors,"listenLimitCustom")%>>
+      <%=examFieldError(configErrors,"listenLimitCustom")%>
+    </label>
+    <%
+      var audioOptions=List.of("audioPause","audioSeek","audioSpeed");
+      var audioLabels=List.of("Tạm dừng","Tua tiến/lùi","Đổi tốc độ phát");
+      var audioDefaults=List.of(experience.pauseAllowed(),experience.seekAllowed(),experience.speedAllowed());
+      for(int optionIndex=0;optionIndex<audioOptions.size();optionIndex++){
+        String option=audioOptions.get(optionIndex);
+        boolean denied=posted?"DENY".equals(request.getParameter(option)):!audioDefaults.get(optionIndex);
+    %>
+    <label><%=audioLabels.get(optionIndex)%>
+      <select name="<%=option%>">
+        <option value="ALLOW">Cho phép</option>
+        <option value="DENY" <%=denied?"selected":""%>><%=optionIndex==2?"Cố định 1×":"Không cho phép"%></option>
+      </select>
+    </label>
+    <% } %>
+  </div>
+</fieldset>

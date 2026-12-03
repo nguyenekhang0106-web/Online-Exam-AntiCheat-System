@@ -15,6 +15,7 @@ import vn.edu.onlineexam.util.ConnectionFactory;
 @WebServlet({"/student/attempts","/teacher/attempts","/admin/attempts"})
 public final class AttemptServlet extends HttpServlet {
     private final AttemptService service=new AttemptService(new JdbcUnitOfWork(()->ConnectionFactory.fromEnvironment().open()));
+    private static final com.fasterxml.jackson.core.JsonFactory JSON=new com.fasterxml.jackson.core.JsonFactory();
     private static long number(HttpServletRequest r,String name){return Long.parseLong(r.getParameter(name));}
     private static String takeLocation(HttpServletRequest r,long id,boolean focused){
         return r.getContextPath()+r.getServletPath()+"?action=take&id="+id+(focused?"&focus=1":"");
@@ -35,7 +36,7 @@ public final class AttemptServlet extends HttpServlet {
         try{
             if(!post){
                 switch(action){
-                    case "media" -> {s.setHeader("Referrer-Policy","no-referrer");QuestionMediaResponse.send(r,s,service.questionMedia(a,number(r,"id"),number(r,"attachment"),r.getParameter("view")));return;}
+                    case "media" -> {s.setHeader("Referrer-Policy","no-referrer");QuestionMediaResponse.send(r,s,service.questionMedia(a,number(r,"id"),number(r,"attachment"),r.getParameter("view"),r.getParameter("play")));return;}
                     case "history" -> {
                         if("STUDENT".equals(a.role())){
                             var query=StudentExamList.Query.history(r.getParameter("q"),r.getParameter("status"),r.getParameter("page"));
@@ -68,6 +69,24 @@ public final class AttemptServlet extends HttpServlet {
             }
             String location=r.getContextPath()+r.getServletPath();long id;
             switch(action){
+                case "audio-play" -> {
+                    var result=service.audioPlay(a,number(r,"id"),number(r,"attachment"),r.getParameter("client"),
+                        Objects.requireNonNullElse(r.getParameter("operation"),""),r.getParameter("request"),
+                        r.getParameter("token"),r.getParameter("reference"),
+                        Integer.parseInt(Objects.requireNonNullElse(r.getParameter("progress"),"0")));
+                    s.setContentType("application/json");
+                    try(var out=JSON.createGenerator(s.getOutputStream())){
+                        out.writeStartObject();
+                        out.writeNumberField("used",result.used());
+                        out.writeNumberField("limit",result.limit());
+                        out.writeStringField("state",result.state());
+                        out.writeStringField("token",result.token());
+                        out.writeStringField("reference",result.reference());
+                        out.writeNumberField("resumeMs",result.resumeMs());
+                        out.writeEndObject();
+                    }
+                    return;
+                }
                 case "start" -> {
                     id=service.start(a,number(r,"exam"),number(r,"previous"),"ready".equals(r.getParameter("cameraReady")));
                     location=takeLocation(r,id,focused);

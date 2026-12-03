@@ -14,6 +14,12 @@ public final class ListeningAudioGroups {
 
     public record Group(int first, int last, String firstQuestionId, int prefixLength) {}
 
+    public static boolean crossesPages(Group group,int pageSize,boolean keepTogether){
+        if(group==null || pageSize==0)return false;
+        if(keepTogether)return group.last()-group.first()+1>pageSize;
+        return (group.first()-1)/pageSize!=(group.last()-1)/pageSize;
+    }
+
     public static Map<Integer, Group> forPaper(List<Item> items) {
         Map<Integer, Group> groups = new HashMap<>();
         for (int index = 0; index + 2 < items.size(); index++) {

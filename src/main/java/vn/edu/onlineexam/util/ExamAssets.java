@@ -11,11 +11,13 @@ import java.util.List;
 public final class ExamAssets {
     private static final String REVISION = ExamAssets.class.getName();
     private static final List<String> FILES = List.of(
-            "css/app.css", "css/attempt-focus.css", "js/exam-window.js", "js/attempt.js",
+            "css/app.css", "css/subjects.css", "css/attempt-focus.css", "css/proctoring-dashboard.css",
+            "js/theme.js", "js/ui.js", "img/ui-icons.svg", "img/academic-art.svg",
+            "js/exam-window.js", "js/attempt.js",
             "js/attempt-contact.js", "js/attempt-navigator.js", "js/attempt-warnings.js",
             "js/browser-proctoring.js", "js/webcam.js", "js/webcam-preview.js",
             "js/face-monitor.js", "js/face-worker.js", "js/live-camera.js", "js/question-media.js", "js/proctoring-dashboard.js",
-            "js/async-form.js", "js/attempt-client.js");
+            "js/async-form.js", "js/attempt-client.js", "js/exam-experience.js", "js/attempt-audio.js");
 
     private ExamAssets() {}
 

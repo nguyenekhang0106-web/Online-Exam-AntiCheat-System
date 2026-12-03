@@ -18,7 +18,7 @@ public final class ExamDao extends QuestionCatalogDao {
         // Acquire the shared editing lock before reading the latest committed audit stamp.
         if(lock)one(c,"SELECT id FROM exams WHERE id=? FOR UPDATE",id);
         String projection="JSON_VALUE(e.policy_snapshot_json,'$.webcam.live') live,JSON_VALUE(e.policy_snapshot_json,'$.webcam.photo') photo,JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_face') no_face,JSON_VALUE(e.policy_snapshot_json,'$.webcam.no_seconds') no_seconds,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_faces') many_faces,JSON_VALUE(e.policy_snapshot_json,'$.webcam.many_seconds') many_seconds,JSON_VALUE(e.policy_snapshot_json,'$.webcam.mode') webcam_mode,e.policy_snapshot_json->>'$.warn_on_focus_loss' warn_on_focus_loss,e.policy_snapshot_json->>'$.require_fullscreen' require_fullscreen,e.policy_snapshot_json->>'$.detect_paste' detect_paste,e.policy_snapshot_json->>'$.max_tab_switches' max_tab_switches,e.policy_snapshot_json->>'$.max_fullscreen_exits' max_fullscreen_exits,JSON_VALUE(e.policy_snapshot_json,'$.policy_name') policy_name,";
-        return one(c,"SELECT e.*,"+projection+vn.edu.onlineexam.model.WarningRule.projection()+"COALESCE(JSON_VALUE(e.policy_snapshot_json,'$.reload_warning_at' RETURNING UNSIGNED),3) reload_warning_at,e.policy_snapshot_json->>'$.enforcement.enabled' enforced,e.policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,e.policy_snapshot_json->>'$.enforcement.penalty_points' penalty,s.subject_name,"+STAMP+" AS stamp FROM exams e JOIN subjects s ON s.id=e.subject_id WHERE e.id=?",id);
+        return one(c,"SELECT e.*,"+projection+vn.edu.onlineexam.model.ExamExperience.PROJECTION+vn.edu.onlineexam.model.WarningRule.projection()+"COALESCE(JSON_VALUE(e.policy_snapshot_json,'$.reload_warning_at' RETURNING UNSIGNED),3) reload_warning_at,e.policy_snapshot_json->>'$.enforcement.enabled' enforced,e.policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,e.policy_snapshot_json->>'$.enforcement.penalty_points' penalty,s.subject_name,"+STAMP+" AS stamp FROM exams e JOIN subjects s ON s.id=e.subject_id WHERE e.id=?",id);
     }
     public long bumpStamp(Connection c,long exam) throws SQLException {
         update(c,"UPDATE exams SET version_stamp=version_stamp+1 WHERE id=?",exam);
@@ -71,6 +71,7 @@ public final class ExamDao extends QuestionCatalogDao {
                 UPDATE exams e LEFT JOIN proctoring_policies p ON p.id=e.policy_id SET e.status='PUBLISHED',e.published_at=UTC_TIMESTAMP(3),
                 e.policy_snapshot_json=JSON_OBJECT('webcam',COALESCE(e.policy_snapshot_json->'$.webcam',JSON_OBJECT('version',1,'mode','OFF')),'enforcement',COALESCE(e.policy_snapshot_json->'$.enforcement',JSON_OBJECT('version',1,'enabled',0)),
                 'warning_modes',e.policy_snapshot_json->'$.warning_modes','extended_warning_version',1,
+                'experience',COALESCE(e.policy_snapshot_json->'$.experience',JSON_OBJECT()),
                 'reload_warning_at',COALESCE(JSON_VALUE(e.policy_snapshot_json,'$.reload_warning_at' RETURNING UNSIGNED),3),
                 'duration_minutes',e.duration_minutes,'max_attempts',e.max_attempts,'pass_percentage',e.pass_percentage,
                 'grading_policy',e.grading_policy,'attempt_score_policy',e.attempt_score_policy,'result_release_mode',e.result_release_mode,
@@ -105,6 +106,14 @@ public final class ExamDao extends QuestionCatalogDao {
     public void policy(Connection c,long exam,long owner,Long policy)throws SQLException{
         if(policy!=null)one(c,"SELECT id FROM proctoring_policies WHERE id=? AND created_by=? FOR UPDATE",policy,owner);
         update(c,"UPDATE exams SET policy_id=? WHERE id=?",policy,exam);
+    }
+    public void experience(Connection c,long exam,vn.edu.onlineexam.model.ExamExperience options)throws SQLException{
+        update(c,"""
+            UPDATE exams SET policy_snapshot_json=JSON_SET(COALESCE(policy_snapshot_json,JSON_OBJECT()),
+            '$.experience',JSON_OBJECT('page_size',?,'keep_audio_groups',?,'listen_limit',?,
+            'pause_allowed',?,'seek_allowed',?,'speed_allowed',?)) WHERE id=?
+            """,options.pageSize(),options.keepAudioGroups()?1:0,options.listenLimit(),
+            options.pauseAllowed()?1:0,options.seekAllowed()?1:0,options.speedAllowed()?1:0,exam);
     }
     public String transitionBlockReason(Connection c,long exam,boolean closing) throws SQLException {
         String stillRunning=closing?" AND deadline_at>UTC_TIMESTAMP(3)":"";

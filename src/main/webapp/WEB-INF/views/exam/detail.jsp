@@ -81,6 +81,12 @@
   </form>
 </div>
 <% } %>
+<% if(!draft && part==null){ var rulesExperience=vn.edu.onlineexam.model.ExamExperience.from(e); %>
+<section class="card">
+  <h2>Bố cục trang làm bài và chính sách phát Audio</h2>
+  <p><%=escape(rulesExperience.layoutDescription())%> <%=escape(rulesExperience.audioDescription())%></p>
+</section>
+<% } %>
 </div>
 <% } %>
 <% if(part==null || Set.of("edit","customizePolicy","enforcement","webcam").contains(part)){ %>
@@ -218,7 +224,7 @@
 
 </div>
 <% } if(part==null || Set.of("edit","add","remove","revise").contains(part)){ %>
-  <p data-exam-region="question-summary" class="alert alert-info" style="margin-bottom:0">
+  <p data-exam-region="question-summary" data-source-count="<%=detail.items().size()%>" class="alert alert-info" style="margin-bottom:0">
     Tập nguồn: <strong><%=detail.items().size()%></strong> câu · Tổng điểm nguồn: <strong><%=total%></strong>.
     Số câu mỗi lượt: <strong><%="RANDOM_PER_ATTEMPT".equals(e.get("selection_mode"))?e.get("question_count"):detail.items().size()%></strong>.
   </p>
@@ -339,7 +345,8 @@
 <% if(part==null){ %>
 </div>
 
-<script src="<%=request.getContextPath()%>/assets/js/async-form.js"></script>
+<script src="<%=examAsset(application,"js/async-form.js")%>"></script>
+<script src="<%=examAsset(application,"js/exam-experience.js")%>" defer></script>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>
 </html>

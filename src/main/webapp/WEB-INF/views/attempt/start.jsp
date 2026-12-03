@@ -9,6 +9,7 @@
 <% if(!focused){ %><a class="back-link" href="schedule">← Quay lại lịch thi</a><% } %>
 
 <div class="card form-card">
+  <% if(focused){ %><div class="exam-prep-theme"><%@ include file="../layout/theme-picker.jspf" %></div><% } %>
   <div class="task-card-tags">
     <span class="badge badge-purple">Chuẩn bị làm bài</span>
     <% if(p.open()!=0){ %><span class="badge badge-pink">Đang có lượt mở</span><% } %>
@@ -22,6 +23,8 @@
       <div class="detail-item"><dt>Còn có thể bắt đầu</dt><dd><%=Math.max(0,p.limit()-p.used())%></dd></div>
     <% } %>
   </dl>
+  <p><strong>Bố cục trang làm bài</strong> · <%=escape(p.experience().layoutDescription())%></p>
+  <p><strong>Chính sách phát Audio</strong> · <%=escape(p.experience().audioDescription())%></p>
 
   <% if(!p.message().isEmpty()){ %>
     <p class="alert alert-danger"><%=escape(p.message())%></p>

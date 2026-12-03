@@ -10,6 +10,7 @@ import java.util.*;
 import vn.edu.onlineexam.dao.*;
 import vn.edu.onlineexam.dao.ExamAssignmentDao.Scope;
 import vn.edu.onlineexam.model.StudentExamList;
+import vn.edu.onlineexam.model.ExamExperience;
 import vn.edu.onlineexam.model.WarningRule;
 import vn.edu.onlineexam.service.QuestionBankService.Access;
 
@@ -23,7 +24,12 @@ public final class ExamService {
     public record Detail(Map<String,Object> exam,List<Map<String,Object>> items,List<Map<String,Object>> choices,List<Map<String,Object>> filterSuggestions,
                          List<Map<String,Object>> schedule,List<Map<String,Object>> courses,List<Map<String,Object>> students,List<Map<String,Object>> classes,String blockReason){}
     public record Config(String title,int duration,int attempts,BigDecimal pass,String instructions,boolean shuffleQuestions,
-                         boolean shuffleOptions,String scorePolicy,String resultRelease,String answerRelease,Long policy,String mode,Integer count){
+                         boolean shuffleOptions,String scorePolicy,String resultRelease,String answerRelease,Long policy,String mode,Integer count,
+                         ExamExperience experience){
+        public Config(String title,int duration,int attempts,BigDecimal pass,String instructions,boolean shuffleQuestions,
+                      boolean shuffleOptions,String scorePolicy,String resultRelease,String answerRelease,Long policy,String mode,Integer count){
+            this(title,duration,attempts,pass,instructions,shuffleQuestions,shuffleOptions,scorePolicy,resultRelease,answerRelease,policy,mode,count,null);
+        }
         public Config {
             if(!Set.of("FIXED","RANDOM_PER_ATTEMPT").contains(mode) || ("FIXED".equals(mode)?count!=null:count==null || count<1))
                 throw new SelectionError("Chế độ cố định cần để trống số câu. Chế độ ngẫu nhiên cần số câu lớn hơn 0.");
@@ -175,6 +181,7 @@ public final class ExamService {
     private void options(Connection c,long id,Config cfg)throws SQLException{
         exams.selection(c,id,cfg.mode,cfg.count);
         exams.options(c,id,cfg.instructions,cfg.shuffleQuestions,cfg.shuffleOptions,cfg.scorePolicy,cfg.resultRelease,cfg.answerRelease);
+        if(cfg.experience!=null)exams.experience(c,id,cfg.experience);
     }
     public long item(Access a,long id,long stamp,String action,long version,Integer order,BigDecimal points)throws SQLException{
         if(!Set.of("add","remove","revise").contains(action) || order!=null && order<0

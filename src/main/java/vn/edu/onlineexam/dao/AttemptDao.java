@@ -16,7 +16,7 @@ public final class AttemptDao extends QuestionCatalogDao {
         try(var p=c.prepareStatement("SELECT UTC_TIMESTAMP(3)");var r=p.executeQuery()){r.next();return r.getObject(1,LocalDateTime.class);}
     }
     public Map<String,Object> exam(Connection c,long id)throws SQLException{
-        return one(c,"SELECT id,title,status,"+vn.edu.onlineexam.model.WarningRule.projection()+"JSON_VALUE(policy_snapshot_json,'$.webcam.live') live,JSON_VALUE(policy_snapshot_json,'$.webcam.photo') photo,JSON_VALUE(policy_snapshot_json,'$.webcam.mode') webcam_mode,policy_snapshot_json->>'$.max_tab_switches' tabs,policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,policy_snapshot_json->>'$.max_fullscreen_exits' exits,policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,COALESCE(JSON_VALUE(e.policy_snapshot_json,'$.reload_warning_at' RETURNING UNSIGNED),3) reload_warning_at,policy_snapshot_json->>'$.enforcement.version' policy_version,policy_snapshot_json->>'$.enforcement.enabled' enforced,policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,policy_snapshot_json->>'$.enforcement.penalty_points' penalty,max_attempts,duration_minutes,grading_policy,policy_snapshot_json,shuffle_questions,shuffle_options FROM exams e WHERE id=? FOR SHARE",id);
+        return one(c,"SELECT id,title,status,"+vn.edu.onlineexam.model.ExamExperience.PROJECTION+vn.edu.onlineexam.model.WarningRule.projection()+"JSON_VALUE(policy_snapshot_json,'$.webcam.live') live,JSON_VALUE(policy_snapshot_json,'$.webcam.photo') photo,JSON_VALUE(policy_snapshot_json,'$.webcam.mode') webcam_mode,policy_snapshot_json->>'$.max_tab_switches' tabs,policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,policy_snapshot_json->>'$.max_fullscreen_exits' exits,policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,COALESCE(JSON_VALUE(e.policy_snapshot_json,'$.reload_warning_at' RETURNING UNSIGNED),3) reload_warning_at,policy_snapshot_json->>'$.enforcement.version' policy_version,policy_snapshot_json->>'$.enforcement.enabled' enforced,policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,policy_snapshot_json->>'$.enforcement.penalty_points' penalty,max_attempts,duration_minutes,grading_policy,policy_snapshot_json,shuffle_questions,shuffle_options FROM exams e WHERE id=? FOR SHARE",id);
     }
     public List<Map<String,Object>> windows(Connection c,long exam,long student)throws SQLException{
         return windows(c,exam,student,true);
@@ -70,7 +70,7 @@ public final class AttemptDao extends QuestionCatalogDao {
     private Map<String,Object> attemptDetail(Connection c,long id,long student,boolean lock)throws SQLException{
         return one(c,"""
             SELECT a.*,UTC_TIMESTAMP(3) server_now,e.title,e.status exam_status,e.pass_percentage,e.grading_policy,
-            """+vn.edu.onlineexam.model.WarningRule.projection()+"""
+            """+vn.edu.onlineexam.model.ExamExperience.PROJECTION+vn.edu.onlineexam.model.WarningRule.projection()+"""
             COALESCE(JSON_VALUE(e.policy_snapshot_json,'$.reload_warning_at' RETURNING UNSIGNED),3) reload_warning_at,
             e.policy_snapshot_json->>'$.warn_on_focus_loss' monitor_focus,
             e.policy_snapshot_json->>'$.require_fullscreen' monitor_fullscreen,
@@ -201,7 +201,10 @@ public final class AttemptDao extends QuestionCatalogDao {
     }
     public Map<String,Object> questionMedia(Connection c,long attempt,long attachment)throws SQLException{
         return one(c,"""
-            SELECT m.storage_key,m.media_type,m.size_bytes
+            SELECT m.storage_key,m.media_type,m.size_bytes,
+            (m.id=(SELECT MAX(current_media.id) FROM question_attachments current_media
+              WHERE current_media.question_version_id=x.question_version_id AND current_media.option_id IS NULL
+                AND current_media.storage_key LIKE 'question-media/%' AND current_media.media_type LIKE 'audio/%')) current_audio
             FROM attempt_questions aq JOIN exam_attempts a ON a.id=aq.attempt_id
             JOIN exam_questions x ON x.id=aq.exam_question_id AND x.exam_id=a.exam_id
             JOIN question_attachments m ON m.question_version_id=x.question_version_id

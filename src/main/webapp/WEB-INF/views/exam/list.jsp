@@ -99,6 +99,7 @@
 <% } %>
 
 <script src="<%=examAsset(application,"js/async-form.js")%>"></script>
+<script src="<%=examAsset(application,"js/exam-experience.js")%>" defer></script>
 <%@ include file="../layout/app-shell-end.jspf" %>
 </body>
 </html>

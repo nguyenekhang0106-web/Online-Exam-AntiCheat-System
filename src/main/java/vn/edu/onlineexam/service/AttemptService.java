@@ -7,6 +7,7 @@ import java.time.*;
 import java.util.*;
 import vn.edu.onlineexam.dao.*;
 import vn.edu.onlineexam.model.StudentExamList;
+import vn.edu.onlineexam.model.ExamExperience;
 import vn.edu.onlineexam.model.WarningRule;
 import vn.edu.onlineexam.service.QuestionBankService.Access;
 import static vn.edu.onlineexam.dao.AttemptDao.num;
@@ -15,10 +16,11 @@ public final class AttemptService {
     private final JdbcUnitOfWork jdbc;
     private final AuthDao auth=new AuthDao();
     private final AttemptDao dao=new AttemptDao();
+    private final AttemptAudioDao audio=new AttemptAudioDao();
     public AttemptService(JdbcUnitOfWork jdbc){this.jdbc=jdbc;}
-    public record Admission(String title,long previous,int used,Integer limit,long open,String message,String enforcement,String webcam,boolean photo,boolean live,boolean fullscreen){}
+    public record Admission(String title,long previous,int used,Integer limit,long open,String message,String enforcement,String webcam,boolean photo,boolean live,boolean fullscreen,ExamExperience experience){}
     public record Item(Map<String,Object> question,List<Map<String,Object>> options){}
-    public record Paper(long id,String title,String state,long seconds,List<Item> items,boolean focus,boolean fullscreen,boolean paste,String webcam,int noFaceSeconds,int manyFaceSeconds,boolean photo,boolean live,Map<WarningRule,WarningRule.Mode> warningModes){
+    public record Paper(long id,String title,String state,long seconds,List<Item> items,boolean focus,boolean fullscreen,boolean paste,String webcam,int noFaceSeconds,int manyFaceSeconds,boolean photo,boolean live,Map<WarningRule,WarningRule.Mode> warningModes,ExamExperience experience){
         public boolean watched(WarningRule rule,boolean legacy){
             var mode=warningModes.get(rule);
             return mode==null?legacy:mode!=WarningRule.Mode.OFF;
@@ -62,7 +64,7 @@ public final class AttemptService {
         }
         int next=attempts.isEmpty()?1:Math.toIntExact(num(attempts.getFirst(),"attempt_no")+1);
         if(next>Short.MAX_VALUE && open==0)message="Đã hết số thứ tự lượt thi.";
-        return new Context(new Admission((String)e.get("title"),previous,attempts.size(),limit,open,message,enforcementNotice(e),webcam(e),policy(e,"photo"),policy(e,"live"),policy(e,"fullscreen_policy")),next,now,end,e,active.size()==1?active.getFirst():Map.of());
+        return new Context(new Admission((String)e.get("title"),previous,attempts.size(),limit,open,message,enforcementNotice(e),webcam(e),policy(e,"photo"),policy(e,"live"),policy(e,"fullscreen_policy"),ExamExperience.from(e)),next,now,end,e,active.size()==1?active.getFirst():Map.of());
     }
     private static int faceThreshold(Map<String,Object> row,Map<WarningRule,WarningRule.Mode> modes,WarningRule rule,String flag,String seconds,int fallback){
         var mode=modes.get(rule);
@@ -160,13 +162,16 @@ public final class AttemptService {
             for(var rule:WarningRule.values())if(rule.mode(attempt)!=null)modes.put(rule,rule.mode(attempt));
             return new Paper(id,(String)attempt.get("title"),state,seconds,items,policy(attempt,"monitor_focus"),policy(attempt,"monitor_fullscreen"),
                 policy(attempt,"monitor_paste"),webcam(attempt),faceThreshold(attempt,modes,WarningRule.NO_FACE,"no_face","no_seconds",5),
-                faceThreshold(attempt,modes,WarningRule.MULTIPLE_FACES,"many_faces","many_seconds",3),policy(attempt,"photo"),policy(attempt,"live"),Map.copyOf(modes));
+                faceThreshold(attempt,modes,WarningRule.MULTIPLE_FACES,"many_faces","many_seconds",3),policy(attempt,"photo"),policy(attempt,"live"),Map.copyOf(modes),ExamExperience.from(attempt));
         });
     }
     public Map<String,Object> questionMedia(Access a,long attempt,long attachment)throws SQLException{
         return questionMedia(a,attempt,attachment,null);
     }
     public Map<String,Object> questionMedia(Access a,long attempt,long attachment,String viewTicket)throws SQLException{
+        return questionMedia(a,attempt,attachment,viewTicket,null);
+    }
+    public Map<String,Object> questionMedia(Access a,long attempt,long attachment,String viewTicket,String playToken)throws SQLException{
         if(a==null || a.actor()==null || !"STUDENT".equals(a.role()))throw new SecurityException();
         return jdbc.read(c->{
             var active=auth.activeReadOnly(c,a.sessionRef());
@@ -177,14 +182,97 @@ public final class AttemptService {
             ExamClientLease.requireView(row,a.sessionRef(),viewTicket,now);
             entitled(c,row,a.actor().id(),now,false);
             var media = dao.questionMedia(c,attempt,attachment);
+            if(ExamExperience.from(row).managedAudio() && String.valueOf(media.get("media_type")).startsWith("audio/")){
+                String key=audioKey(media);
+                if(playToken==null || !audio.allows(c,attempt,key,uuid(playToken),a.sessionRef()))throw new SecurityException();
+            }
             media.put("media_deadline", ((LocalDateTime) row.get("deadline_at")).toInstant(java.time.ZoneOffset.UTC));
             return media;
+        });
+    }
+
+    private static String audioKey(Map<String,Object> media){
+        if(!String.valueOf(media.get("media_type")).startsWith("audio/") || num(media,"current_audio")==0)
+            throw new SecurityException();
+        return (String)media.get("storage_key");
+    }
+
+    private static String uuid(String value){
+        if(value==null || value.length()!=36 || !UUID.fromString(value).toString().equals(value))
+            throw new IllegalArgumentException();
+        return value;
+    }
+
+    public record AudioReceipt(long used,int limit,String state,String token,String reference,int resumeMs){}
+
+    public AudioReceipt audioPlay(Access a,long attempt,long attachment,String client,String operation,
+                                  String request,String token,String reference,int progress)throws SQLException{
+        if(!Set.of("status","open","recover","progress","finish","abandon").contains(operation)
+            || progress<0 || progress>86_400_000)throw new IllegalArgumentException();
+        if(Set.of("open","recover").contains(operation))uuid(request);
+        if(Set.of("progress","finish").contains(operation))uuid(token);
+        if(Set.of("recover","abandon").contains(operation))uuid(reference);
+        return run(a,true,c->{
+            var row=dao.lock(c,attempt,a.actor().id());
+            var now=serverNow(c,row,dao);
+            if(!"IN_PROGRESS".equals(row.get("status")) || expired(row,now))throw new SecurityException();
+            ExamClientLease.require(row,a.sessionRef(),client,now);
+            entitled(c,row,a.actor().id(),now);
+            var experience=ExamExperience.from(row);
+            if(!experience.managedAudio())throw new IllegalArgumentException();
+            String key=audioKey(dao.questionMedia(c,attempt,attachment));
+            var latest=audio.latest(c,attempt,key);
+            long used=audio.count(c,attempt,key);
+            int limit=experience.listenLimit();
+            boolean active=!latest.isEmpty() && latest.get("finished_at")==null;
+            String grant=(String)latest.get("request_id");
+            String recovery=(String)latest.get("recovery_id");
+            boolean owns=!latest.isEmpty() && a.sessionRef().equals(latest.get("session_ref"));
+            int position=latest.isEmpty()?0:(int)num(latest,"progress_ms");
+            boolean canRecover=active && recovery==null
+                && !now.isAfter(((LocalDateTime)latest.get("touched_at")).plusMinutes(15));
+            String state=active?(canRecover?"RESUMABLE":"INTERRUPTED")
+                :limit>0 && used>=limit?"EXHAUSTED":"READY";
+            switch(operation){
+                case "open" -> {
+                    if(active && owns && request.equals(grant) && recovery==null)
+                        return new AudioReceipt(used,limit,"GRANTED",(String)latest.get("play_token"),grant,position);
+                    if(audio.seen(c,attempt,key,request))return new AudioReceipt(used,limit,"STALE",null,grant,0);
+                    if(!"READY".equals(state))break;
+                    String fresh=UUID.randomUUID().toString();
+                    audio.open(c,attempt,key,request,fresh,a.sessionRef(),now);
+                    return new AudioReceipt(used+1,limit,"GRANTED",fresh,request,0);
+                }
+                case "recover" -> {
+                    if(!active || !reference.equals(grant))break;
+                    if(request.equals(recovery) && owns)
+                        return new AudioReceipt(used,limit,"GRANTED",(String)latest.get("play_token"),grant,position);
+                    if(!canRecover)break;
+                    String fresh=UUID.randomUUID().toString();
+                    audio.recover(c,num(latest,"id"),request,fresh,a.sessionRef(),now);
+                    return new AudioReceipt(used,limit,"GRANTED",fresh,grant,position);
+                }
+                case "progress","finish","abandon" -> {
+                    boolean discard=operation.equals("abandon");
+                    if(discard ? !reference.equals(grant) : !owns || !token.equals(latest.get("play_token")))
+                        return new AudioReceipt(used,limit,"STALE",null,grant,0);
+                    if(active){
+                        long elapsed=Duration.between((LocalDateTime)latest.get("opened_at"),now).toMillis();
+                        int allowed=experience.seekAllowed()?progress:
+                            (int)Math.min(progress,Math.max(0,elapsed)*(experience.speedAllowed()?4:1)+2500);
+                        audio.checkpoint(c,num(latest,"id"),allowed,now,!operation.equals("progress"));
+                    }
+                    state=operation.equals("progress") && active?"TRACKED":limit>0 && used>=limit?"EXHAUSTED":"READY";
+                }
+                default -> { }
+            }
+            return new AudioReceipt(used,limit,state,null,active?grant:null,0);
         });
     }
     public static final class ForcedSubmission extends IllegalStateException {
         public final Paper paper;
         ForcedSubmission(long id,String title){
-            paper=new Paper(id,title,"FORCED_SUBMITTED",0,List.of(),false,false,false,"OFF",0,0,false,false,Map.of());
+            paper=new Paper(id,title,"FORCED_SUBMITTED",0,List.of(),false,false,false,"OFF",0,0,false,false,Map.of(),ExamExperience.DEFAULT);
         }
     }
     public long save(Access a,long id,long question,long revision,Set<Long> selected)throws SQLException{

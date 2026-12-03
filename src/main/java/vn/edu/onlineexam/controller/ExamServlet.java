@@ -31,7 +31,30 @@ public final class ExamServlet extends HttpServlet {
             p(r,"instructions"),"on".equals(p(r,"shuffleQuestions")),"on".equals(p(r,"shuffleOptions")),
             Objects.requireNonNullElse(r.getParameter("scorePolicy"),"HIGHEST"),Objects.requireNonNullElse(r.getParameter("resultRelease"),"MANUAL"),
             Objects.requireNonNullElse(r.getParameter("answerRelease"),"NEVER"),p(r,"policy").isEmpty()?null:number(r,"policy"),
-            Objects.requireNonNullElse(r.getParameter("mode"),"FIXED"),p(r,"count").isBlank()?null:Integer.valueOf(p(r,"count")));
+            Objects.requireNonNullElse(r.getParameter("mode"),"FIXED"),p(r,"count").isBlank()?null:Integer.valueOf(p(r,"count")),
+            experience(r));
+    }
+    private static vn.edu.onlineexam.model.ExamExperience experience(HttpServletRequest r){
+        if(r.getParameter("pageSize")==null && r.getParameter("listenLimit")==null)return null;
+        return new vn.edu.onlineexam.model.ExamExperience(
+            experienceCount(r,"pageSize",Set.of("0","1","5","10","20")),
+            choiceValue(r,"audioPaging","GROUP","FIXED"),
+            experienceCount(r,"listenLimit",Set.of("0","1","2","3")),
+            choiceValue(r,"audioPause","ALLOW","DENY"),choiceValue(r,"audioSeek","ALLOW","DENY"),
+            choiceValue(r,"audioSpeed","ALLOW","DENY"));
+    }
+    private static boolean choiceValue(HttpServletRequest r,String name,String yes,String no){
+        String value=p(r,name);
+        if(!Set.of(yes,no).contains(value))throw new IllegalArgumentException();
+        return yes.equals(value);
+    }
+    private static int experienceCount(HttpServletRequest r,String name,Set<String> presets){
+        String value=p(r,name);
+        if(presets.contains(value))return Integer.parseInt(value);
+        if(!"CUSTOM".equals(value))throw new IllegalArgumentException();
+        int count=Integer.parseInt(p(r,name+"Custom"));
+        if(count<1 || count>100)throw new IllegalArgumentException();
+        return count;
     }
     private static void integerField(HttpServletRequest r,Map<String,String> errors,String field,int max,String message){
         try{int value=Integer.parseInt(p(r,field));if(value<1 || value>max)errors.put(field,message);}
@@ -65,6 +88,12 @@ public final class ExamServlet extends HttpServlet {
         choice(r,errors,"scorePolicy","Hãy chọn cách tính điểm hợp lệ.","HIGHEST","LATEST","FIRST");
         choice(r,errors,"resultRelease","Hãy chọn cách công bố kết quả hợp lệ.","MANUAL","IMMEDIATE","AFTER_CLOSE");
         choice(r,errors,"answerRelease","Hãy chọn cách công bố đáp án hợp lệ.","NEVER","AFTER_CLOSE","MANUAL");
+        for(String field:List.of("pageSize","listenLimit")){
+            String value=r.getParameter(field);
+            if("CUSTOM".equals(value))integerField(r,errors,field+"Custom",100,"Hãy nhập số nguyên từ 1 đến 100.");
+            else if("pageSize".equals(field))choice(r,errors,field,"Hãy chọn bố cục hợp lệ.","0","1","5","10","20","CUSTOM");
+            else choice(r,errors,field,"Hãy chọn giới hạn hợp lệ.","0","1","2","3","CUSTOM");
+        }
         return errors;
     }
     private static void choice(HttpServletRequest r,Map<String,String> errors,String field,String message,String... options){

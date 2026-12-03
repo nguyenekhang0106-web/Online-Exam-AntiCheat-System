@@ -1,0 +1,36 @@
+<%@ page pageEncoding="UTF-8" %>
+<%
+  String audioLabel=audioGroup==null?"Đoạn nghe câu "+audioQuestion.get("display_order"):
+      "Đoạn nghe câu "+audioGroup.first()+"–"+audioGroup.last();
+  int audioFirst=audioGroup==null?Integer.parseInt(String.valueOf(audioQuestion.get("display_order"))):audioGroup.first();
+  int audioLast=audioGroup==null?audioFirst:audioGroup.last();
+%>
+<div class="question-media-box exam-audio" data-audio-first="<%=audioFirst%>" data-audio-last="<%=audioLast%>">
+  <% if(p.experience().managedAudio()){ %>
+  <div class="exam-audio-controls" data-managed-audio="<%=audioQuestion.get("audio_id")%>"
+      data-limit="<%=p.experience().listenLimit()%>" data-pause="<%=p.experience().pauseAllowed()%>"
+      data-seek="<%=p.experience().seekAllowed()%>" data-speed="<%=p.experience().speedAllowed()%>">
+    <strong><%=escape(audioLabel)%></strong>
+    <audio data-question-media preload="none" disableRemotePlayback></audio>
+    <div class="exam-audio-actions">
+      <button class="btn btn-primary" data-audio-play type="button">Phát</button>
+      <button class="btn" data-audio-retry type="button" hidden>Thử tải lại đoạn nghe</button>
+      <button class="btn" data-audio-abandon type="button" hidden>Kết thúc phiên nghe</button>
+      <% if(p.experience().speedAllowed()){ %>
+      <label>Tốc độ <select data-audio-speed><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label>
+      <% } %>
+    </div>
+    <% if(p.experience().seekAllowed()){ %>
+    <input type="range" data-audio-progress min="0" max="1" step="0.1" value="0" aria-label="Vị trí phát" disabled>
+    <% } else { %>
+    <progress data-audio-progress max="1" value="0" aria-label="Tiến trình phát"></progress>
+    <% } %>
+    <span class="exam-audio-time" data-audio-time>0:00 / —</span>
+    <small><%=p.experience().pauseAllowed()?"Cho phép tạm dừng":"Không cho phép tạm dừng"%> · <%=p.experience().seekAllowed()?"Cho phép tua":"Không cho phép tua"%><%=p.experience().speedAllowed()?"":" · Tốc độ 1×"%></small>
+    <p data-audio-status role="status"><%=p.experience().listenLimit()==0?"Không giới hạn số lần nghe":"Tối đa "+p.experience().listenLimit()+" lần nghe. Đang kiểm tra số lượt đã dùng…"%></p>
+  </div>
+  <% } else { %>
+    <% if(p.experience().pageSize()>0 && audioGroup==null){ %><strong><%=escape(audioLabel)%></strong><% } %>
+    <audio data-question-media controls preload="none" aria-label="<%=escape(audioLabel)%>" <%=p.guarded()?"data-src":"src"%>="?action=media&amp;id=<%=p.id()%>&amp;attachment=<%=audioQuestion.get("audio_id")%>"></audio>
+  <% } %>
+</div>

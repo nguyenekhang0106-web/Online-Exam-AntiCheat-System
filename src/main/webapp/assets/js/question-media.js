@@ -66,6 +66,7 @@
         document.addEventListener(name, event => {
             const element = event.target;
             if (!(element instanceof Element) || !element.matches("[data-question-media]")) return;
+            if (element.closest("[data-managed-audio]")) return;
             const entry = get(element);
             if (name === "error" || (name !== "loadstart" && Date.now() - entry.loaded >= 90000)) renew(element, entry);
         }, true);
