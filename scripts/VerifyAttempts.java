@@ -609,6 +609,12 @@ class VerifyAttempts {
             sql(c,"INSERT INTO exams(subject_id,created_by,title,duration_minutes,max_attempts,pass_percentage) VALUES(1,2,'Exam4',20,2,50)");
         }
         AcceptAuth.base=java.net.URI.create("http://127.0.0.1:"+Integer.parseInt(args[0])+"/online-exam/");
+        if("1".equals(System.getenv("LIVE_CAMERA_PRIORITY_ONLY"))){
+            try(var c=factory.open()){
+                verifyMultiCamera7D5B(c,VerifyRoles.login("teacher@attempt.invalid"));
+            }
+            return;
+        }
         String listeningFixture=System.getenv("TOEIC_LISTENING_FIXTURE");
         if(listeningFixture!=null){
             for(String phase:List.of("draft","publish","draft","publish")){

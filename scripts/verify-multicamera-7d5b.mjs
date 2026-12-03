@@ -19,6 +19,7 @@ if (origin.protocol !== "http:" || origin.hostname !== "127.0.0.1"
 origin.protocol = "https:";
 origin.port = "18445";
 const appPath = origin.pathname.replace(/\/$/, "");
+const faceFixture = (await readFile("scripts/fixtures/astronaut.png")).toString("base64");
 
 await mkdir(screenshotDir, {recursive: true});
 const profile = await mkdtemp(join(process.cwd(), "target", "mc7d5b-edge-"));
@@ -110,10 +111,14 @@ try {
                     if (location.pathname.includes("/student/attempts")) {
                         navigator.mediaDevices.getUserMedia = async ({video, audio}) => {
                             if (!video || audio) throw Error("video-only fixture");
+                            const face=new Image();
+                            face.src="data:image/png;base64,"+${JSON.stringify(faceFixture)};
+                            await face.decode();
                             const canvas=document.createElement("canvas"); canvas.width=320;canvas.height=240;
                             const ctx=canvas.getContext("2d"); let tick=0;
                             const draw=()=>{ctx.fillStyle="#486879";ctx.fillRect(0,0,320,240);
-                                ctx.fillStyle="#eee";ctx.fillRect((tick+=4)%280,110,40,20)};
+                                ctx.drawImage(face,145,30,164,164,0,0,224,224);
+                                ctx.fillStyle="#eee";ctx.fillRect(236+(tick+=4)%72,195,12,12)};
                             draw();setInterval(draw,100);return canvas.captureStream(10);
                         };
                     }
@@ -177,11 +182,14 @@ try {
         const tab = await createIsolatedTab(st.cookie, true);
         await tab.goto("student/attempts?action=take&id=" + st.attemptId);
         await until(() => tab.eval("document.readyState === 'complete' && !!document.querySelector('[data-camera-start]')"), "student paper " + st.code);
+        await tab.call("Page.bringToFront");
         await tab.eval("document.querySelector('[data-camera-start]').click()");
         await until(() => tab.eval(`
             document.querySelector('[data-webcam] video')?.videoWidth > 0 &&
             window.__liveSockets.some(s => s.readyState === 1)
         `), "student live standby WSS " + st.code, 220);
+        await until(() => tab.eval("!!document.querySelector('[data-face-state=NORMAL]') && window.__aiResults>0"),
+            "single face confirmed by the real AI worker " + st.code);
         studentTabs.push({...st, tab});
     }
     console.log("PASS 7D.5B 5 students started cameras and standby WSS over HTTPS");
@@ -210,12 +218,21 @@ try {
         throw Error("Expected 0/4 active streams and 0 peers initially, got " + JSON.stringify(initialHeader));
     }
 
-    // Verify default AI prioritization sort: MC003 (2 AI events) first, MC005 (1 AI event) second!
+    // The real worker sees one face. Only the two seeded students should have AI events here.
+    const aiBefore = await teacher.eval(`(async () => {
+        const r=await fetch(location.pathname+'/participants?examId='+${examId}+'&sort=ai&pageSize=12');
+        if(!r.ok)throw Error('AI snapshot HTTP '+r.status);
+        return (await r.json()).items.filter(row=>row.faceEventCount>0)
+            .map(row=>[row.studentCode,row.faceEventCount]);
+    })()`);
+    if(JSON.stringify(aiBefore)!==JSON.stringify([["MC003",2],["MC005",1]])){
+        throw Error("Unexpected AI inputs to camera sort: "+JSON.stringify(aiBefore));
+    }
     const topTwoCodes = await teacher.eval(`
         [...document.querySelectorAll('#live-view .camera-card .camera-student-code')]
             .slice(0, 2).map(el => el.textContent)
     `);
-    if (!validation && (!topTwoCodes[0]?.includes("MC003") || !topTwoCodes[1]?.includes("MC005"))) {
+    if (!topTwoCodes[0]?.includes("MC003") || !topTwoCodes[1]?.includes("MC005")) {
         throw Error("Expected AI prioritization MC003 then MC005, got " + JSON.stringify(topTwoCodes));
     }
 
@@ -245,9 +262,21 @@ try {
         f.elements.camera.value = 'AI_ALERT';
         f.requestSubmit();
     })()`);
-    await until(() => teacher.eval(validation
-        ? "document.querySelector('#live-view').textContent.includes('MC003') && !document.querySelector('#live-view').textContent.includes('MC009')"
-        : "document.querySelectorAll('#live-view .camera-card').length === 2"), "filter AI_ALERT");
+    await until(() => teacher.eval(`(() => {
+        const cards=[...document.querySelectorAll('#live-view .camera-card .camera-student-code')];
+        return cards.length===2 && cards[0].textContent.includes('MC003') && cards[1].textContent.includes('MC005');
+    })()`), "filter AI_ALERT");
+
+    await teacher.eval(`(() => {
+        const f=document.querySelector('#camera-filters');
+        f.elements.camera.value='READY';
+        f.requestSubmit();
+    })()`);
+    await until(() => teacher.eval(`(() => {
+        const codes=[...document.querySelectorAll('#live-view .camera-card .camera-student-code')]
+            .map(el=>el.textContent.match(/MC\\d{3}/)?.[0]).sort();
+        return codes.join(',')==='MC001,MC002,MC003,MC004,MC005';
+    })()`), "filter READY returns exactly the five ready students");
 
     await teacher.eval("document.querySelector('#camera-reset').click()");
     await until(() => teacher.eval("document.querySelectorAll('#live-view .camera-card').length === 9"), "reset camera filters");
