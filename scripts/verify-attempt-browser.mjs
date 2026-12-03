@@ -72,6 +72,186 @@ try{ await (async()=>{
     await evaluate("document.querySelector('input[name=email]').value='student@subject.invalid';document.querySelector('input[type=password]').value="+JSON.stringify(password)+";document.querySelector('form').requestSubmit()");
     await until(()=>evaluate("location.pathname.endsWith('/account')"),"student login");
     }
+    if(process.argv.includes("--exam-start-transport")){
+        await call("Runtime.enable");
+        ws.addEventListener("message",event=>{
+            const {method,params}=JSON.parse(event.data);
+            if(method==="Runtime.consoleAPICalled" && params.args[0]?.value==="[exam-start]")
+                console.log("start stage",params.args[1]?.value);
+        });
+        await call("Page.addScriptToEvaluateOnNewDocument",{source:`
+            window.open=()=>null;
+            window.acquisitions=0;
+            navigator.mediaDevices.getUserMedia=async()=>{
+                acquisitions++;
+                const canvas=document.createElement("canvas");canvas.width=320;canvas.height=240;
+                const ctx=canvas.getContext("2d");
+                setInterval(()=>{ctx.fillStyle="#555";ctx.fillRect(0,0,320,240);},80);
+                return window.source=canvas.captureStream(12);
+            };
+            window.nativeFullscreen=Element.prototype.requestFullscreen;
+            Element.prototype.requestFullscreen=function(){
+                sessionStorage.setItem("fixtureFullscreen","requested");
+                return new Promise(()=>{});
+            };
+            const fetchReal=window.fetch;
+            window.fetch=async (url,options)=>{
+                if(!(options?.body instanceof URLSearchParams) || options.body.get("action")!=="start")return fetchReal(url,options);
+                sessionStorage.setItem("fixtureStarts",String(Number(sessionStorage.getItem("fixtureStarts"))+1));
+                if(window.startFault==="reject")return new Response("",{status:503});
+                const answer=await fetchReal(url,options);
+                if(window.startFault==="lost" && answer.status===200)throw new TypeError("fixture lost committed response");
+                return answer;
+            };
+            document.addEventListener("DOMContentLoaded",()=>{
+                const prep=document.querySelector("#exam-preflight");
+                if(prep)prep.dataset.fullscreen="true";
+            });
+        `});
+        await call("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+        await navigate("student/attempts?action=start&exam="+id);
+        await until(()=>evaluate("document.querySelector('#exam-launch')?.hidden===false"),"launch link ready");
+        await evaluate("document.querySelector('#exam-launch').click()");
+        const inside=expression=>evaluate(`(() => {
+            const win=document.querySelector("#exam-frame")?.contentWindow;
+            const doc=win?.document;
+            return (${expression});
+        })()`);
+        await until(()=>inside("doc?.readyState==='complete' && !!doc.querySelector('[data-camera-start]')"),"same-tab fallback preparation");
+        await evaluate(`(() => {
+            const frame=document.querySelector("#exam-frame");
+            frame.contentDocument.querySelector("#exam-preflight").dataset.fullscreen="true";
+            Object.defineProperty(frame,"requestFullscreen",{value:()=>{
+                sessionStorage.setItem("fixtureFullscreen","requested");
+                return new Promise(()=>{});
+            }});
+        })()`);
+        await inside("doc.querySelector('[data-camera-start]').click()");
+        const ready="!doc.querySelector('button[value=start]').disabled && win.acquisitions===1";
+        await until(()=>inside(ready),"first acquired camera ready");
+        await inside("win.startFault='reject',doc.querySelector('button[value=start]').click()");
+        await until(()=>inside("doc.querySelector('#exam-start-status').textContent.includes('thử lại sau') && "+ready),"HTTP failure leaves healthy camera and retry enabled");
+        if(await inside("Number(win.sessionStorage.getItem('fixtureStarts'))")!==1)throw Error("failed POST duplicated");
+        if(await inside("win.sessionStorage.getItem('fixtureFullscreen')")!=="requested")throw Error("fullscreen not initiated");
+        await pause(33000);
+        await inside(`(() => {
+            const track=win.source.getVideoTracks()[0], b=doc.querySelector("button[value=start]");
+            Object.defineProperty(track,"muted",{configurable:true,value:true});
+            win.setTimeout(()=>delete track.muted,550);
+            win.startFault="lost";
+            b.click();b.click();b.click();
+            return true;
+        })()`);
+        await until(()=>inside("!!doc?.querySelector('#remaining')"),"start recovered to the committed attempt",250);
+        if(await inside("Number(win.sessionStorage.getItem('fixtureStarts'))")!==2)throw Error("recovery resent POST");
+        await inside("doc.querySelector('#confirm').click()");
+        await until(()=>inside("!!doc?.querySelector('button[value=submit]')"),"submit first attempt");
+        await inside("doc.querySelector('button[value=submit]').click()");
+        await until(()=>inside("!doc?.querySelector('#remaining,button[value=submit]')"),"submitted first attempt");
+        await call("Emulation.setDeviceMetricsOverride",{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+        await navigate("student/attempts?action=workspace&inline=1&exam="+id);
+        await until(()=>inside("doc?.readyState==='complete' && !!doc.querySelector('[data-camera-start]')"),"desktop second attempt preparation");
+        await evaluate("Element.prototype.requestFullscreen=window.nativeFullscreen; document.querySelector('#exam-frame').contentDocument.querySelector('#exam-preflight').dataset.fullscreen='true'");
+        await inside("doc.querySelector('[data-camera-start]').click()");
+        await until(()=>inside(ready),"desktop second attempt first camera acquisition");
+        await call("Runtime.evaluate",{userGesture:true,expression:"document.querySelector('#exam-frame').contentDocument.querySelector('button[value=start]').click()"});
+        await until(()=>inside("!!doc?.querySelector('#remaining') && document.fullscreenElement===document.querySelector('#exam-frame')"),"desktop native fullscreen survives immediate second start");
+        if(await inside("Number(win.sessionStorage.getItem('fixtureStarts'))")!==3)throw Error("expected exactly three POSTs across two attempts and one failure");
+        console.log("PASS blocked popup, unresolved fullscreen without activation, retry after HTTP 503, 33s camera ready, transient mute at click, no repeat POST after lost committed response and second immediate start with native desktop fullscreen");
+        return;
+    }
+    if(process.argv.includes("--mobile-camera-start")){
+        await call("Runtime.enable");
+        ws.addEventListener("message",event=>{
+            const {method,params}=JSON.parse(event.data);
+            if(method==="Runtime.consoleAPICalled" && params.args[0]?.value==="[exam-start]")
+                console.log("preflight stage",params.args[1]?.value);
+        });
+        await call("Page.addScriptToEvaluateOnNewDocument",{source:`
+            let paint, timer;
+            window.acquisitions=0;
+            window.scene="#555";
+            const realPlay=HTMLMediaElement.prototype.play;
+            const realFrame=HTMLVideoElement.prototype.requestVideoFrameCallback;
+            // Expose a callback API that reports only some frames, as on a throttled compositor.
+            HTMLVideoElement.prototype.requestVideoFrameCallback=function(callback){
+                return realFrame.call(this,(now,metadata)=>{
+                    if(window.suppressCompositor) this.requestVideoFrameCallback(callback);
+                    else callback(now,metadata);
+                });
+            };
+            HTMLVideoElement.prototype.play=function(){
+                if(!window.allowPlayback)return Promise.reject(new DOMException("fixture","NotAllowedError"));
+                return realPlay.call(this);
+            };
+            navigator.mediaDevices.getUserMedia=async()=>{
+                acquisitions++;
+                const canvas=document.createElement("canvas");canvas.width=320;canvas.height=240;
+                paint=canvas.getContext("2d");
+                clearInterval(timer);
+                timer=setInterval(()=>{paint.fillStyle=scene;paint.fillRect(0,0,320,240);},80);
+                return window.source=canvas.captureStream(12);
+            };
+        `});
+        await call("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+        await navigate("student/attempts?action=start&focus=1&inline=1&exam="+id);
+        const enabled="!document.querySelector('button[value=start]').disabled";
+        const ready="document.querySelector('[data-webcam]').dataset.cameraState==='ready'";
+        await until(()=>evaluate("document.readyState==='complete' && !!document.querySelector('[data-camera-start]')"),"required camera preflight");
+        await evaluate("document.querySelector('[data-camera-start]').click()");
+        await until(()=>evaluate("document.querySelector('[data-camera-start]').textContent.includes('Phát lại') && acquisitions===1 && !("+enabled+")"),"blocked autoplay does not admit");
+        await evaluate("window.allowPlayback=true;window.suppressCompositor=true;document.querySelector('[data-camera-start]').click()");
+        await until(()=>evaluate(ready+" && "+enabled),"decoded frames without compositor callback enable start");
+        await evaluate('window.scene="#000"');
+        await pause(1800);
+        if(!await evaluate(enabled))throw Error("one brief black episode disabled admission");
+        await evaluate('window.scene="#555"');
+        await pause(900);
+        await evaluate(`(() => {
+            const v=document.querySelector("video");
+            v.style.position="fixed"; v.style.top="-1000px";
+            v.pause();
+            window.buttonChanges=[];
+            const b=document.querySelector('button[value=start]');
+            new MutationObserver(()=>buttonChanges.push(b.disabled)).observe(b,{attributes:true,attributeFilter:["disabled"]});
+        })()`);
+        await pause(1000);
+        await call("Emulation.setDeviceMetricsOverride",{width:844,height:390,deviceScaleFactor:1,mobile:true});
+        if(!await evaluate(enabled+" && !buttonChanges.includes(true) && source.active"))throw Error("offscreen/rotation revoked verified camera");
+        await evaluate(`(() => {
+            const v=document.querySelector("video");
+            v.style.cssText="";
+            v.scrollIntoView({block:"center",behavior:"instant"});
+            return v.play();
+        })()`);
+        await until(()=>evaluate(`(() => {
+            const r=document.querySelector("video").getBoundingClientRect();
+            return r.height>0 && r.bottom>0 && r.top<innerHeight;
+        })()`),"preview visible again after orientation");
+        await pause(700);
+        await evaluate("window.scene='#000'");
+        await until(()=>evaluate("!("+enabled+") && !("+ready+")"),"persistent unusable visible preview eventually locks start",95);
+        await evaluate("window.scene='#555'");
+        await until(()=>evaluate(ready+" && "+enabled),"recovery unlocks after usable frames");
+        await evaluate("source.getVideoTracks()[0].dispatchEvent(new Event('ended'))");
+        await until(()=>evaluate("!source.active && !("+enabled+")"),"ended track invalidates admission");
+        await evaluate("document.querySelector('[data-camera-start]').click()");
+        await until(()=>evaluate(ready+" && "+enabled+" && acquisitions===2"),"new source after track end");
+        await call("Runtime.evaluate",{userGesture:true,expression:`(() => {
+            const button=document.querySelector("button[value=start]");
+            button.click();button.click();button.click();
+        })()`});
+        try{await until(()=>evaluate("!!document.querySelector('#remaining')"),"one start reaches real exam");}
+        catch(error){
+            console.log(await evaluate(`({action:new URL(location.href).searchParams.get("action"),
+                status:document.querySelector("#exam-start-status")?.textContent,
+                enabled:document.querySelector("button[value=start]")?.disabled===false,
+                paper:!!document.querySelector("#exam-client-gate")})`));
+            throw error;
+        }
+        console.log("PASS Edge required-camera start with suppressed callbacks, brief/long black gap, offscreen pause, orientation, autonomy recovery, ended track and repeated clicks");
+        return;
+    }
     if(process.argv.includes("--mobile-camera")){
         const face=await readFile("scripts/fixtures/astronaut.png");
         const resources=[];

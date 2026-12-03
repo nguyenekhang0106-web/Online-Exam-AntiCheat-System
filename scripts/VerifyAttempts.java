@@ -609,6 +609,78 @@ class VerifyAttempts {
             sql(c,"INSERT INTO exams(subject_id,created_by,title,duration_minutes,max_attempts,pass_percentage) VALUES(1,2,'Exam4',20,2,50)");
         }
         AcceptAuth.base=java.net.URI.create("http://127.0.0.1:"+Integer.parseInt(args[0])+"/online-exam/");
+        String listeningFixture=System.getenv("TOEIC_LISTENING_FIXTURE");
+        if(listeningFixture!=null){
+            for(String phase:List.of("draft","publish","draft","publish")){
+                var importer=new ProcessBuilder("node","scripts/import-toeic-listening.mjs",listeningFixture,
+                    phase,AcceptAuth.base.toString(),"1").inheritIO();
+                importer.environment().put("TOEIC_TEACHER_EMAIL","teacher@attempt.invalid");
+                importer.environment().put("TOEIC_TEACHER_PASSWORD",VerifyRoles.password);
+                check(importer.start().waitFor()==0,"listening import "+phase);
+            }
+            try(var c=factory.open()){
+                check(mediaCount(c,"SELECT COUNT(*) FROM exams WHERE title LIKE 'TOEIC Listening (%)' AND status='PUBLISHED' AND duration_minutes=45 AND max_attempts=2 AND shuffle_questions=0 AND shuffle_options=0")==2,"two fixed listening exams");
+                check(mediaCount(c,"""
+                    SELECT COUNT(*) FROM exam_questions a
+                    JOIN exams x ON x.id=a.exam_id AND x.title='TOEIC Listening (Full Anti-Cheat)'
+                    JOIN exam_questions b ON b.question_version_id=a.question_version_id AND b.fixed_order=a.fixed_order
+                    JOIN exams y ON y.id=b.exam_id AND y.title='TOEIC Listening (No Webcam)'
+                    """)==100,"same 100 question versions and fixed positions");
+                check(mediaCount(c,"SELECT COUNT(*) FROM exam_public_assignments")==2,"two independent PUBLIC assignments");
+                check(mediaCount(c,"SELECT COUNT(*) FROM question_attachments")==60,"54 audio and six photo attachments without duplication");
+                check(mediaCount(c,"""
+                    SELECT COUNT(*) FROM exams x JOIN exams y
+                    WHERE x.title='TOEIC Listening (Full Anti-Cheat)' AND y.title='TOEIC Listening (No Webcam)'
+                      AND x.policy_snapshot_json->>'$.webcam.mode'='REQUIRED'
+                      AND x.policy_snapshot_json->>'$.webcam.photo'='1' AND x.policy_snapshot_json->>'$.webcam.live'='1'
+                      AND y.policy_snapshot_json->>'$.webcam.mode'='OFF'
+                      AND y.policy_snapshot_json->>'$.webcam.photo'='0' AND y.policy_snapshot_json->>'$.webcam.live'='0'
+                      AND x.policy_snapshot_json->>'$.warning_modes.NO_FACE'='OFFICIAL'
+                      AND x.policy_snapshot_json->>'$.warning_modes.MULTIPLE_FACES'='OFFICIAL'
+                      AND y.policy_snapshot_json->>'$.warning_modes.NO_FACE'='OFF'
+                      AND y.policy_snapshot_json->>'$.warning_modes.MULTIPLE_FACES'='OFF'
+                      AND JSON_REMOVE(x.policy_snapshot_json,'$.policy_id','$.policy_name','$.webcam','$.warning_modes.NO_FACE','$.warning_modes.MULTIPLE_FACES')=
+                          JSON_REMOVE(y.policy_snapshot_json,'$.policy_id','$.policy_name','$.webcam','$.warning_modes.NO_FACE','$.warning_modes.MULTIPLE_FACES')
+                    """)==1,"published snapshots only differ in camera rules and display name");
+                var student=VerifyRoles.login("student@subject.invalid");
+                String token=csrf(student);
+                String schedule=student.send("student/schedule",null).body();
+                check(schedule.contains("TOEIC Listening (Full Anti-Cheat)") && schedule.contains("TOEIC Listening (No Webcam)"),"eligible student sees both public exams");
+                for(boolean webcam:List.of(true,false)){
+                    long exam=scalar(c,"SELECT id FROM exams WHERE duration_minutes=? AND title='TOEIC Listening ("+(webcam?"Full Anti-Cheat":"No Webcam")+")'",45);
+                    long previous=0;
+                    for(int round=0;round<2;round++){
+                        String start=token+"&action=start&exam="+exam+"&previous="+previous;
+                        if(webcam && round==0)status(student,start,409);
+                        status(student,start+(webcam?"&cameraReady=ready":""),303);
+                        long attempt=scalar(c,"SELECT MAX(id) FROM exam_attempts WHERE exam_id=?",exam);
+                        String client=UUID.randomUUID().toString();
+                        var heartbeat=student.send("student/proctoring/heartbeat",token+"&attempt="+attempt+"&client="+client+"&lease=claim");
+                        check(heartbeat.statusCode()==204,"guarded listening lease");
+                        if(round==0){
+                            var request=java.net.http.HttpRequest.newBuilder(AcceptAuth.base.resolve("student/attempts?action=take&id="+attempt))
+                                .header("X-Exam-Client",client).GET().build();
+                            var response=student.http.send(request,java.net.http.HttpResponse.BodyHandlers.ofString());
+                            String paper=response.body();
+                            check(response.statusCode()==200 && paper.split("<audio ",-1).length==55
+                                && paper.split("data-listening-audio-link",-1).length==47
+                                && !paper.contains("[[LISTENING:") && !paper.contains("Maya offered to do it.")
+                                && !paper.contains("name=\"correct\""),"54 players, 46 shared links, no markers, transcripts or answer fields");
+                        }
+                        long question=scalar(c,"SELECT id FROM attempt_questions WHERE attempt_id=? AND display_order=1",attempt);
+                        long option=scalar(c,"SELECT option_id FROM attempt_option_orders WHERE attempt_question_id=? AND display_order=1",question);
+                        status(student,token+"&action=save&id="+attempt+"&client="+client+"&question="+question+"&revision=0&option="+option,303);
+                        status(student,token+"&action=submit&id="+attempt+"&client="+client,303);
+                        previous=attempt;
+                    }
+                    status(student,token+"&action=start&exam="+exam+"&previous="+previous+(webcam?"&cameraReady=ready":""),409);
+                    check(scalar(c,"SELECT COUNT(*) FROM exam_attempts WHERE exam_id=? AND status='SUBMITTED' AND graded_at IS NOT NULL",exam)==2,
+                        "two independent graded attempts with no third attempt");
+                }
+            }
+            System.out.println("PASS two full listening exams imported and published via HTTP, policy parity, shared media and versions, guarded paper, autosave and graded two-attempt cap, idempotent resume");
+            return;
+        }
         verifySingleFlight(factory);
 
         if("1".equals(System.getenv("FORCED_EVIDENCE_TEST"))){

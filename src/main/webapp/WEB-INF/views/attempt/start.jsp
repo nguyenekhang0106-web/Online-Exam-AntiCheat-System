@@ -30,7 +30,7 @@
   <% if(!focused && (p.open()!=0 || p.message().isEmpty())){ %>
     <a class="btn btn-primary" id="exam-launch" href="?action=workspace&amp;exam=${exam}" hidden>Mở cửa sổ thi</a>
     <p id="exam-window-status" role="status" hidden></p>
-    <script src="../assets/js/exam-window.js" defer></script>
+    <script src="<%=examAsset(application,"js/exam-window.js")%>" defer></script>
   <% } %>
   <div id="exam-preflight" data-fullscreen="<%=p.fullscreen()%>">
   <% if(focused && p.fullscreen() && (p.open()!=0 || p.message().isEmpty())){ %>
@@ -49,6 +49,8 @@
         <% if("REQUIRED".equals(p.webcam())){ %><input type="hidden" name="cameraReady"><% } %>
         <button <%="REQUIRED".equals(p.webcam())?"disabled":""%> class="btn-primary" name="action" value="start">Bắt đầu làm bài</button>
       </form>
+      <p id="exam-start-status" role="status" hidden></p>
+      <a id="exam-start-navigation" class="btn" hidden>Tiếp tục vào phòng thi</a>
     <% } %>
     <% if(!focused){ %><a class="btn" href="schedule">Lịch thi</a>
     <a class="btn" href="attempts">Lịch sử lượt thi</a><% } %>

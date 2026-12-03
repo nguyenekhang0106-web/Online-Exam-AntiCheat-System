@@ -5,13 +5,27 @@ export function attachWebcam(panel) {
     const stop = panel.querySelector("[data-camera-stop]");
     const notice = panel.querySelector("[role=status]");
     const confirmation = document.querySelector("input[name=cameraReady]");
+    const frameGrace = 8000, muteGrace = 2000, aiGrace = 1100;
     const sample = document.createElement("canvas");
     sample.width = 12;
     sample.height = 9;
     const pixels = sample.getContext("2d", {willReadFrequently:true});
     let stream, generation = 0, permissionToken, timer, frameCallback;
-    let hasFrame = false, reportedIssue = false, gestureRequired = false;
-    let lastFrame, lastMedia, presented, lastPresented, retries, playAttempt = 0, terminal = false;
+    let hasFrame = false, admitted = false, gestureRequired = false;
+    let lastFrame, stalledSince, mutedSince, recoveryAt, lastMedia, presented, lastPresented, lastDecoded;
+    let retries, goodFrames, playAttempt = 0, terminal = false;
+    let finishStartCheck;
+
+    const source = () => stream?.getVideoTracks()[0];
+    function diagnose(event) {
+        const track = source();
+        console.debug("[exam-camera]", event, {
+            track: track?.readyState, muted: track?.muted, enabled: track?.enabled,
+            paused: video.paused, readyState: video.readyState, width: video.videoWidth, height: video.videoHeight,
+            mediaTime: Number(video.currentTime.toFixed(2)), visibility: document.visibilityState,
+            frameAgeMs: lastFrame === undefined ? null : Math.round(performance.now() - lastFrame)
+        });
+    }
 
     function finishPermission(token) {
         if (permissionToken !== token) return;
@@ -20,10 +34,15 @@ export function attachWebcam(panel) {
     }
 
     function ready(value) {
+        if (value === admitted) return;
+        admitted = value;
         if (confirmation) {
             confirmation.value = value ? "ready" : "";
-            confirmation.form.querySelector("button[value=start]").disabled = !value;
+            confirmation.form.toggleAttribute("data-camera-verified",value);
+            if (!confirmation.form.hasAttribute("data-start-pending"))
+                confirmation.form.querySelector("button[value=start]").disabled = !value;
         }
+        diagnose(value ? "frame-verified" : "readiness-lost");
     }
     function release(message, needsRecovery = false) {
         if (permissionToken !== undefined) finishPermission(permissionToken);
@@ -33,10 +52,11 @@ export function attachWebcam(panel) {
         cancelFrameWatch();
         panel.dispatchEvent(new Event("webcam:stopped"));
         ready(false);
+        finishStartCheck?.(false);
         if (stream) for (const track of stream.getTracks()) track.stop();
         stream = null;
-        hasFrame = reportedIssue = gestureRequired = false;
-        presented = lastPresented = lastMedia = undefined;
+        hasFrame = gestureRequired = false;
+        presented = lastPresented = lastMedia = lastDecoded = lastFrame = mutedSince = undefined;
         video.srcObject = null;
         video.hidden = true;
         if (stop) stop.hidden = true;
@@ -57,7 +77,7 @@ export function attachWebcam(panel) {
         const token = generation;
         function received(_, metadata) {
             if (generation !== token) return;
-            presented = metadata.mediaTime;
+            presented = metadata.presentedFrames ?? metadata.mediaTime;
             frameCallback = video.requestVideoFrameCallback(received);
         }
         frameCallback = video.requestVideoFrameCallback(received);
@@ -65,18 +85,19 @@ export function attachWebcam(panel) {
     function loseFrame() {
         if (!hasFrame) return;
         hasFrame = false;
-        ready(false);
         panel.dispatchEvent(new Event("webcam:frames-lost"));
     }
-    function previewIssue(message) {
+    function previewIssue(message, sourceInterrupted = false) {
         loseFrame();
+        ready(false);
+        const changed = panel.dataset.cameraState !== "interrupted" || notice.textContent !== message;
         panel.dataset.cameraState = "interrupted";
         if (notice.textContent !== message) notice.textContent = message;
         start.disabled = false;
         start.textContent = "Phát lại hình camera";
-        if (!reportedIssue) {
-            reportedIssue = true;
-            panel.dispatchEvent(new Event("webcam:interrupted"));
+        if (changed) {
+            diagnose(sourceInterrupted ? "source-interrupted" : "preview-unavailable");
+            if (sourceInterrupted) panel.dispatchEvent(new Event("webcam:interrupted"));
         }
     }
     function playPreview(reattach = false) {
@@ -87,21 +108,22 @@ export function attachWebcam(panel) {
             // Detach only the local player. The source track remains owned by this attempt.
             video.srcObject = null;
             video.srcObject = stream;
-            presented = lastPresented = lastMedia = undefined;
+            presented = lastPresented = lastMedia = lastDecoded = undefined;
             watchFrames();
         }
         const blocked = error => {
             if (attempt !== playAttempt || document.hidden) return;
             if (error.name === "NotAllowedError") gestureRequired = true;
-            previewIssue(gestureRequired ? "Hãy nhấn Phát lại hình camera để trình duyệt cho phép phát."
-                : "Không phát được hình camera. Hãy thử phát lại.");
+            if (!admitted && gestureRequired) previewIssue("Hãy nhấn Phát lại hình camera để trình duyệt cho phép phát.");
         };
         try { Promise.resolve(video.play()).catch(blocked); }
         catch (error) { blocked(error); }
     }
     function resumePreview() {
         if (!stream || document.hidden) return;
-        lastFrame = performance.now();
+        stalledSince = performance.now();
+        recoveryAt = stalledSince + frameGrace;
+        goodFrames = 0;
         retries = 0;
         lastPresented = presented;
         lastMedia = video.currentTime;
@@ -111,13 +133,19 @@ export function attachWebcam(panel) {
     function inspectFrame() {
         if (document.hidden || !stream) return;
         const now = performance.now();
-        const track = stream.getVideoTracks()[0];
-        const newFrame = typeof video.requestVideoFrameCallback === "function"
-            ? presented !== undefined && presented !== lastPresented : video.currentTime > 0 && video.currentTime !== lastMedia;
+        const track = source();
+        const clockMoved = video.currentTime > 0 && video.currentTime !== lastMedia;
+        const decoded = video.getVideoPlaybackQuality?.()?.totalVideoFrames;
+        const compositorMoved = presented !== undefined && presented !== lastPresented;
+        const decoderMoved = decoded > 0 && decoded !== lastDecoded;
+        // The compositor can stop calling back when the preview goes offscreen.
+        // Some engines expose a playback clock but no usable decoded-frame counter.
+        const newFrame = compositorMoved || decoderMoved || clockMoved;
+        lastPresented = presented;
+        lastMedia = video.currentTime;
+        lastDecoded = decoded;
         if (track.readyState === "live" && track.enabled && !track.muted && !video.paused
             && video.readyState >= 2 && video.videoWidth && video.videoHeight && newFrame && pixels) {
-            lastPresented = presented;
-            lastMedia = video.currentTime;
             let usable = false;
             try {
                 pixels.clearRect(0,0,sample.width,sample.height);
@@ -128,30 +156,61 @@ export function attachWebcam(panel) {
             } catch { /* A frame may become unavailable between readiness and drawing. */ }
             if (usable) {
                 lastFrame = now;
-                retries = 0;
-                gestureRequired = false;
-                if (!hasFrame) {
-                    const announce = panel.dataset.cameraState !== "ready";
-                    hasFrame = true;
-                    reportedIssue = false;
-                    ready(true);
-                    start.disabled = true;
-                    if (stop) stop.hidden = false;
-                    panel.dataset.cameraState = "ready";
-                    notice.textContent = "Camera sẵn sàng.";
-                    if (announce) panel.dispatchEvent(new Event("webcam:ready"));
+                stalledSince = now;
+                if (++goodFrames >= 2) {
+                    retries = 0;
+                    gestureRequired = false;
+                    if (!admitted) {
+                        ready(true);
+                        start.disabled = true;
+                        if (stop) stop.hidden = false;
+                        panel.dataset.cameraState = "ready";
+                        notice.textContent = "Camera sẵn sàng.";
+                        panel.dispatchEvent(new Event("webcam:ready"));
+                    }
                 }
+                if (admitted && confirmation) {
+                    if (notice.textContent !== "Camera sẵn sàng.") notice.textContent = "Camera sẵn sàng.";
+                    if (finishStartCheck) finishStartCheck(true);
+                }
+                // Clock progress alone can keep preflight responsive, but where a
+                // decoder counter exists AI requires evidence of a new decoded frame.
+                if (!compositorMoved && !decoderMoved && decoded > 0) {
+                    loseFrame();
+                    return;
+                }
+                hasFrame = true;
                 panel.dispatchEvent(new CustomEvent("webcam:frame",{detail:now}));
                 return;
             }
             loseFrame();
         }
-        if (now - lastFrame > 1100) loseFrame();
-        if (now - lastFrame < 4000 || gestureRequired) return;
-        previewIssue("Khung hình camera bị gián đoạn. Hãy thử phát lại nếu ảnh chưa trở về.");
-        if (!track.muted && retries < 2) {
+        if (now - (lastFrame ?? stalledSince) > aiGrace) loseFrame();
+        if (now - stalledSince > aiGrace) goodFrames = 0;
+        if (track.muted || !track.enabled) {
+            mutedSince ??= now;
+            if (now - mutedSince >= muteGrace)
+                previewIssue("Camera tạm gián đoạn. Hãy quay lại màn hình thi và thử phát lại.", true);
+            return;
+        }
+        mutedSince = undefined;
+        // Offscreen pauses and frame delays do not revoke a previously verified
+        // source. A start click still requires a recent usable frame.
+        const rect = video.getBoundingClientRect();
+        if (rect.bottom <= 0 || rect.top >= innerHeight || !rect.width || !rect.height) {
+            if (admitted && confirmation && now - lastFrame > frameGrace &&
+                notice.textContent !== "Camera đang bật. Hình xem trước đang ngoài màn hình.") {
+                notice.textContent = "Camera đang bật. Hình xem trước đang ngoài màn hình.";
+            }
+            stalledSince = now;
+            return;
+        }
+        if (now - stalledSince < frameGrace) return;
+        previewIssue(gestureRequired ? "Hãy nhấn Phát lại hình camera để trình duyệt cho phép phát."
+            : "Camera đã bật nhưng hình xem trước chưa cập nhật. Hãy giữ hình camera trong màn hình và thử phát lại.");
+        if (!gestureRequired && retries < 2 && now >= recoveryAt) {
             retries++;
-            lastFrame = now;
+            recoveryAt = now + frameGrace;
             playPreview(retries === 2);
         }
     }
@@ -182,6 +241,7 @@ export function attachWebcam(panel) {
             stream = media;
             function interrupted() {
                 if (token !== generation) return;
+                diagnose("track-ended");
                 release("Camera bị gián đoạn. Hãy kiểm tra thiết bị và thử lại.", true);
                 panel.dispatchEvent(new Event("webcam:interrupted"));
             }
@@ -189,7 +249,7 @@ export function attachWebcam(panel) {
             track.addEventListener("mute", () => {
                 if (token !== generation) return;
                 loseFrame();
-                if (!document.hidden) previewIssue("Camera tạm gián đoạn. Hãy quay lại màn hình thi và thử phát lại.");
+                mutedSince = performance.now();
             });
             track.addEventListener("unmute", () => { if (token === generation) resumePreview(); });
             video.defaultMuted = video.muted = video.playsInline = true;
@@ -214,6 +274,7 @@ export function attachWebcam(panel) {
             if (token !== generation) return;
             const messages = {NotAllowedError:"Bạn chưa cấp quyền camera. Hãy kiểm tra quyền của trang rồi thử lại.",
                 NotFoundError:"Không tìm thấy camera.",NotReadableError:"Camera đang bận hoặc thiết bị không đọc được."};
+            diagnose(Object.hasOwn(messages,error.name) ? error.name : "acquisition-failed");
             release(messages[error.name] || "Không thể kiểm tra hình ảnh từ webcam.", true);
         } finally {
             clearTimeout(permissionHint);
@@ -224,9 +285,7 @@ export function attachWebcam(panel) {
         if (terminal) return;
         if (!stream) { activate(); return; }
         gestureRequired = false;
-        retries = 0;
-        lastFrame = performance.now();
-        playPreview(); // Keep playback in the original click for browsers that require user activation.
+        resumePreview(); // Keep playback in the original click for browsers that require user activation.
     });
     document.addEventListener("visibilitychange",()=>{
         if (document.hidden) { cancelFrameWatch(); loseFrame(); return; }
@@ -244,7 +303,40 @@ export function attachWebcam(panel) {
     };
     for (const name of ["pagehide","attempt:leaving","attempt:contact-ended","attempt:terminal"]) window.addEventListener(name,leave);
     document.querySelector("#timeout")?.addEventListener("submit",leave);
-    confirmation?.form.addEventListener("formdata",()=>{ if (confirmation.value==="ready") release("Đã dừng webcam."); });
+    function currentReadiness() {
+        const track = source();
+        return admitted && !document.hidden && track?.readyState === "live" && track.enabled && !track.muted
+            && lastFrame !== undefined && performance.now() - lastFrame <= frameGrace;
+    }
+    confirmation?.form.addEventListener("exam:verify-camera", ({detail}) => {
+        const track = source();
+        if (track?.readyState === "live" && (video.paused || gestureRequired ||
+            lastFrame === undefined || performance.now() - lastFrame > aiGrace)) playPreview();
+        confirmation.value = "";
+        if (currentReadiness()) {
+            confirmation.value = "ready";
+            detail.result = true;
+            return;
+        }
+        if (!admitted || track?.readyState !== "live" || !track.enabled || document.hidden) {
+            detail.result = false;
+            detail.message = "Camera chưa khả dụng. Hãy xem lại quyền hoặc thử lại webcam trước khi bắt đầu.";
+            return;
+        }
+        video.scrollIntoView({block:"nearest"});
+        diagnose("waiting-for-start-frame");
+        detail.result = new Promise(resolve => {
+            const timer = setTimeout(() => finishStartCheck(false), 3000);
+            finishStartCheck = verified => {
+                clearTimeout(timer);
+                finishStartCheck = undefined;
+                const usable = verified && currentReadiness();
+                confirmation.value = usable ? "ready" : "";
+                detail.message = "Chưa xác minh được khung hình mới. Hãy giữ camera trong màn hình rồi thử lại.";
+                resolve(usable);
+            };
+        });
+    });
     async function resume() {
         if (terminal || !document.querySelector("#remaining") || panel.dataset.webcam!=="REQUIRED") return;
         const current = generation;

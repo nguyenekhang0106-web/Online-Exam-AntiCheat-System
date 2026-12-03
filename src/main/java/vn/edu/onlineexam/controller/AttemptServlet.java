@@ -16,6 +16,13 @@ import vn.edu.onlineexam.util.ConnectionFactory;
 public final class AttemptServlet extends HttpServlet {
     private final AttemptService service=new AttemptService(new JdbcUnitOfWork(()->ConnectionFactory.fromEnvironment().open()));
     private static long number(HttpServletRequest r,String name){return Long.parseLong(r.getParameter(name));}
+    private static String takeLocation(HttpServletRequest r,long id,boolean focused){
+        return r.getContextPath()+r.getServletPath()+"?action=take&id="+id+(focused?"&focus=1":"");
+    }
+    private static void startResult(HttpServletResponse s,String location)throws IOException{
+        s.setContentType("application/json");
+        s.getWriter().printf("{\"location\":\"%s\"}",location);
+    }
     @Override protected void doGet(HttpServletRequest r,HttpServletResponse s)throws ServletException,IOException{handle(r,s,false);}
     @Override protected void doPost(HttpServletRequest r,HttpServletResponse s)throws ServletException,IOException{handle(r,s,true);}
     private void handle(HttpServletRequest r,HttpServletResponse s,boolean post)throws ServletException,IOException{
@@ -38,6 +45,12 @@ public final class AttemptServlet extends HttpServlet {
                         }else r.setAttribute("history",service.history(a));
                     }
                     case "start" -> {long exam=number(r,"exam");r.setAttribute("admission",service.preview(a,exam));r.setAttribute("exam",exam);}
+                    case "start-status" -> {
+                        var admission=service.preview(a,number(r,"exam"));
+                        if(admission.open()==0 || !admission.message().isEmpty())s.setStatus(204);
+                        else startResult(s,takeLocation(r,admission.open(),focused));
+                        return;
+                    }
                     case "workspace" -> {
                         long exam=number(r,"exam");
                         r.setAttribute("admission",service.preview(a,exam));
@@ -55,7 +68,11 @@ public final class AttemptServlet extends HttpServlet {
             }
             String location=r.getContextPath()+r.getServletPath();long id;
             switch(action){
-                case "start" -> {id=service.start(a,number(r,"exam"),number(r,"previous"),"ready".equals(r.getParameter("cameraReady")));location+="?action=take&id="+id+(focused?"&focus=1":"");}
+                case "start" -> {
+                    id=service.start(a,number(r,"exam"),number(r,"previous"),"ready".equals(r.getParameter("cameraReady")));
+                    location=takeLocation(r,id,focused);
+                    if("application/json".equals(r.getHeader("Accept"))){startResult(s,location);return;}
+                }
                 case "save" -> {
                     id=number(r,"id");long question=number(r,"question");var selected=new HashSet<Long>();
                     for(String value:Objects.requireNonNullElse(r.getParameterValues("option"),new String[0]))if(!selected.add(Long.valueOf(value)))throw new IllegalArgumentException();
@@ -86,6 +103,13 @@ public final class AttemptServlet extends HttpServlet {
         }
         catch(ExamClientLease.Denied denied){s.setHeader("X-Exam-Client-State","LOST");s.sendError(409,"Lượt thi đang hoạt động trên cửa sổ hoặc phiên khác.");}
         catch(IllegalStateException e){s.sendError(409,"Thao tác chưa thể thực hiện. Hãy kiểm tra lịch và tải lại lượt thi.");}
-        catch(SQLException e){s.sendError(503);}
+        catch(SQLException e){
+            if(post && "start".equals(action) && e.getErrorCode()==30001 && "45000".equals(e.getSQLState())
+                && "ONLINE_EXAM_ADMISSION_CLOSED".equals(e.getMessage())){
+                s.setStatus(503);
+                s.setContentType("text/plain;charset=UTF-8");
+                s.getWriter().print("Hệ thống đang bảo trì. Vui lòng thử bắt đầu lượt thi sau.");
+            }else s.sendError(503);
+        }
     }
 }
