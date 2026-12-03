@@ -2,3 +2,4 @@
 /mvnw text eol=lf
 /mvnw.cmd text eol=crlf
 /scripts/aws/*.sh text eol=lf
+/database/migrations/V16__add_attempt_audio_plays.sql text eol=lf
