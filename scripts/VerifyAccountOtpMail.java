@@ -77,10 +77,18 @@ public final class VerifyAccountOtpMail {
             var fixture = new FutureTask<>(() -> smtp(listener, mode));
             Thread.ofVirtual().start(fixture);
             try {
-                new AccountOtpMail(settings(listener.getLocalPort(), security)).send(TO, purpose, CODE);
-                check(!expectFailure, "Expected SMTP failure");
+                var receipt = new AccountOtpMail(settings(listener.getLocalPort(), security)).send(TO, purpose, CODE);
+                check(!expectFailure && receipt.replyCode() == 250
+                        && receipt.messageIdFingerprint().matches("[0-9a-f]{32}"), "SMTP acceptance diagnostics");
             } catch (AccountOtpMail.DeliveryFailed failure) {
                 check(expectFailure && failure.getCause() == null && !failure.getMessage().contains(CODE), "Sanitized SMTP failure");
+                if (mode == Mode.REJECT_DATA) {
+                    check(failure.replyCode() == 554 && "message".equals(failure.stage())
+                            && !failure.timeout(), "DATA rejection diagnostics");
+                } else if (mode == Mode.NO_GREETING) {
+                    check(failure.replyCode() == 0 && "connect".equals(failure.stage())
+                            && failure.timeout(), "SMTP timeout diagnostics");
+                }
             }
             return fixture.get(10, TimeUnit.SECONDS);
         }
@@ -100,7 +108,11 @@ public final class VerifyAccountOtpMail {
             for (String line; (line = in.readLine()) != null; ) {
                 String command = line.split(" ", 2)[0].toUpperCase(Locale.ROOT);
                 switch (command) {
-                    case "EHLO", "HELO", "RCPT", "RSET" -> reply(out, "250 OK");
+                    case "EHLO", "HELO", "RSET" -> reply(out, "250 OK");
+                    case "RCPT" -> {
+                        check(line.equalsIgnoreCase("RCPT TO:<" + TO + ">"), "Envelope recipient matches the message");
+                        reply(out, "250 OK");
+                    }
                     case "MAIL" -> {
                         check(line.startsWith("MAIL FROM:<" + FROM + ">"), "Envelope sender remains the configured mailbox");
                         reply(out, "250 OK");

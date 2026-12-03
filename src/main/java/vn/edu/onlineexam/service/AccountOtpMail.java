@@ -9,8 +9,16 @@ import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
 import java.io.UnsupportedEncodingException;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.Properties;
+import org.eclipse.angus.mail.smtp.SMTPAddressFailedException;
+import org.eclipse.angus.mail.smtp.SMTPSendFailedException;
+import org.eclipse.angus.mail.smtp.SMTPTransport;
 
 /** One delivery attempt. Call after the challenge transaction has committed. */
 public final class AccountOtpMail {
@@ -27,11 +35,27 @@ public final class AccountOtpMail {
         }
     }
 
+    public record Receipt(int replyCode, String messageIdFingerprint) {}
+
     public static final class DeliveryFailed extends Exception {
-        private DeliveryFailed() {
+        private final String stage;
+        private final int replyCode;
+        private final boolean timeout;
+        private final String messageIdFingerprint;
+
+        private DeliveryFailed(String stage, int replyCode, boolean timeout, String messageIdFingerprint) {
             // SMTP replies can contain addresses or message data. Keep diagnostics generic.
             super("Không thể gửi email xác thực.");
+            this.stage = stage;
+            this.replyCode = replyCode;
+            this.timeout = timeout;
+            this.messageIdFingerprint = messageIdFingerprint;
         }
+
+        public String stage() { return stage; }
+        public int replyCode() { return replyCode; }
+        public boolean timeout() { return timeout; }
+        public String messageIdFingerprint() { return messageIdFingerprint; }
     }
 
     private enum Security { STARTTLS, IMPLICIT_TLS, LOOPBACK_TEST }
@@ -71,7 +95,7 @@ public final class AccountOtpMail {
         }
 
         var properties = new Properties();
-        properties.setProperty("mail.from", from.getAddress());
+        properties.setProperty("mail.smtp.from", from.getAddress());
         properties.setProperty("mail.smtp.host", host);
         properties.setProperty("mail.smtp.port", Integer.toString(port));
         properties.setProperty("mail.smtp.auth", Boolean.toString(hasUser));
@@ -93,15 +117,18 @@ public final class AccountOtpMail {
         session = Session.getInstance(properties);
     }
 
-    public void send(String recipient, Purpose purpose, String otp) throws DeliveryFailed {
+    public Receipt send(String recipient, Purpose purpose, String otp) throws DeliveryFailed {
         if (purpose == null || otp == null || !otp.matches("[0-9]{6}")) {
             throw new IllegalArgumentException("Mục đích hoặc định dạng OTP không hợp lệ.");
         }
         InternetAddress to = mailbox(recipient);
         if (testSink && !isTestAddress(to)) throw new IllegalArgumentException("Test sink chỉ nhận địa chỉ .invalid.");
 
+        String fingerprint;
+        MimeMessage message;
+        SMTPTransport transport;
         try {
-            var message = new MimeMessage(session);
+            message = new MimeMessage(session);
             message.setFrom(new InternetAddress(from.getAddress(), "Online Exam", "UTF-8"));
             message.setRecipient(Message.RecipientType.TO, to);
             message.setSubject(purpose.title + " | Online Exam", "UTF-8");
@@ -190,16 +217,52 @@ public final class AccountOtpMail {
             message.setContent(body);
             message.saveChanges();
 
-            var transport = session.getTransport("smtp");
-            try {
-                transport.connect(user, password);
-                transport.sendMessage(message, new Address[]{to});
-            } finally {
-                // A QUIT failure after DATA was accepted does not undo delivery.
-                try { transport.close(); } catch (MessagingException ignored) { }
-            }
+            fingerprint = messageIdFingerprint(message.getMessageID());
+            transport = (SMTPTransport) session.getTransport("smtp");
         } catch (MessagingException | UnsupportedEncodingException failure) {
-            throw new DeliveryFailed();
+            throw new DeliveryFailed("prepare", 0, false, "-");
+        }
+        String stage = "connect";
+        try {
+            transport.connect(user, password);
+            stage = "message";
+            transport.sendMessage(message, new Address[]{to});
+            return new Receipt(replyCode(transport.getLastReturnCode()), fingerprint);
+        } catch (MessagingException failure) {
+            int code = failureCode(transport, failure);
+            throw new DeliveryFailed(stage, code, timedOut(failure), fingerprint);
+        } finally {
+            // A QUIT failure after DATA was accepted does not undo delivery.
+            try { transport.close(); } catch (MessagingException ignored) { }
+        }
+    }
+
+    private static int failureCode(SMTPTransport transport, MessagingException failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SMTPSendFailedException send) return replyCode(send.getReturnCode());
+            if (cause instanceof SMTPAddressFailedException address) return replyCode(address.getReturnCode());
+        }
+        int code = transport.getLastReturnCode();
+        return code >= 400 ? replyCode(code) : 0;
+    }
+
+    private static boolean timedOut(MessagingException failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SocketTimeoutException) return true;
+        }
+        return false;
+    }
+
+    private static int replyCode(int code) {
+        return code >= 200 && code <= 599 ? code : 0;
+    }
+
+    private static String messageIdFingerprint(String value) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.US_ASCII));
+            return HexFormat.of().formatHex(hash, 0, 16);
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException(unavailable);
         }
     }
 

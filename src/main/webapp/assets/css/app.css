@@ -1398,6 +1398,8 @@ form.answer > fieldset > legend {
 .login-registration { text-align: center; margin-top: 1rem; }
 .account-secondary-form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-top: 1rem; }
 .account-otp-input { font-variant-numeric: tabular-nums; letter-spacing: .35em; }
+.auth-form #account-email[aria-invalid="true"] { border-color: var(--danger, #a4262c); }
+.auth-form #account-email-error { margin: .3rem 0 0; }
 .registration-details dd { overflow-wrap: anywhere; margin: 0 0 .8rem; }
 
 /* ---------- Question Option Editor (question/form.jsp) ---------- */

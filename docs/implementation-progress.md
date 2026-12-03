@@ -1055,6 +1055,14 @@ WAR cuối được dựng mới trong `target/account-v12-clean-build/target` v
 
 Bằng chứng gồm `target/account-v12-build.log`, `target/account-v12-auth.log`, `target/account-v12-smtp.log`, `target/account-v12-verified.log` và 16 ảnh trong `target/screenshots-account-v12`. Lần chạy cuối exit 0. V12 chỉ chạy trên MySQL scratch. 7D.4 giữ PARTIAL. Dừng trước 7G.1.
 
+### Production OTP · 02/12/2026
+
+- Production ghi nhận một POST đăng ký lúc 21:02:41 (UTC+7), sau đó Tomcat ghi lỗi gửi và MySQL đánh dấu challenge `FAILED`. Log cũ không giữ mã SMTP nên không xác định được lỗi cụ thể. Cấu hình SMTP khớp Local và Gmail AUTH đã trả `235 2.7.0`.
+- Bổ sung mã tra cứu, trạng thái nghiệp vụ và mã SMTP đã lọc vào log. Trang đăng ký hiển thị lỗi ngay dưới ô email, hướng dẫn kiểm tra thư rác, khôi phục mật khẩu và liên hệ ADMIN. Trạng thái hồ sơ chỉ hiện trong phiên đã xác thực. Thông báo gửi dùng điều kiện chung để bảo vệ thông tin tài khoản.
+- PASS build, SMTP sink nhận thư và mô phỏng lỗi DATA/timeout, hồi quy Account Lifecycle và Edge 390/1280. Bằng chứng trong `target/otp-delivery-final-build.log`, `target/otp-delivery-final-lifecycle.log` và `target/screenshots-account-v12`.
+- PASS triển khai qua Admission Gate. HTTPS 200, V15, gate mở, backup `/var/backups/online-exam/20261202T142129Z-94669c6120e44aca934fec4844e2766f`. WAR `target/otp-delivery-final/online-exam.war`, SHA-256 `4FF96BA3890B325AF6EDB14A4875D41596DA3C95E5338D9B2DD5C8B6DBA7413B`.
+- PASS gửi và nhận trên Gmail thật. Gmail trả `250` sau DATA cho đúng một OTP đăng ký và một OTP quên mật khẩu lúc 21:22:22 (UTC+7). MySQL ghi cả hai `READY`, người dùng xác nhận đã nhận cả hai thư. Ca kiểm thử Production dừng sau bước gửi OTP.
+
 ### Account Lifecycle V12 · kích hoạt DEV local
 
 Launcher cũ chỉ chuyển đường dẫn `.env` cho JDBC, còn tính năng tài khoản đọc biến môi trường Tomcat. `.env` chưa có cờ Account Lifecycle. `scripts/run-local.ps1` hiện nạp các biến Account Lifecycle, giữ ưu tiên của biến đã có trong tiến trình và build sạch trong `.local/tomcat-vscode/build`. Task VS Code tiếp tục gọi launcher hiện có. `.env.example` có mẫu Gmail STARTTLS và `.env` vẫn được Git bỏ qua.

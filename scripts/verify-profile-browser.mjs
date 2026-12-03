@@ -196,6 +196,15 @@ try {
         await click(applicant, "a[href$='/register']");
         await page(applicant, "Đăng ký tài khoản");
         await shots(applicant, "register");
+        await fill(applicant, {email: "email-khong-hop-le"});
+        await until(() => applicant.eval(`(() => {
+            const email = document.querySelector('#account-email');
+            const error = document.querySelector('#account-email-error');
+            return !email.checkValidity() && email.getAttribute('aria-invalid') === 'true'
+                && !error.hidden && error.textContent.includes('Email không hợp lệ')
+                && error.getBoundingClientRect().top >= email.getBoundingClientRect().bottom;
+        })()`), "Inline accessible email validation");
+        await shots(applicant, "register-email-error");
         await fill(applicant, {name: "Sinh viên Edge", email, phone: "0912345678", password: original, confirmation: original});
         await click(applicant, "form.auth-form button.btn-primary");
         await page(applicant, "Xác thực email");

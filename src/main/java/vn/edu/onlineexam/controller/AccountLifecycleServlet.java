@@ -11,6 +11,7 @@ import vn.edu.onlineexam.model.AuthUser;
 import vn.edu.onlineexam.service.AccountLifecycleService;
 import vn.edu.onlineexam.service.AccountLifecycleService.Delivery;
 import vn.edu.onlineexam.service.AccountLifecycleService.ResetGrant;
+import vn.edu.onlineexam.service.AccountLifecycleService.SendRequest;
 import vn.edu.onlineexam.service.AccountOtpMail;
 import vn.edu.onlineexam.service.AccountOtpMail.Purpose;
 import vn.edu.onlineexam.websocket.DashboardSockets;
@@ -24,6 +25,7 @@ public final class AccountLifecycleServlet extends HttpServlet {
     private static final String MAIL_UNCONFIGURED = "Dịch vụ email chưa được cấu hình. Hiện chưa thể gửi mã xác thực.";
     private static final System.Logger LOG = System.getLogger(AccountLifecycleServlet.class.getName());
     private record Flow(String email, String nonce) {}
+    private record SendAttempt(Flow flow, UUID reference, long resendAt) {}
     private AccountLifecycleService accounts;
     private AccountOtpMail mail;
     private ThreadPoolExecutor delivery;
@@ -74,7 +76,8 @@ public final class AccountLifecycleServlet extends HttpServlet {
             String stage = req.getParameter("step");
             if ("otp".equals(stage) && session.getAttribute(flowKey(register)) != null) {
                 publicPage(req, res, "otp", null);
-            } else if (register && "pending".equals(stage) && Boolean.TRUE.equals(session.getAttribute("registrationPending"))) {
+            } else if (register && "pending".equals(stage) && session.getAttribute("verifiedRegistrationId") instanceof Long id) {
+                req.setAttribute("registrationStatus", accounts.verifiedRegistrationStatus(id));
                 publicPage(req, res, "pending", null);
             } else if (!register && "reset".equals(stage) && session.getAttribute("passwordResetGrant") != null) {
                 publicPage(req, res, "reset", null);
@@ -100,6 +103,7 @@ public final class AccountLifecycleServlet extends HttpServlet {
         boolean register = register(req);
         String path = req.getServletPath();
         Purpose purpose = register ? Purpose.REGISTER : Purpose.RESET_PASSWORD;
+        UUID reference = UUID.randomUUID();
         String errorStage = "start";
         try {
             switch (action) {
@@ -107,28 +111,40 @@ public final class AccountLifecycleServlet extends HttpServlet {
                     only(req, register ? Set.of("csrf", "action", "email", "name", "phone", "password", "confirmation")
                             : Set.of("csrf", "action", "email"));
                     if (!canSend(req, res, "start")) return;
-                    String email = AccountLifecycleService.email(req.getParameter("email"));
+                    String email;
+                    try {
+                        email = AccountLifecycleService.email(req.getParameter("email"));
+                    } catch (IllegalArgumentException invalidEmail) {
+                        req.setAttribute("emailError", invalidEmail.getMessage());
+                        res.setStatus(400);
+                        publicPage(req, res, "start", null);
+                        return;
+                    }
                     Flow flow = flowFor(session, register, email);
+                    SendRequest requested;
                     if (register) {
                         char[] password = chars(req, "password"), confirm = chars(req, "confirmation");
                         try {
-                            enqueue(accounts.register(email, req.getParameter("name"), req.getParameter("phone"),
-                                    password, confirm, flow.nonce(), req.getRemoteAddr()));
+                            requested = accounts.register(email, req.getParameter("name"), req.getParameter("phone"),
+                                    password, confirm, flow.nonce(), req.getRemoteAddr());
                         } finally { Arrays.fill(password, '\0'); Arrays.fill(confirm, '\0'); }
                     } else {
-                        enqueue(accounts.requestReset(email, flow.nonce(), req.getRemoteAddr()));
+                        requested = accounts.requestReset(email, flow.nonce(), req.getRemoteAddr());
                     }
-                    markSent(session, register);
+                    enqueue(purpose, requested, reference);
+                    markRequested(session, register, flow, reference);
                     redirect(req, res, path + "?step=otp");
                 }
                 case "resend" -> {
+                    errorStage = "otp";
                     only(req, Set.of("csrf", "action"));
                     Flow flow = (Flow) session.getAttribute(flowKey(register));
                     if (flow == null) { redirect(req, res, path); return; }
                     if (!canSend(req, res, "otp")) return;
-                    enqueue(register ? accounts.resendRegistration(flow.email(), flow.nonce(), req.getRemoteAddr())
-                            : accounts.requestReset(flow.email(), flow.nonce(), req.getRemoteAddr()));
-                    markSent(session, register);
+                    SendRequest requested = register ? accounts.resendRegistration(flow.email(), flow.nonce(), req.getRemoteAddr())
+                            : accounts.requestReset(flow.email(), flow.nonce(), req.getRemoteAddr());
+                    enqueue(purpose, requested, reference);
+                    markRequested(session, register, flow, reference);
                     redirect(req, res, path + "?step=otp");
                 }
                 case "verify" -> {
@@ -144,7 +160,7 @@ public final class AccountLifecycleServlet extends HttpServlet {
                     synchronized (session) {
                         if (session.getAttribute(flowKey(register)) != flow) { redirect(req, res, path); return; }
                         session.removeAttribute(flowKey(register));
-                        if (register) session.setAttribute("registrationPending", true);
+                        if (register) session.setAttribute("verifiedRegistrationId", checked.registrationId());
                         else session.setAttribute("passwordResetGrant", checked.grant());
                     }
                     redirect(req, res, path + (register ? "?step=pending" : "?step=reset"));
@@ -176,8 +192,10 @@ public final class AccountLifecycleServlet extends HttpServlet {
             res.setStatus(400);
             publicPage(req, res, errorStage, invalid.getMessage());
         } catch (SQLException unavailable) {
-            LOG.log(System.Logger.Level.WARNING, "Account request database operation failed (" + unavailable.getErrorCode() + ")");
-            res.sendError(503);
+            logOtp(System.Logger.Level.WARNING, reference, purpose,
+                    "database_error mysql=" + unavailable.getErrorCode());
+            res.setStatus(503);
+            publicPage(req, res, errorStage, "Dịch vụ tài khoản tạm thời gián đoạn. Vui lòng thử lại.");
         }
     }
 
@@ -195,29 +213,51 @@ public final class AccountLifecycleServlet extends HttpServlet {
         LiveCameraSocket.revokeSessions(refs);
     }
 
-    private void enqueue(Delivery message) {
+    private static void logOtp(System.Logger.Level level, UUID reference, Purpose purpose, String status) {
+        LOG.log(level, "Account OTP ref={0} purpose={1} status={2}", reference, purpose, status);
+    }
+
+    private void enqueue(Purpose purpose, SendRequest request, UUID reference) {
+        logOtp(System.Logger.Level.INFO, reference, purpose, request.outcome().name());
+        Delivery message = request.delivery();
         if (message == null) return;
         try {
             delivery.execute(() -> {
                 boolean sent = false;
                 try {
-                    if (!accounts.awaitingDelivery(message)) return;
-                    mail.send(message.email(), message.purpose(), message.otp());
+                    if (!accounts.awaitingDelivery(message)) {
+                        logOtp(System.Logger.Level.INFO, reference, purpose, "reservation_unavailable");
+                        return;
+                    }
+                    var receipt = mail.send(message.email(), purpose, message.otp());
                     sent = true;
-                } catch (AccountOtpMail.DeliveryFailed | SQLException | RuntimeException unavailable) {
-                    LOG.log(System.Logger.Level.WARNING, "Account verification email delivery failed");
+                    logOtp(System.Logger.Level.INFO, reference, purpose, "smtp_accepted reply=" + receipt.replyCode()
+                            + " message_id_sha256_prefix=" + receipt.messageIdFingerprint());
+                } catch (AccountOtpMail.DeliveryFailed failure) {
+                    logOtp(System.Logger.Level.WARNING, reference, purpose, "smtp_failed stage=" + failure.stage()
+                            + " reply=" + failure.replyCode() + " timeout=" + failure.timeout()
+                            + " message_id_sha256_prefix=" + failure.messageIdFingerprint());
+                } catch (SQLException unavailable) {
+                    logOtp(System.Logger.Level.WARNING, reference, purpose, "delivery_database_error mysql=" + unavailable.getErrorCode());
+                } catch (RuntimeException unavailable) {
+                    logOtp(System.Logger.Level.WARNING, reference, purpose, "delivery_internal_error");
                 }
-                completeDelivery(message, sent);
+                completeDelivery(message, sent, reference);
             });
         } catch (RejectedExecutionException busy) {
-            completeDelivery(message, false);
+            logOtp(System.Logger.Level.WARNING, reference, purpose, "queue_unavailable");
+            completeDelivery(message, false, reference);
         }
     }
 
-    private void completeDelivery(Delivery message, boolean sent) {
-        try { accounts.deliveryResult(message, sent); }
+    private void completeDelivery(Delivery message, boolean sent, UUID reference) {
+        try {
+            boolean updated = accounts.deliveryResult(message, sent);
+            logOtp(System.Logger.Level.INFO, reference, message.purpose(),
+                    updated ? (sent ? "challenge_ready" : "challenge_failed") : "reservation_unavailable");
+        }
         catch (SQLException | RuntimeException unavailable) {
-            LOG.log(System.Logger.Level.WARNING, "Account verification email status update failed");
+            logOtp(System.Logger.Level.WARNING, reference, message.purpose(), "challenge_update_failed");
         }
     }
 
@@ -249,8 +289,16 @@ public final class AccountLifecycleServlet extends HttpServlet {
     private static boolean admin(HttpServletRequest req) { return "/admin/registrations".equals(req.getServletPath()); }
     private static String flowKey(boolean register) { return register ? "registerOtpFlow" : "recoverOtpFlow"; }
 
-    private static void markSent(HttpSession session, boolean register) {
-        session.setAttribute(flowKey(register) + "Sent", System.currentTimeMillis());
+    private static void markRequested(HttpSession session, boolean register, Flow flow, UUID reference) {
+        synchronized (session) {
+            String key = flowKey(register);
+            if (session.getAttribute(key) != flow) return;
+            SendAttempt previous = (SendAttempt) session.getAttribute(key + "Attempt");
+            long now = System.currentTimeMillis();
+            long resendAt = previous != null && previous.flow() == flow && previous.resendAt() > now
+                    ? previous.resendAt() : now + 60_000L;
+            session.setAttribute(key + "Attempt", new SendAttempt(flow, reference, resendAt));
+        }
     }
 
     private void publicPage(HttpServletRequest req, HttpServletResponse res, String stage, String error) throws ServletException, IOException {
@@ -259,8 +307,14 @@ public final class AccountLifecycleServlet extends HttpServlet {
         req.setAttribute("stage", stage);
         req.setAttribute("formError", error);
         if ("otp".equals(stage)) {
-            Long sentAt = (Long) req.getSession().getAttribute(flowKey(register) + "Sent");
-            long remaining = sentAt == null ? 0 : Math.max(0, Math.min(60, (sentAt + 60_000L - System.currentTimeMillis() + 999) / 1000));
+            HttpSession session = req.getSession();
+            String key = flowKey(register);
+            SendAttempt attempt = (SendAttempt) session.getAttribute(key + "Attempt");
+            long remaining = 0;
+            if (attempt != null && attempt.flow() == session.getAttribute(key)) {
+                remaining = Math.max(0, Math.min(60, (attempt.resendAt() - System.currentTimeMillis() + 999) / 1000));
+                req.setAttribute("otpReference", attempt.reference().toString());
+            }
             req.setAttribute("resendSeconds", remaining);
             req.setAttribute("genericNotice", GENERIC);
         }

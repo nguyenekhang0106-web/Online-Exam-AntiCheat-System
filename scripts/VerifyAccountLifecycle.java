@@ -99,10 +99,16 @@ public class VerifyAccountLifecycle {
         check(guest.get("admin/registrations").statusCode() == 302, "Guest ADMIN page redirect");
         check(student.post("register", "action=start").statusCode() == 403, "Guest missing CSRF");
         String csrf = student.csrf("register");
-        String fields = signup(csrf, email, "<b>Hồ sơ thử</b>");
+        String fields = signup(csrf, "  NEW.Student@Example.INVALID  ", "<b>Hồ sơ thử</b>");
+        var badEmail = student.post("register", signup(csrf, "wrong-email", "Fixture student"));
+        check(badEmail.statusCode() == 400 && badEmail.body().contains("aria-invalid=\"true\"")
+                && badEmail.body().contains("Email không hợp lệ."), "Invalid email shown inline");
         check(student.post("register", fields + "&role=ADMIN").statusCode() == 400, "Mass assignment denied");
         check(student.post("register", fields + "&email=other%40example.invalid").statusCode() == 400, "Repeated fields denied");
         redirect(student.post("register", fields), "step=otp");
+        var otpPage = student.get("register?step=otp").body();
+        check(otpPage.contains("Mã tra cứu") && otpPage.contains("Thư rác")
+                && otpPage.contains("Nếu yêu cầu đủ điều kiện"), "OTP reference and conditional delivery guidance");
         String code = readyCode(db, email, 1);
         check(count(db, "SELECT COUNT(*) FROM student_registration_requests WHERE email=? AND password_hash LIKE 'pbkdf2-%'", email) == 1, "Pending password hashed immediately");
         check(count(db, "SELECT COUNT(*) FROM users WHERE email=?", email) == 0, "No account before approval");
@@ -167,6 +173,9 @@ public class VerifyAccountLifecycle {
         redirect(requester.post("register", verify(rCsrf, readyCode(db, rejected, 1))), "step=pending");
         long rejectId = count(db, "SELECT id FROM student_registration_requests WHERE email=?", rejected);
         redirect(admin.post("admin/registrations", "csrf=" + adminCsrf + "&action=reject&id=" + rejectId), "id=" + rejectId);
+        check(requester.get("register?step=pending").body().contains("Hồ sơ đã bị từ chối")
+                && !guest.get("register?step=pending").body().contains("Hồ sơ đã bị từ chối"),
+                "Current decision available only to the verified registration session");
         check(admin.get("admin/registrations?status=REJECTED&q=reject").body().contains(rejected), "Filter rejected requests");
         check(count(db, "SELECT COUNT(*) FROM audit_logs WHERE target_id=? AND action_code='STUDENT_REGISTRATION_REJECT'", rejectId) == 1, "Rejection audited");
         check(count(db, "SELECT COUNT(*) FROM users WHERE email=?", rejected) == 0, "Rejected profile cannot create account");
@@ -178,6 +187,11 @@ public class VerifyAccountLifecycle {
         String waitingCsrf = waiting.csrf("register");
         redirect(waiting.post("register", signup(waitingCsrf, claimed, "Pending fixture")), "step=otp");
         redirect(waiting.post("register", verify(waitingCsrf, readyCode(db, claimed, 1))), "step=pending");
+        var waitingAgain = new Client(79);
+        redirect(waitingAgain.post("register", signup(waitingAgain.csrf("register"), claimed, "New request")), "step=otp");
+        String publicOtpPage = waitingAgain.get("register?step=otp").body();
+        check(mailbox(claimed).size() == 1 && publicOtpPage.contains("Nếu yêu cầu đủ điều kiện")
+                && !publicOtpPage.contains("Hồ sơ đang chờ nhà trường phê duyệt"), "Pending registration sends no mail or public status");
         long waitingId = count(db, "SELECT id FROM student_registration_requests WHERE email=?", claimed);
         sql(db, "INSERT INTO users(full_name,email,password_hash) SELECT 'Existing fixture',?,password_hash FROM users WHERE id=1", claimed);
         check(admin.post("admin/registrations", "csrf=" + adminCsrf + "&id=" + waitingId + "&action=approve&classId=1&studentCode=OLD001").statusCode() == 409,

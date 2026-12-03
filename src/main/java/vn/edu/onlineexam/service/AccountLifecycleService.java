@@ -36,10 +36,19 @@ public final class AccountLifecycleService {
     public record Delivery(Purpose purpose, String email, byte[] generation, String otp) {
         @Override public String toString() { return "Account email delivery"; }
     }
+    public enum SendOutcome {
+        RESERVED, IP_LIMIT, EMAIL_LIMIT, COOLDOWN, EXISTING_ACCOUNT, PENDING_APPROVAL, CLOSED_REGISTRATION,
+        NO_REGISTRATION_FLOW, INELIGIBLE_RESET, CONCURRENT_REGISTRATION
+    }
+    public record SendRequest(SendOutcome outcome, Delivery delivery) {
+        private SendRequest(SendOutcome outcome) { this(outcome, null); }
+    }
     public record ResetGrant(String email, long userId, String nonce) {
         @Override public String toString() { return "Account reset grant"; }
     }
-    public record Verification(boolean accepted, ResetGrant grant) {}
+    public record Verification(boolean accepted, ResetGrant grant, Long registrationId) {
+        private Verification(boolean accepted, ResetGrant grant) { this(accepted, grant, null); }
+    }
     public record ResetResult(boolean changed, List<String> revoked) {}
     public static final class Conflict extends RuntimeException { public Conflict(String message) { super(message); } }
 
@@ -120,34 +129,37 @@ public final class AccountLifecycleService {
                 now, send ? 5 : 25);
     }
 
-    public Delivery register(String email, String name, String phone, char[] password, char[] confirmation,
+    public SendRequest register(String email, String name, String phone, char[] password, char[] confirmation,
                              String flow, String ip) throws SQLException {
         String fullName = field(name, 150, true);
         String cleanPhone = field(phone, 20, false);
         if (cleanPhone != null && !cleanPhone.matches("[+0-9() .-]+")) throw new IllegalArgumentException("Số điện thoại không hợp lệ.");
         validatePassword(password, confirmation);
-        if (!jdbc.transaction(c -> {
-            var now = dao.now(c);
-            return ipRate(c, REGISTER, true, ip, now) && emailRate(c, REGISTER, true, email, now);
-        })) return null;
+        SendOutcome limited = jdbc.transaction(c -> registrationSendLimit(c, email, ip, dao.now(c)));
+        if (limited != null) return new SendRequest(limited);
         String hash = PasswordHasher.hash(password);
         try {
             return jdbc.transaction(c -> issueRegistration(c, email, fullName, cleanPhone, hash, flow));
         } catch (SQLException concurrent) {
-            if (concurrent.getErrorCode() == 1062) return null;
+            if (concurrent.getErrorCode() == 1062) return new SendRequest(SendOutcome.CONCURRENT_REGISTRATION);
             throw concurrent;
         }
     }
 
-    public Delivery resendRegistration(String email, String flow, String ip) throws SQLException {
+    private SendOutcome registrationSendLimit(Connection c, String email, String ip, LocalDateTime now) throws SQLException {
+        if (!ipRate(c, REGISTER, true, ip, now)) return SendOutcome.IP_LIMIT;
+        return emailRate(c, REGISTER, true, email, now) ? null : SendOutcome.EMAIL_LIMIT;
+    }
+
+    public SendRequest resendRegistration(String email, String flow, String ip) throws SQLException {
         return jdbc.transaction(c -> {
-            var now = dao.now(c);
-            if (!ipRate(c, REGISTER, true, ip, now) || !emailRate(c, REGISTER, true, email, now)) return null;
+            SendOutcome limited = registrationSendLimit(c, email, ip, dao.now(c));
+            if (limited != null) return new SendRequest(limited);
             return issueRegistration(c, email, null, null, null, flow);
         });
     }
 
-    private Delivery issueRegistration(Connection c, String email, String name, String phone, String hash, String flow) throws SQLException {
+    private SendRequest issueRegistration(Connection c, String email, String name, String phone, String hash, String flow) throws SQLException {
         // Match lock order with approval (draft before any user write).
         var draft = dao.lockDraft(c, email);
         var now = dao.now(c);
@@ -155,11 +167,17 @@ public final class AccountLifecycleService {
             dao.write(c, "DELETE FROM student_registration_requests WHERE id=?", draft.id());
             draft = null;
         }
-        if (draft != null && !"EMAIL_PENDING".equals(draft.state())) return null;
+        if (draft != null && !"EMAIL_PENDING".equals(draft.state())) {
+            return new SendRequest("PENDING_APPROVAL".equals(draft.state())
+                    ? SendOutcome.PENDING_APPROVAL : SendOutcome.CLOSED_REGISTRATION);
+        }
         var previous = dao.challenge(c, REGISTER.name(), email);
-        if (cooldown(previous, now) || users.duplicate(c, new Profile("", email, null, null), 0)) return null;
+        if (cooldown(previous, now)) return new SendRequest(SendOutcome.COOLDOWN);
+        if (users.duplicate(c, new Profile("", email, null, null), 0)) return new SendRequest(SendOutcome.EXISTING_ACCOUNT);
         if (hash == null) {
-            if (draft == null || previous == null || !sameFlow(previous, REGISTER, flow)) return null;
+            if (draft == null || previous == null || !sameFlow(previous, REGISTER, flow)) {
+                return new SendRequest(SendOutcome.NO_REGISTRATION_FLOW);
+            }
         } else if (draft == null) {
             dao.write(c, """
                     INSERT INTO student_registration_requests(email,full_name,phone,password_hash,state,created_at,purge_after)
@@ -173,15 +191,16 @@ public final class AccountLifecycleService {
         return reserve(c, REGISTER, email, flow, now, null, previous);
     }
 
-    public Delivery requestReset(String email, String flow, String ip) throws SQLException {
+    public SendRequest requestReset(String email, String flow, String ip) throws SQLException {
         return jdbc.transaction(c -> {
             var now = dao.now(c);
-            if (!ipRate(c, RESET, true, ip, now)) return null;
+            if (!ipRate(c, RESET, true, ip, now)) return new SendRequest(SendOutcome.IP_LIMIT);
             var credential = dao.credential(c, email);
             String canonical = credential == null ? email : credential.email();
-            if (!emailRate(c, RESET, true, canonical, now) || credential == null || !credential.eligible()) return null;
+            if (!emailRate(c, RESET, true, canonical, now)) return new SendRequest(SendOutcome.EMAIL_LIMIT);
+            if (credential == null || !credential.eligible()) return new SendRequest(SendOutcome.INELIGIBLE_RESET);
             var previous = dao.challenge(c, RESET.name(), canonical);
-            if (cooldown(previous, now)) return null;
+            if (cooldown(previous, now)) return new SendRequest(SendOutcome.COOLDOWN);
             // Legacy accounts can prove inbox ownership for this reset only.
             return reserve(c, RESET, canonical, flow, now, credential, previous);
         });
@@ -195,7 +214,7 @@ public final class AccountLifecycleService {
         return previous != null && now.isBefore(previous.sent().plusSeconds(60));
     }
 
-    private Delivery reserve(Connection c, Purpose p, String email, String flow, LocalDateTime now,
+    private SendRequest reserve(Connection c, Purpose p, String email, String flow, LocalDateTime now,
                              Credential credential, Challenge previous) throws SQLException {
         byte[] generation = randomBytes(16);
         byte[] flowMac = mac("flow", p.name(), flow);
@@ -213,14 +232,14 @@ public final class AccountLifecycleService {
                     requested_at=incoming.requested_at,expires_at=incoming.expires_at
                 """, p.name(), email, generation, flowMac, otpMac(p, email, generation, flowMac, otp),
                 credential == null ? null : credentialMac(credential), credential == null ? null : credential.id(), now, now.plusMinutes(5));
-        return new Delivery(p, email, generation, otp);
+        return new SendRequest(SendOutcome.RESERVED, new Delivery(p, email, generation, otp));
     }
 
-    public void deliveryResult(Delivery mail, boolean sent) throws SQLException {
-        jdbc.transaction(c -> dao.write(c, """
+    public boolean deliveryResult(Delivery mail, boolean sent) throws SQLException {
+        return jdbc.transaction(c -> dao.write(c, """
                 UPDATE account_otp_challenges SET state=?,otp_mac=IF(?,otp_mac,NULL)
                 WHERE purpose=? AND email=? AND generation=? AND state='SENDING'
-                """, sent ? "READY" : "FAILED", sent, mail.purpose().name(), mail.email(), mail.generation()));
+                """, sent ? "READY" : "FAILED", sent, mail.purpose().name(), mail.email(), mail.generation())) == 1;
     }
 
     public boolean awaitingDelivery(Delivery mail) throws SQLException {
@@ -258,7 +277,7 @@ public final class AccountLifecycleService {
                 if (users.duplicate(c, new Profile("", email, null, null), 0)) return new Verification(false, null);
                 dao.write(c, "UPDATE student_registration_requests SET state='PENDING_APPROVAL',email_verified_at=?,purge_after=? WHERE id=?",
                         now, now.plusDays(30), draft.id());
-                return new Verification(true, null);
+                return new Verification(true, null, draft.id());
             }
             // Maintain a single active grant even when the owner starts a second recovery flow.
             dao.write(c, "UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL", now, credential.id());
@@ -266,6 +285,13 @@ public final class AccountLifecycleService {
             dao.write(c, "INSERT INTO password_reset_tokens(user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?)",
                     credential.id(), grantHash(grant, credential), now.plusMinutes(5), now);
             return new Verification(true, grant);
+        });
+    }
+
+    public String verifiedRegistrationStatus(long registrationId) throws SQLException {
+        return jdbc.read(c -> {
+            Registration registration = dao.detail(c, registrationId);
+            return registration == null ? "UNAVAILABLE" : registration.state();
         });
     }
 

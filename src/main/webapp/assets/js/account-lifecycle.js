@@ -1,5 +1,22 @@
 "use strict";
 
+const email = document.querySelector("#account-email");
+if (email) {
+    const error = document.querySelector("#account-email-error");
+    const icon = document.createElement("span");
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = "⚠ ";
+    email.addEventListener("invalid", () => {
+        error.replaceChildren(icon, email.validity.valueMissing ? "Nhập địa chỉ email." : "Email không hợp lệ.");
+        error.hidden = false;
+        email.setAttribute("aria-invalid", "true");
+    });
+    email.addEventListener("input", () => {
+        email.removeAttribute("aria-invalid");
+        error.hidden = true;
+    });
+}
+
 const otp = document.querySelector("[data-account-otp]");
 if (otp) {
     otp.addEventListener("input", () => { otp.value = otp.value.replace(/[^0-9]/g, "").slice(0, 6); });
