@@ -1,222 +1,121 @@
-# Online-Exam-AntiCheat-System
-Hệ thống thi trắc nghiệm trực tuyến tích hợp giám sát gian lận và bảo mật, phát triển bằng Java JSP/Servlet theo mô hình MVC.
+<p align="center">
+  <img src="src/main/webapp/assets/img/dut-logo.jpg" alt="Logo Trường Đại học Bách khoa – Đại học Đà Nẵng" width="72">
+</p>
 
-## Phạm vi nền tảng
+<h1 align="center">DUT Online Exam</h1>
 
-Java release 21, Maven WAR, Jakarta Servlet 6.0, JSP, JDBC, MySQL và Tomcat 10.1.
-Hiện có trang kiểm tra MVC, migration cho 34 bảng và 34 Java Bean; chưa triển khai đăng nhập, đề thi, giám sát hay kết nối DB.
-Không sử dụng Spring. Mở chính thư mục repository bằng VS Code, không tạo project con.
+<p align="center"><strong>Cổng thi và đánh giá trực tuyến có giám sát</strong></p>
+<p align="center">Java 21 · Jakarta Servlet &amp; JSP · MySQL · MediaPipe · WebRTC</p>
 
-## Môi trường đã kiểm tra (19/11/2026)
+![Trang chủ DUT Online Exam với lối vào quản trị học vụ, ngân hàng câu hỏi và phòng thi](docs/readme-assets/home.webp)
 
-| Thành phần | Kết quả trên máy hiện tại |
+## Tổng quan
+
+DUT Online Exam hỗ trợ tổ chức thi trắc nghiệm từ khâu soạn đề, phân công và làm bài đến chấm điểm, công bố kết quả và xem xét cảnh báo. Hệ thống có ba vai trò với phạm vi thao tác riêng.
+
+| Vai trò | Chức năng |
 | --- | --- |
-| JDK | Oracle JDK 25.0.2, `C:\Program Files\Java\jdk-25.0.2` |
-| JAVA_HOME | Chưa được đặt trong môi trường ban đầu |
-| Git | 2.53.0.windows.2 |
-| Maven | IntelliJ tích hợp 3.9.11; `mvn` chưa có trong PATH |
-| MySQL | Server/client 9.6.0, service `MySQL96` đang chạy; client chưa có trong PATH |
-| Tomcat | 10.1.61, service `Tomcat10` đang dừng; thư mục Program Files cần quyền truy cập phù hợp |
-| VS Code | Đã có Java Extension Pack, Red Hat Java, Debugger, Test Runner, Maven và Project Manager |
+| **Sinh viên** | Xem lịch thi, đọc quy định, làm bài có hình ảnh và âm thanh, lưu đáp án tự động, nộp bài và xem kết quả theo chính sách của đề. |
+| **Giảng viên** | Quản lý ngân hàng và phiên bản câu hỏi, tạo đề, cấu hình phân trang và chính sách nghe, phân công thi, theo dõi cảnh báo và xem bằng chứng theo quyền. |
+| **Quản trị viên** | Quản lý tài khoản, vai trò, môn học, lớp và ghi danh. Xét duyệt yêu cầu đăng ký sinh viên. |
 
-Không cần cài thêm để build. JDK 25 có thể biên dịch `--release 21`;
-WAR yêu cầu Java 21 trở lên khi chạy, dù riêng Tomcat 10.1 có thể chạy từ Java 11.
-Nhóm có thể thống nhất dùng JDK 21 LTS để đồng nhất build/runtime. Wrapper cố định
-Maven 3.9.11 (cùng phiên bản Maven IntelliJ đã kiểm tra), không cố định JDK.
+## Giao diện
 
-## Cấu hình Windows
+### Làm bài và nhận cảnh báo
 
-PowerShell, áp dụng cho terminal hiện tại (không đổi cấu hình hệ thống):
+Thanh đầu trang hiển thị thời gian còn lại, tình trạng kết nối và số cảnh báo. Bộ điều hướng cho biết câu đã trả lời, đang lưu hoặc lưu lỗi. Đề có thể chia trang và giới hạn số lần phát cho từng đoạn hoặc nhóm câu nghe.
 
-```powershell
-cd D:\Online-Exam-AntiCheat-System
-$env:JAVA_HOME = 'C:\Program Files\Java\jdk-25.0.2'
-$env:Path = "$env:JAVA_HOME\bin;$env:Path"
-java -version
-javac -version
-.\mvnw.cmd -version
-.\mvnw.cmd clean verify
-```
+![Trang làm bài TOEIC Listening với đồng hồ, điều hướng, câu hỏi có hình ảnh và audio](docs/readme-assets/exam-desktop.webp)
 
-CMD tương đương:
+<details>
+<summary>Xem điều hướng câu hỏi và popup cảnh báo</summary>
 
-```bat
-set "JAVA_HOME=C:\Program Files\Java\jdk-25.0.2"
-set "PATH=%JAVA_HOME%\bin;%PATH%"
-mvnw.cmd clean verify
-```
+**Điều hướng câu hỏi.** Trạng thái lưu và tiến độ hiển thị dưới danh sách câu.
 
-Lần đầu Wrapper tải Maven; Maven tải dependency từ Maven Central nên cần Internet.
-Mặc định cache ở `%USERPROFILE%\.m2`. Nếu muốn cache chỉ trong repository:
+<img src="docs/readme-assets/exam-mobile.webp" alt="Chi tiết bộ điều hướng câu hỏi và chú thích trạng thái lưu đáp án" width="320">
 
-```powershell
-$env:MAVEN_USER_HOME = "$PWD\.cache\maven-user"
-.\mvnw.cmd -B -ntp '-Dmaven.repo.local=.cache/m2' clean verify
-```
+**Cảnh báo trong lượt thi.** Popup cho biết hành vi được ghi nhận, số cảnh báo và hậu quả theo policy của đề.
 
-Để đặt lâu dài: mở **Edit environment variables for your account**, thêm `JAVA_HOME`
-trỏ tới thư mục JDK (không phải `bin`), thêm `%JAVA_HOME%\bin` vào User PATH,
-rồi mở lại VS Code/terminal. Không ghi đè toàn bộ PATH.
+![Popup cảnh báo rời cửa sổ thi, hiển thị ngưỡng và yêu cầu xác nhận](docs/readme-assets/warning.webp)
 
-Máy mới của thành viên, chỉ cài khi chủ máy đồng ý:
+</details>
 
-1. Cài JDK 21 từ [Adoptium](https://adoptium.net/temurin/releases/?version=21), đặt JAVA_HOME như trên.
-2. Cài [Git for Windows](https://git-scm.com/downloads/win) và [VS Code](https://code.visualstudio.com/).
-   Cài Extension Pack for Java (`vscjava.vscode-java-pack`); repository có recommendation.
-3. Không bắt buộc cài Maven riêng. Nếu muốn dùng `mvn`, tải binary ZIP từ
-   [Apache Maven](https://maven.apache.org/download.cgi), giải nén chẳng hạn `C:\Tools\apache-maven-3.9.11`,
-   thêm thư mục `bin` tương ứng vào User PATH và kiểm tra `mvn -version`.
-   Build nhóm vẫn dùng Wrapper để tránh khác phiên bản.
-4. Tải [Tomcat 10.1](https://tomcat.apache.org/download-10.cgi) bản ZIP, giải nén vào thư mục có quyền ghi
-   như `C:\Tools\apache-tomcat-10.1.x`. Đặt `CATALINA_HOME` tới thư mục đó nếu muốn dùng các lệnh bên dưới.
-   Không dùng Tomcat 9 (`javax.servlet`) cho source `jakarta.servlet` này.
-5. Cài [MySQL Community Server](https://dev.mysql.com/downloads/mysql/), nhóm nên thống nhất phiên bản
-   (có thể chọn 8.4 LTS trên máy mới), cấu hình Windows service và mật khẩu riêng qua trình cài.
-   Thêm thư mục MySQL `bin` vào User PATH nếu cần `mysql` trong terminal.
-   Workbench là tùy chọn. Kiểm tra `mysql --version`, `Get-Service *mysql*` và
-   `mysql -u <ten-tai-khoan> -p` (nhập mật khẩu tại prompt, không đưa vào câu lệnh).
+### Giám sát dành cho giảng viên
 
-Trong VS Code, mở thư mục gốc, chờ Maven import. Nếu JDK chưa được nhận diện, dùng
-**Java: Configure Java Runtime** để chọn JDK; cấu hình đường dẫn máy cá nhân ở User Settings.
-Live Server không chạy được JSP/Servlet; phải dùng Tomcat.
+Dashboard cập nhật tình trạng lượt thi, kết nối, cảnh báo và webcam. Khi chính sách cho phép, giảng viên có thể mở Live Camera theo yêu cầu và xem ảnh bằng chứng của sự kiện được lưu.
 
-## Chạy WAR trên Tomcat
+![Dashboard giám sát với thống kê lượt thi, cảnh báo, kết nối và tab Camera trực tiếp](docs/readme-assets/teacher-dashboard.webp)
 
-**Khởi động ngay trong VS Code trên Windows:** mở thư mục chứa `pom.xml`, nhấn
-**Ctrl+Shift+B** và chọn **Online Exam: Run Tomcat (Maven Wrapper)** nếu được hỏi.
-Task chạy `mvnw.cmd package`, đặt `ONLINE_EXAM_ENV_FILE` tới file `.env` ở gốc repo,
-deploy WAR vào `.local/tomcat-vscode` rồi chạy Tomcat trong terminal của task.
-Sau khi thấy `Server startup`, mở http://127.0.0.1:18080/online-exam/home hoặc
-http://127.0.0.1:18080/online-exam/login. Dừng bằng Ctrl+C trong terminal đó trước khi build lại.
-Nếu Tomcat nằm ngoài thư mục cài mặc định, đặt `CATALINA_HOME` rồi mở lại VS Code.
-Lần chạy đầu cần Internet nếu Wrapper và dependency chưa có trong cache Maven.
+<details>
+<summary>Xem bảng điều khiển quản trị</summary>
 
-Extension Al-rimi.tomcat 4.2.5 gọi cố định `mvn clean package` trong chế độ Maven.
-Dùng task ở trên để build và khởi động bằng Wrapper của nhóm. Nút Maven Build của extension
-vẫn yêu cầu lệnh `mvn` trong PATH.
+![Dashboard quản trị với lối vào quản lý tài khoản, yêu cầu đăng ký, đề thi và học vụ](docs/readme-assets/admin-dashboard.webp)
 
-Build tạo `target/online-exam.war`. Với Tomcat ZIP thuộc quyền sở hữu của bạn:
+</details>
 
-```powershell
-$env:CATALINA_HOME = 'C:\Tools\apache-tomcat-10.1.x' # thay bằng đường dẫn thật
-Copy-Item .\target\online-exam.war "$env:CATALINA_HOME\webapps\online-exam.war"
-& "$env:CATALINA_HOME\bin\catalina.bat" run
-```
+*Ảnh giao diện trích từ Báo cáo 24N12 – Nhóm 19. Khung webcam trong ảnh phòng thi đã được che.*
 
-Mở `http://localhost:8080/online-exam/` hoặc `/online-exam/home`.
-Dừng bằng Ctrl+C. Trước khi thay WAR đang chạy, dừng Tomcat. Nếu port 8080 bận,
-chọn port HTTP khác trong `conf/server.xml`. Không khởi động đồng thời service và bản chạy tay trên cùng port.
-Với bản cài Windows service trong Program Files, cần quyền phù hợp khi triển khai;
-Java của service được cấu hình riêng, không tự đổi theo JAVA_HOME của terminal.
+## Kiến trúc hệ thống
 
-Có thể kiểm thử WAR mà không sửa bản Tomcat hệ thống:
+Ứng dụng đóng gói thành một WAR chạy trên Tomcat. Servlet tiếp nhận yêu cầu, Service xử lý nghiệp vụ và transaction, DAO truy cập MySQL qua JDBC. JSP dựng giao diện, còn JavaScript xử lý tương tác trong phòng thi và giám sát phía trình duyệt.
 
-```powershell
-.\scripts\smoke-test.ps1 -TomcatHome 'C:\Program Files\Apache Software Foundation\Tomcat 10.1'
-```
+[![Sơ đồ kiến trúc logic từ trình duyệt qua Filter, Servlet, Service, DAO đến MySQL và S3](docs/readme-assets/architecture.webp)](docs/readme-assets/architecture.webp)
 
-Script dùng thư viện Tomcat có sẵn, tạo CATALINA_BASE riêng tại `target/tomcat-smoke`,
-chỉ bind `127.0.0.1:18080`, kiểm tra HTTP rồi dừng đúng tiến trình đã tạo.
-Cần quyền đọc Tomcat; có thể chỉ định bản ZIP ở thư mục bạn sở hữu nếu Program Files từ chối truy cập.
-Log tại `target/tomcat-smoke/logs`. Có thể đổi port bằng `-Port 18081`.
-`clean` sẽ xóa target, vì vậy chỉ chạy clean sau khi server thử nghiệm đã dừng.
+- **Cảnh báo theo policy** — Trình duyệt ghi nhận tín hiệu như mất focus, thoát toàn màn hình hoặc thay đổi số khuôn mặt. Máy chủ quyết định cảnh báo, điểm phạt và điều kiện buộc nộp.
+- **AI và ảnh bằng chứng** — MediaPipe xử lý khung hình trên thiết bị. Hệ thống có thể lưu JPEG cho sự kiện đủ điều kiện nếu policy cho phép.
+- **Camera trực tiếp** — WebSocket cập nhật Dashboard và trao đổi signaling. WebRTC truyền video giữa trình duyệt, qua Coturn khi cần relay.
+- **Lưu trữ** — MySQL lưu dữ liệu nghiệp vụ và tham chiếu media. Media câu hỏi và Evidence hỗ trợ lưu vào Amazon S3 private.
 
-## Cấu trúc và giải thích thiết kế
+<details>
+<summary>Xem sơ đồ MediaPipe và WebRTC</summary>
 
-```text
-pom.xml                       # WAR, Java release 21, dependency/plugin versions
-mvnw / mvnw.cmd / .mvn/        # Maven Wrapper cho cả nhóm
-src/main/java/vn/edu/onlineexam/
-  controller/HomeServlet.java # nhận GET /home, truyền dữ liệu sang view
-  service/                    # nghiệp vụ và ranh giới transaction
-  dao/                        # JDBC, PreparedStatement, đóng tài nguyên
-  model/                      # đối tượng dữ liệu/domain
-  filter/                     # xác thực/phân quyền và xử lý HTTP dùng chung
-  util/                       # tiện ích hạ tầng
-src/main/resources/           # cấu hình công khai, không chứa secret
-src/main/webapp/
-  WEB-INF/web.xml             # Servlet 6.0, UTF-8, welcome route
-  WEB-INF/views/home.jsp      # view, không truy cập trực tiếp từ trình duyệt
-  assets/css/app.css          # tài nguyên tĩnh
-scripts/smoke-test.ps1         # kiểm tra HTTP trên Tomcat có sẵn
-```
+**MediaPipe** — Từ khung hình hợp lệ đến trạng thái khuôn mặt và sự kiện đủ điều kiện.
 
-Luồng mở rộng: Browser → Filter → Controller → Service → DAO → MySQL;
-Controller đặt request attribute rồi forward tới JSP. Không đặt SQL trong Servlet/JSP,
-không để DAO phụ thuộc HTTP, không giữ dữ liệu từng request trong field của Servlet.
-Các package trống dùng `package-info.java` để Git giữ cấu trúc và mô tả trách nhiệm,
-chưa tạo lớp nghiệp vụ giả.
+[![Luồng MediaPipe kiểm tra frame, nhận diện số mặt và gửi sự kiện khi đủ ngưỡng](docs/readme-assets/face-detection.webp)](docs/readme-assets/face-detection.webp)
 
-`jakarta.servlet-api:6.0.0` có scope `provided`: Tomcat cung cấp lúc chạy, tránh đóng gói API trùng vào WAR.
-`mysql-connector-j:9.6.0` có scope `runtime`: source DAO sau này dùng API `java.sql` có sẵn trong JDK.
-Chưa thêm JSTL, thư viện authentication hoặc framework khi chưa có nhu cầu.
-JSP hiện chỉ hiển thị chuỗi cố định từ server; khi hiển thị dữ liệu người dùng phải escape HTML
-(ví dụ JSTL `c:out` sau khi thêm JSTL), vì EL không tự escape.
+**WebRTC** — Kiểm quyền ở máy chủ, trao đổi SDP/ICE qua WSS và truyền video qua peer connection.
 
-## Database và secret
+[![Sơ đồ tuần tự signaling WebRTC giữa giảng viên, sinh viên, Jakarta WebSocket và Coturn](docs/readme-assets/webrtc-signaling.webp)](docs/readme-assets/webrtc-signaling.webp)
 
-Trang kiểm tra không cần database. Đã viết SQL migration và Bean nhưng chưa thực thi tạo schema/user hoặc kiểm thử đăng nhập MySQL.
-Mở `.env` ở thư mục gốc và điền mật khẩu sau `DB_PASSWORD=`. Trên máy mới, sao chép
-`.env.example` thành `.env` nếu chưa có. Lưu UTF-8 không BOM, mỗi dòng một KEY=value.
-Giá trị sau dấu bằng đầu tiên được dùng nguyên văn, kể cả # và dấu bằng; không bọc mật khẩu trong dấu nháy.
-Giá trị biến môi trường không trống được ưu tiên riêng cho từng khóa. Cả ba khóa đã có thì Java bỏ qua file.
-Git đã ignore `.env`; chỉ chia sẻ `.env.example` có password trống. Giữ file thật ngoài webapps và resources.
+</details>
 
-Trong PowerShell ở gốc repo (CMD dùng cùng lệnh Java), chạy:
+## Chạy trên máy local
 
-```powershell
-.\mvnw.cmd clean package
-java -cp "target/classes;target/online-exam/WEB-INF/lib/*" scripts/JdbcSmoke.java
-```
+**Yêu cầu** — JDK 21 trở lên, Tomcat 10.1, MySQL 8.0.46 trở lên và PowerShell trên Windows. Repo có sẵn Maven Wrapper.
 
-Trong IntelliJ chọn working directory là gốc repo. Với Tomcat chạy tay, đặt
-`$env:ONLINE_EXAM_ENV_FILE = 'D:\Online-Exam-AntiCheat-System\.env'` trước khi chạy catalina.bat
-như mục triển khai WAR. Với Tomcat Windows service, thêm Java option
-`-Donlineexam.envFile=D:\Online-Exam-AntiCheat-System\.env` và khởi động lại service.
-Tài khoản chạy Tomcat cần quyền đọc file. Java option ưu tiên hơn ONLINE_EXAM_ENV_FILE.
-Nếu thiếu khóa, kiểm tra file được chọn và các biến đã đặt ở terminal/IDE.
-Nếu lỗi JDBC, kiểm tra MySQL lắng nghe 127.0.0.1:3306, mật khẩu, schema online_exam_dev,
-bảng roles và quyền SELECT. Khi chia sẻ lỗi chỉ gửi SQLState/vendorCode. Không gửi file cấu hình.
-Để file cấu hình cá nhân ngoài source, ví dụ `config/local/` đã ignore.
-Không đặt mật khẩu vào README, JDBC URL, pom.xml, JSP hay src/main/resources.
-Gitignore không ngăn Maven đóng gói file nhạy cảm nằm trong source và không bỏ theo dõi file đã tracked.
+1. Tạo schema MySQL trống với `utf8mb4`. Áp dụng các file trong [`database/migrations/`](database/migrations) theo thứ tự số **V1 đến V16**.
+2. Sao chép [`.env.example`](.env.example) thành `.env` ở thư mục gốc. Điền `DB_URL`, `DB_USER` và `DB_PASSWORD` cho schema local. Giữ `.env` ngoài Git.
+3. Nếu cần tài khoản demo, build rồi chạy helper bên dưới trong terminal tương tác. Import `.local/development-accounts.sql` trước `database/seed/development_data.sql` vào schema local.
 
-Thiết kế 34 bảng, hướng dẫn migration/seed và các quy tắc transaction/locking:
-[docs/database-design.md](docs/database-design.md).
-ERD: [database/erd/online_exam_erd.md](database/erd/online_exam_erd.md).
-Migration nằm trong `database/migrations/V1__...` đến `V8__...`, không tự chạy khi build/deploy.
-Chỉ chạy SQL trên database thử nghiệm trống sau khi được cho phép.
-Helper `scripts/SeedAccounts.java` sinh SQL tài khoản có hash riêng trong `.local/`, không kết nối DB;
-`PasswordHasher` cung cấp encoder/verifier dùng chung cho Auth Service sau này.
+   ```powershell
+   .\mvnw.cmd clean package
+   java -cp target/classes scripts/SeedAccounts.java
+   ```
 
-Kiểm tra cấu trúc và Bean sau build (Node.js chỉ cần cho checker, không cần cho ứng dụng Java):
+4. Mở repo trong VS Code và nhấn **Ctrl+Shift+B**, hoặc chạy lệnh dưới đây. Nếu Tomcat nằm ngoài đường dẫn cài mặc định, đặt `CATALINA_HOME` trước khi khởi động.
 
-```powershell
-node scripts/verify-database.cjs
-java -cp target/classes scripts/VerifyBeans.java
-```
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-local.ps1
+   ```
 
-## Phân công và quy ước tích hợp
+   Khi Tomcat sẵn sàng, mở `http://127.0.0.1:18080/online-exam/`. Dùng `Ctrl+C` trong terminal để dừng.
 
-| Thành viên | Phụ trách |
+## Cấu trúc mã nguồn
+
+| Đường dẫn | Nội dung |
 | --- | --- |
-| Khang | Database, Authentication, Admin |
-| Trung | Câu hỏi, đề thi, làm bài |
-| Cường | Giám sát gian lận, bảo mật, chấm điểm, báo cáo |
+| `src/main/java/vn/edu/onlineexam/` | Servlet, Service, DAO, bộ lọc xác thực, WebSocket và mô hình dữ liệu |
+| `src/main/webapp/` | JSP, CSS, JavaScript, MediaPipe và tài nguyên giao diện |
+| `database/` | Migration V1–V16, dữ liệu demo và ERD |
+| `scripts/` | Chạy local, kiểm thử và công cụ vận hành AWS |
+| `docs/` | Hợp đồng tính năng, kết quả kiểm thử và hướng dẫn triển khai |
 
-Mỗi chức năng đi qua các lớp tương ứng, không chia thành ba project độc lập.
-Trước khi triển khai cần thống nhất schema, khóa/ID, model User/Exam/Attempt, hợp đồng Service,
-session/role và quy tắc transaction. Dùng nhánh chức năng, review thay đổi pom/schema chung,
-build bằng Wrapper trước khi tích hợp. Chưa triển khai nghiệp vụ trong giai đoạn này.
+## Tài liệu kỹ thuật
 
-## Kiểm thử
-
-`mvnw.cmd clean verify` kiểm tra biên dịch/đóng gói, chưa có unit test nghiệp vụ.
-JSP chỉ được Tomcat biên dịch lúc chạy, nên build thành công chưa đủ chứng minh view hoạt động.
-Script smoke kiểm tra `/home`, welcome route, CSS và HTTP 404 khi truy cập trực tiếp JSP trong WEB-INF.
-Kết quả thực tế được ghi tại [docs/verification.md](docs/verification.md).
-
-Tài liệu tham khảo: [Tomcat và Servlet versions](https://tomcat.apache.org/whichversion.html),
-[Maven Wrapper](https://maven.apache.org/wrapper/),
-[Java trên VS Code](https://code.visualstudio.com/docs/java/java-tutorial),
-[MySQL Connector/J](https://dev.mysql.com/doc/connector-j/en/).
+- [ERD và quan hệ dữ liệu](database/erd/online_exam_erd.md)
+- [Phân trang và chính sách phát Audio V16](docs/exam-experience-v16.md)
+- [Chính sách giám sát và cảnh báo](docs/anti-cheat-configuration.md)
+- [WebSocket Dashboard](docs/dashboard-websocket-contract.md) và [WebRTC Live Camera](docs/webrtc-live-contract.md)
+- [Lưu trữ media câu hỏi](docs/question-media-storage.md) và [ảnh bằng chứng](docs/evidence-s3-storage.md)
+- [Runbook AWS và Admission Gate](docs/AWS-DEPLOYMENT.md)
+- [Tiến độ và bằng chứng kiểm thử](docs/implementation-progress.md)
