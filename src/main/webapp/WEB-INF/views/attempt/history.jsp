@@ -83,6 +83,9 @@
     <% } else { %>
       <p class="cell-sub" style="margin-bottom:0">Chưa có điểm được phép hiển thị.</p>
     <% } %>
+    <% if(student && "1".equals(String.valueOf(a.get("allow_review")))){ %>
+    <a class="btn btn-primary btn-sm" href="?action=review&amp;id=<%=a.get("id")%>">Xem lại bài thi</a>
+    <% } %>
     <button type="button" class="btn btn-sm" data-history-dialog="attempt-<%=a.get("id")%>" aria-haspopup="dialog">Xem chi tiết lượt thi</button>
     <dialog class="history-dialog" id="attempt-<%=a.get("id")%>" aria-labelledby="attempt-title-<%=a.get("id")%>">
       <header><h2 id="attempt-title-<%=a.get("id")%>"><%=escape(a.get("title"))%> · Lượt <%=a.get("attempt_no")%></h2><form method="dialog"><button class="btn" autofocus>Đóng</button></form></header>
