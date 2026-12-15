@@ -269,6 +269,15 @@
         for (const entry of entries) if (entry.isIntersecting) players.find(player => player.container === entry.target)?.inspect();
     });
     for (const player of players) visible.observe(player.container);
+    window.addEventListener("attempt:audio-changed",()=>{
+        if(ended)return;
+        visible.disconnect();
+        for(const old of players.splice(0))old.stopMedia();
+        for(const container of layout.querySelectorAll("[data-managed-audio]")){
+            players.push(makePlayer(container));
+            visible.observe(container);
+        }
+    });
     if ("mediaSession" in navigator && players.length) {
         const policy = players[0].container.dataset;
         const unavailable = ["seekbackward","seekforward","seekto"].filter(() => policy.seek !== "true");

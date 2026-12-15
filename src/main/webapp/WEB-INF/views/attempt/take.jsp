@@ -111,10 +111,16 @@
 </dialog>
 <% } %>
 
-<% var listeningGroups=ListeningAudioGroups.forPaper(p.items()); %>
-<div class="exam-paper" data-paper-id="<%=p.id()%>" data-page-size="<%=p.experience().pageSize()%>"
+<% var listeningGroups=ListeningAudioGroups.forPaper(p.items());
+   boolean sequential=p.experience().sequential();
+   if(sequential){
+       var current=p.items().getFirst().question();
+       if(current.get("audio_group") !=null)
+           listeningGroups.put(Integer.parseInt(current.get("display_order").toString()),(ListeningAudioGroups.Group)current.get("audio_group"));
+   } %>
+<div class="exam-paper" data-sequential="<%=sequential%>" data-paper-id="<%=p.id()%>" data-page-size="<%=p.experience().pageSize()%>"
      data-keep-audio-groups="<%=p.experience().keepAudioGroups()%>">
-<details class="exam-navigator" open>
+<% if(!sequential){ %><details class="exam-navigator" open>
   <summary>
     <span class="exam-nav-heading">Danh sách câu hỏi</span>
     <span class="exam-nav-summary-chip" data-nav-percent><%=initialPct%>%</span>
@@ -138,7 +144,7 @@
     <p class="exam-nav-key"><span data-save-state="saved">Đã lưu</span><span data-save-state="empty">Chưa trả lời</span><span data-save-state="pending">Chưa đồng bộ</span><span data-save-state="failed">Lưu lỗi</span></p>
     <div class="exam-nav-foot" data-nav-saved-summary><%=savedCount%>/<%=p.items().size()%> câu đã lưu</div>
   </div>
-</details>
+</details><% } %>
 <div class="exam-questions">
 <% if(p.experience().pageSize()>0){ %>
 <nav class="exam-page-nav" aria-label="Phân trang câu hỏi" data-exam-page-nav hidden>
@@ -151,7 +157,7 @@
       var audioQuestion=item.question();
       if(audioQuestion.get("audio_id")==null)continue;
       var audioGroup=listeningGroups.get(Integer.parseInt(String.valueOf(audioQuestion.get("display_order"))));
-      if(!ListeningAudioGroups.crossesPages(audioGroup,p.experience().pageSize(),p.experience().keepAudioGroups()))continue; %>
+      if(!sequential && !ListeningAudioGroups.crossesPages(audioGroup,p.experience().pageSize(),p.experience().keepAudioGroups()))continue; %>
       <%@ include file="audio-player.jspf" %>
   <% } %>
 </section>
@@ -160,12 +166,12 @@
 <% for(var item:p.items()){
    var q=item.question();
    var listening=listeningGroups.get(Integer.parseInt(String.valueOf(q.get("display_order"))));
-   boolean sharedAcrossPages=ListeningAudioGroups.crossesPages(listening,p.experience().pageSize(),p.experience().keepAudioGroups());
+   boolean sharedAcrossPages=sequential || ListeningAudioGroups.crossesPages(listening,p.experience().pageSize(),p.experience().keepAudioGroups());
    String stem=String.valueOf(q.get("content"));
    if(listening!=null) stem=stem.substring(listening.prefixLength());
    boolean answered=item.options().stream().anyMatch(o->"1".equals(o.get("selected").toString())); %>
 <form class="answer" id="q<%=q.get("id")%>" method="post" action="attempts" tabindex="-1"
-      data-question-order="<%=q.get("display_order")%>" <%=listening==null?"":"data-group-end='"+listening.last()+"'"%>>
+      data-total="<%=q.get("total")%>" data-question-order="<%=q.get("display_order")%>" <%=listening==null?"":"data-group-end='"+listening.last()+"'"%>>
   <input type="hidden" name="action" value="save">
   <input type="hidden" name="csrf" value="${sessionScope.csrf}">
   <input type="hidden" name="id" value="<%=p.id()%>">
@@ -202,6 +208,9 @@
     <% } %>
     </div>
     <div class="answer-foot" data-foot-state="<%=answered?"saved":"empty"%>">
+      <% if(sequential){ %>
+      <button class="btn btn-primary" type="button" data-advance><%=q.get("display_order").toString().equals(q.get("total").toString())?"Hoàn tất":"Câu tiếp theo →"%></button>
+      <% } %>
       <output aria-live="polite"><%=answered?"Đã lưu":"Chưa trả lời"%></output>
       <button class="btn btn-sm answer-save-btn" type="submit">Lưu đáp án</button>
     </div>
@@ -220,7 +229,7 @@
 
 <script src="<%=examAsset(application,"js/attempt-warnings.js")%>" defer></script>
 <script src="<%=examAsset(application,"js/attempt.js")%>" defer></script>
-<script src="<%=examAsset(application,"js/attempt-navigator.js")%>" defer></script>
+<% if(!sequential){ %><script src="<%=examAsset(application,"js/attempt-navigator.js")%>" defer></script><% } %>
 <script src="<%=examAsset(application,"js/question-media.js")%>" defer></script>
 <% if(p.experience().managedAudio()){ %>
 <script src="<%=examAsset(application,"js/attempt-audio.js")%>" defer></script>

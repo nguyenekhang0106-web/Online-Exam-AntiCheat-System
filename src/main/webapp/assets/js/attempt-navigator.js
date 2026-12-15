@@ -102,7 +102,7 @@
         if (pages.length && pageByQuestion.get(question.id) !== page) showPage(pageByQuestion.get(question.id));
         const target = fromPager ? paging : question;
         target.scrollIntoView({block:"start"});
-        question.focus({preventScroll:true});
+        HTMLElement.prototype.focus.call(question,{preventScroll:true});
         setActive(question);
         schedule();
     }

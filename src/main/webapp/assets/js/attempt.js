@@ -54,7 +54,13 @@ function restoreDraft(form) {
 }
 function syncNav(form, state) {
     const pill = links.get(form.getAttribute("id"));
-    if (!pill) return;
+    if (!pill) {
+        if(form.querySelector("[data-advance]")){
+            progress.textContent = "Câu " + form.dataset.questionOrder + "/" + form.dataset.total + " · Tuần tự";
+            form.querySelector(".answer-foot").dataset.footState=state || "empty";
+        }
+        return;
+    }
     const answered = selectedOptions(form).length > 0;
     state ??= JSON.stringify(selectedOptions(form)) === serverAnswers.get(form) ? (answered ? "saved" : "empty") : "pending";
     pill.dataset.saveState = state;
@@ -123,16 +129,95 @@ async function save(form) {
     pending.set(form, work);
     try { await work; } finally { pending.delete(form); }
 }
-for (const form of forms) {
+function bindAnswer(form) {
+    form.querySelector("[data-advance]")?.addEventListener("click",()=>advance(form));
     restoreDraft(form);
     syncNav(form);
     form.addEventListener("change", () => { syncNav(form,"pending"); dirty.add(form); remember(form); save(form); });
     form.addEventListener("submit", event => { event.preventDefault(); save(form); });
 }
+forms.forEach(bindAnswer);
+let advancing=false;
+async function advance(form){
+    if(advancing)return;
+    const skip=!selectedOptions(form).length;
+    if(skip && !confirm("Bỏ qua câu chưa trả lời? Sau khi chuyển câu, bạn không thể quay lại."))return;
+    advancing=true;
+    const button=form.querySelector("[data-advance]");
+    button.disabled=true;
+    form.inert=true;
+    const output=form.querySelector("output");
+    try{
+        await pending.get(form);
+        if(form.dataset.questionOrder===form.dataset.total){
+            if(dirty.has(form))await save(form);
+            if(!dirty.has(form)){advancing=false;document.querySelector("#confirm").click();}
+            return;
+        }
+        output.textContent="Đang đồng bộ…";
+        const params=new URLSearchParams(new FormData(form));
+        params.set("action","advance");
+        if(skip)params.set("skip","yes");
+        const headers={Accept:"application/json"};
+        // On a lost acknowledgement, read the authoritative cursor before allowing another action.
+        let accepted=false;
+        try{
+            const result=await fetch("attempts",{method:"POST",headers,body:params,signal:AbortSignal.timeout(15000)});
+            accepted=result.ok && !result.redirected;
+        }catch{}
+        const client=window.examClient;
+        const response=await fetch("attempts?action=take&id="+params.get("id")+(params.has("focus")?"&focus=1":""),{
+            headers:client?{"X-Exam-Client":client.client}:{},cache:"no-store",signal:AbortSignal.timeout(15000)});
+        if(!response.ok || response.redirected)throw Error();
+        const doc=new DOMParser().parseFromString(await response.text(),"text/html");
+        if(!form.isConnected)return;
+        if(doc.querySelector("[data-exam-ended]")){
+            window.dispatchEvent(new Event("attempt:terminal"));
+            location.replace(response.url);
+            return;
+        }
+        const next=doc.querySelector("form.answer");
+        if(!next || +next.dataset.questionOrder<=+form.dataset.questionOrder){
+            output.textContent=accepted?"Chưa chuyển câu. Hãy đồng bộ lại.":"Chưa lưu được. Kiểm tra kết nối hoặc tải lại để đồng bộ.";
+            return;
+        }
+        const shelf=document.querySelector(".exam-audio-shelf");
+        const replacement=doc.querySelector(".exam-audio-shelf");
+        if(client){
+            next.append(form.querySelector("[name=client]").cloneNode());
+            for(const el of doc.querySelectorAll("[data-question-media][data-src]")){
+                const url=new URL(el.dataset.src,location.href);
+                url.searchParams.set("view",client.view);
+                el.src=url.href;
+            }
+        }
+        if(shelf.querySelector(".exam-audio")?.dataset.audioFirst!==replacement.querySelector(".exam-audio")?.dataset.audioFirst){
+            shelf.querySelector("audio")?.pause();
+            shelf.replaceChildren(...replacement.childNodes);
+            window.dispatchEvent(new Event("attempt:audio-changed"));
+        }
+        dirty.delete(form);
+        serverAnswers.delete(form);
+        try{localStorage.removeItem(draftKey(form));}catch{}
+        forms[0]=next;
+        form.replaceWith(next);
+        serverAnswers.set(next,JSON.stringify(selectedOptions(next)));
+        bindAnswer(next);
+        HTMLElement.prototype.focus.call(next,{preventScroll:true});
+        document.querySelector(".exam-questions").scrollIntoView({block:"start"});
+    }catch{
+        output.textContent="Chưa xác nhận chuyển câu. Nhấn lại để đồng bộ với máy chủ.";
+    }finally{
+        form.inert=false;
+        button.disabled=false;
+        advancing=false;
+    }
+}
 window.addEventListener("attempt:terminal", clearAttemptDrafts);
 document.querySelector("#timeout").addEventListener("submit", clearAttemptDrafts);
 document.querySelector("#confirm").addEventListener("click", async event => {
     event.preventDefault();
+    if(advancing)return;
     const target = event.currentTarget.href;
     await Promise.all([...pending.values()]);
     if (dirty.size) {

@@ -16,6 +16,9 @@
   </div>
   <h1 style="margin-bottom:.75rem"><%=escape(p.title())%></h1>
 
+  <% if(p.experience().sequential() && p.instructions()!=null){ %>
+  <p class="alert alert-info"><%=escape(p.instructions())%></p>
+  <% } %>
   <dl class="detail-grid" style="margin-bottom:1.15rem">
     <div class="detail-item"><dt>Lượt đã ghi nhận</dt><dd><%=p.used()%></dd></div>
     <% if(p.limit()!=null){ %>
