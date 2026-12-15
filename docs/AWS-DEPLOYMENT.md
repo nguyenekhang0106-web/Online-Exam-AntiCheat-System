@@ -1,6 +1,6 @@
 # Triển khai AWS Production
 
-Production chạy trên EC2 Ubuntu với Tomcat 10.1, Java 21, MySQL 8.0 và schema V15. Caddy phục vụ HTTPS tại `dut-online-exam.duckdns.org`. Tomcat nhận HTTP từ loopback cổng 8080. WAR nằm tại `/var/lib/tomcat10/webapps/online-exam.war`. Thông số SSH và artifact Mobile nằm trong `scripts/aws/production.psd1`. Đường dẫn trên EC2 nằm trong `scripts/aws/production.sh`.
+Production chạy trên EC2 Ubuntu với Tomcat 10.1, Java 21, MySQL 8.0 và schema V17. Caddy phục vụ HTTPS tại `dut-online-exam.duckdns.org`. Tomcat nhận HTTP từ loopback cổng 8080. WAR nằm tại `/var/lib/tomcat10/webapps/online-exam.war`. Thông số SSH và artifact Mobile nằm trong `scripts/aws/production.psd1`. Đường dẫn trên EC2 nằm trong `scripts/aws/production.sh`.
 
 ## Lệnh PowerShell
 
@@ -294,6 +294,22 @@ Bật **Require SSL** trong tab SSL của Workbench. Cổng 3306 trên EC2 giữ
 Backup ở `/var/backups/online-exam/<id>/`, thư mục 0700 và file 0600. Bản sao gồm WAR, `production.env`, Caddyfile, `server.xml` và dump gzip schema ứng dụng. Dump dùng một transaction cho các bảng InnoDB và được kiểm gzip, dấu kết thúc và SHA-256. Tránh thao tác DDL trong lúc dump. Chỉ thư mục có manifest `VERIFIED.sha256` được dùng để rollback. Evidence và schema vận hành nằm ngoài phạm vi dump. Khi phục hồi DB sang instance mới, chuẩn bị schema vận hành bằng SQL bootstrap trước khi cấp quyền mở truy cập. Gate owner của instance cũ nằm trong lịch sử vận hành. [Tham chiếu MySQL mysqldump](https://dev.mysql.com/doc/refman/8.0/en/mysqldump.html)
 
 Nếu readiness của WAR mới thất bại, giữ gate, kiểm tra lại lượt thi và thử phục hồi WAR từ backup trước thao tác. Rollback được ghi là `auto-rollback` khi WAR cũ đã qua cùng readiness. Exit khác 0 cho biết lần triển khai yêu cầu không thành công. Rollback do người dùng yêu cầu cũng chụp backup hiện tại trước khi đổi WAR. Cả hai đường dùng schema tương thích đã kiểm, và dữ liệu/config vẫn tại chỗ. Chế độ deploy thông thường giữ nguyên schema.
+
+### Nâng cấp V16 lên V17
+
+Production đã nâng cấp ngày 15/12/2026. **Không chạy lại migration.** Chỉ chạy preflight sau trên máy còn ở V16, với đúng WAR đã nghiệm thu và SHA-256 của WAR đang chạy. Xác minh STS là IAM User `online-exam-ops` trước khi truy cập.
+
+```powershell
+.\scripts\status-aws.ps1 -Transport Ssm -AwsProfile online-exam-ops
+.\scripts\deploy-aws.ps1 -Transport Ssm -AwsProfile online-exam-ops -MigrateV17 `
+    -War 'target/v17-war/online-exam.war' -Sha256 '<SHA-256 V17>' -BaselineSha256 '<SHA-256 V16 đang chạy>'
+```
+
+Khi được phép triển khai, thêm `-Apply -ConfirmProduction MIGRATE-V17`. Công cụ kiểm tra checksum SQL, khóa vận hành, đóng gate, kiểm tra lại số lượt đang thi và tạo backup đã xác minh trước DDL. Kiểm tra schema V17, khả năng phục hồi WAR cũ, readiness, HTTPS, SHA-256 WAR và tài nguyên phục vụ thực tế. Sau khi gate mở lại, kiểm tra timer, dịch vụ và đọc thử S3. Đồng bộ helper backup theo mục backup định kỳ, chạy service và kiểm tra nhãn V17, hai bảng mới, cột vị trí, manifest và bản mã hóa trên S3.
+
+**Giới hạn rollback.** WAR V16 đã chạy trên schema V17 trong fixture khi chưa có chính sách mới. Sau khi đã tạo đề tuần tự hoặc cho phép review, WAR V16 không thực thi được chính sách này. Công cụ từ chối quay lại V16. Khi DDL dở dang hoặc readiness thất bại mà không thể quay lại an toàn, giữ gate đóng, đối chiếu từng cấu trúc với SQL đã duyệt và khắc phục bằng bản tương thích V17. Không chạy lại toàn tệp DDL, không xóa bảng, không phục hồi đè dữ liệu phát sinh. Chỉ dùng recovery với đúng owner khi readiness đã đạt.
+
+Đợt triển khai V17 có backup V16 `20261215T154123Z-fbd300bec5c0493fa7efc43c5b72b6c4` và WAR V17 `3ca7e1cfb1ae8eee30da781dfc5f90e6716cfde622ee558f31af35b7818cd212`. Sau khi công bố đề 23, ưu tiên dùng WAR V17 đã xác minh khi cần phục hồi. Xem [quy tắc xem lại và điều hướng](exam-experience-v17.md).
 
 ### Nâng cấp V15 lên V16
 
