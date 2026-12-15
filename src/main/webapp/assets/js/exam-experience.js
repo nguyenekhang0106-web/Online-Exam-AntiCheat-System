@@ -2,6 +2,14 @@
     function update(form) {
         const config = form.querySelector("[data-exam-experience]");
         if (!config) return;
+        const sequential=form.elements.navigation?.value==="SEQUENTIAL";
+        if(sequential){
+            form.elements.pageSize.value="1";
+            form.elements.audioPaging.value="FIXED";
+        }
+        for(const field of [form.elements.pageSize,form.elements.audioPaging]){
+            for(const choice of field.options)choice.disabled=sequential && !choice.selected;
+        }
         for (const label of form.querySelectorAll("[data-experience-custom]")) {
             const input = label.querySelector("input");
             label.hidden = form.elements[label.dataset.experienceCustom].value !== "CUSTOM";

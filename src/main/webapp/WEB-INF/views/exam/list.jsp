@@ -67,6 +67,9 @@
    var submittedErrors=(Map<String,String>)request.getAttribute("createErrors");
    Map<String,Object> e=new HashMap<>();
    if(submittedErrors!=null){
+     e.put("sequential_mode","SEQUENTIAL".equals(request.getParameter("navigation"))?1:0);
+     e.put("review_enabled","on".equals(request.getParameter("review"))?1:0);
+     e.put("explanations_enabled","on".equals(request.getParameter("explanations"))?1:0);
      var formKeys=Map.ofEntries(Map.entry("title","title"),Map.entry("policy","policy_id"),Map.entry("mode","selection_mode"),
         Map.entry("count","question_count"),Map.entry("duration","duration_minutes"),Map.entry("attempts","max_attempts"),
         Map.entry("pass","pass_percentage"),Map.entry("instructions","instructions"),Map.entry("scorePolicy","attempt_score_policy"),

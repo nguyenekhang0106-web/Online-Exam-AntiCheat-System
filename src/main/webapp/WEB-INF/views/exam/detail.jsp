@@ -36,6 +36,15 @@
   </div>
   <% if(teacher){ %><a class="btn" href="<%=request.getContextPath()%>/teacher/proctoring/dashboard?examId=<%=e.get("id")%>">Giám sát cuộc thi</a><% } %>
   <% if(teacher && !"ARCHIVED".equals(e.get("status")) && (draft || !"DRAFT".equals(e.get("status")))){ %>
+  <% if(!draft && "MANUAL".equals(e.get("answer_release_mode")) && "1".equals(String.valueOf(e.get("review_enabled")))){ %>
+  <% if(e.get("released_at")!=null){ %><p>Đã công bố đáp án · <%=vn.edu.onlineexam.util.VietnamTime.display(e.get("released_at"))%></p><% }else{ %>
+  <form method="post" class="card">
+    <%@ include file="keys.jspf" %>
+    <p class="alert alert-warning">Sau khi xem, sinh viên có thể nhớ đáp án khi được cấp thêm lượt. Hệ thống hoãn công bố với sinh viên còn quyền thi đề khác dùng chung câu hỏi.</p>
+    <label><input required type="checkbox" name="confirmRelease" value="yes"> Tôi xác nhận công bố đáp án</label>
+    <button class="btn btn-primary" name="action" value="publishAnswers">Công bố đáp án</button>
+  </form>
+  <% }} %>
   <div class="page-actions">
     <form data-exam-write method="post" style="margin:0">
       <%@ include file="keys.jspf" %>
@@ -209,6 +218,19 @@
       </div>
       <p class="description" style="margin-bottom:0"><%=escape(item.get("content"))%></p>
       <% if(draft){ %>
+      <% if("1".equals(String.valueOf(e.get("explanations_enabled")))){ %>
+      <details>
+        <summary>Lời giải riêng của đề</summary>
+        <form method="post">
+          <%@ include file="keys.jspf" %>
+          <input type="hidden" name="version" value="<%=item.get("question_version_id")%>">
+          <label>Ưu tiên lời giải này khi công bố đáp án
+            <textarea required name="explanation" maxlength="8000"><%=escape(Objects.toString(item.get("supplement"),""))%></textarea>
+          </label>
+          <button class="btn btn-sm" name="action" value="explain">Lưu lời giải</button>
+        </form>
+      </details>
+      <% } %>
       <form data-exam-write class="exam-item-form" method="post">
         <%@ include file="keys.jspf" %>
         <input type="hidden" name="version" value="<%=item.get("question_version_id")%>">

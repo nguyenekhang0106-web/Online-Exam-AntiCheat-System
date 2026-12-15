@@ -81,9 +81,23 @@
     </label>
     <label>Công bố đáp án
       <select name="answerRelease"<%=examFieldAttributes(configErrors,"answerRelease")%>>
-        <% for(String option:List.of("NEVER","AFTER_CLOSE","MANUAL")){ %><option <%=option.equals(e.get("answer_release_mode"))?"selected":""%>><%=option%></option><% } %>
+        <% var releaseLabels=Map.of("NEVER","Không công bố","AFTER_SUBMIT","Sau khi nộp","AFTER_ATTEMPTS_EXHAUSTED","Sau khi hết lượt","AFTER_CLOSE","Sau khi đóng kỳ thi","AFTER_ATTEMPTS_EXHAUSTED_OR_CLOSE","Hết lượt hoặc đóng kỳ thi","MANUAL","Giảng viên công bố");
+           for(String option:List.of("NEVER","AFTER_SUBMIT","AFTER_ATTEMPTS_EXHAUSTED","AFTER_CLOSE","AFTER_ATTEMPTS_EXHAUSTED_OR_CLOSE","MANUAL")){ %>
+          <option value="<%=option%>" <%=option.equals(e.get("answer_release_mode"))?"selected":""%>><%=releaseLabels.get(option)%></option>
+        <% } %>
       </select>
       <%=examFieldError(configErrors,"answerRelease")%>
     </label>
   </div>
 </div>
+
+<fieldset class="card">
+  <legend>Điều hướng và xem lại</legend>
+  <label>Thứ tự làm bài<select name="navigation">
+    <option value="FREE">Tự do</option>
+    <option value="SEQUENTIAL" <%="1".equals(String.valueOf(e.get("sequential_mode")))?"selected":""%>>Tuần tự · 1 câu/trang, không quay lại</option>
+  </select></label>
+  <label><input type="checkbox" name="review" <%="1".equals(String.valueOf(e.get("review_enabled")))?"checked":""%>> Cho xem lại bài làm sau khi nộp</label>
+  <label><input type="checkbox" name="explanations" <%="1".equals(String.valueOf(e.get("explanations_enabled")))?"checked":""%>> Hiện lời giải khi được xem đáp án</label>
+  <p class="small">Đáp án có thể bị hoãn nếu đề khác dùng chung câu hỏi. Việc cấp thêm lượt sau khi công bố không thể thu hồi thông tin đã xem.</p>
+</fieldset>
