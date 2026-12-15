@@ -16,7 +16,7 @@ public final class AttemptDao extends QuestionCatalogDao {
         try(var p=c.prepareStatement("SELECT UTC_TIMESTAMP(3)");var r=p.executeQuery()){r.next();return r.getObject(1,LocalDateTime.class);}
     }
     public Map<String,Object> exam(Connection c,long id)throws SQLException{
-        return one(c,"SELECT id,title,status,"+vn.edu.onlineexam.model.ExamExperience.PROJECTION+vn.edu.onlineexam.model.WarningRule.projection()+"JSON_VALUE(policy_snapshot_json,'$.webcam.live') live,JSON_VALUE(policy_snapshot_json,'$.webcam.photo') photo,JSON_VALUE(policy_snapshot_json,'$.webcam.mode') webcam_mode,policy_snapshot_json->>'$.max_tab_switches' tabs,policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,policy_snapshot_json->>'$.max_fullscreen_exits' exits,policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,COALESCE(JSON_VALUE(e.policy_snapshot_json,'$.reload_warning_at' RETURNING UNSIGNED),3) reload_warning_at,policy_snapshot_json->>'$.enforcement.version' policy_version,policy_snapshot_json->>'$.enforcement.enabled' enforced,policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,policy_snapshot_json->>'$.enforcement.penalty_points' penalty,max_attempts,duration_minutes,grading_policy,policy_snapshot_json,shuffle_questions,shuffle_options FROM exams e WHERE id=? FOR SHARE",id);
+        return one(c,"SELECT id,title,instructions,status,"+vn.edu.onlineexam.model.ExamExperience.PROJECTION+vn.edu.onlineexam.model.WarningRule.projection()+"JSON_VALUE(policy_snapshot_json,'$.webcam.live') live,JSON_VALUE(policy_snapshot_json,'$.webcam.photo') photo,JSON_VALUE(policy_snapshot_json,'$.webcam.mode') webcam_mode,policy_snapshot_json->>'$.max_tab_switches' tabs,policy_snapshot_json->>'$.warn_on_focus_loss' focus_policy,policy_snapshot_json->>'$.max_fullscreen_exits' exits,policy_snapshot_json->>'$.require_fullscreen' fullscreen_policy,COALESCE(JSON_VALUE(e.policy_snapshot_json,'$.reload_warning_at' RETURNING UNSIGNED),3) reload_warning_at,policy_snapshot_json->>'$.enforcement.version' policy_version,policy_snapshot_json->>'$.enforcement.enabled' enforced,policy_snapshot_json->>'$.enforcement.warning_limit' warn_limit,policy_snapshot_json->>'$.enforcement.penalty_points' penalty,max_attempts,duration_minutes,grading_policy,policy_snapshot_json,shuffle_questions,shuffle_options FROM exams e WHERE id=? FOR SHARE",id);
     }
     public List<Map<String,Object>> windows(Connection c,long exam,long student)throws SQLException{
         return windows(c,exam,student,true);
@@ -69,7 +69,7 @@ public final class AttemptDao extends QuestionCatalogDao {
     }
     private Map<String,Object> attemptDetail(Connection c,long id,long student,boolean lock)throws SQLException{
         return one(c,"""
-            SELECT a.*,UTC_TIMESTAMP(3) server_now,e.title,e.status exam_status,e.pass_percentage,e.grading_policy,
+            SELECT a.*,e.answer_release_mode,e.max_attempts,UTC_TIMESTAMP(3) server_now,e.title,e.status exam_status,e.pass_percentage,e.grading_policy,
             """+vn.edu.onlineexam.model.ExamExperience.PROJECTION+vn.edu.onlineexam.model.WarningRule.projection()+"""
             COALESCE(JSON_VALUE(e.policy_snapshot_json,'$.reload_warning_at' RETURNING UNSIGNED),3) reload_warning_at,
             e.policy_snapshot_json->>'$.warn_on_focus_loss' monitor_focus,
@@ -237,6 +237,12 @@ public final class AttemptDao extends QuestionCatalogDao {
         }
         return grouped;
     }
+    public void advance(Connection c,long attempt,long position)throws SQLException{
+        // The caller holds the attempt row lock. A stale request cannot move the cursor.
+        if(rows(c,"SELECT id FROM attempt_questions WHERE attempt_id=? AND display_order=?",attempt,position+1).isEmpty())
+            throw new IllegalStateException("Đây là câu cuối.");
+        update(c,"UPDATE exam_attempts SET current_position=current_position+1 WHERE id=? AND current_position=?",attempt,position);
+    }
     public long save(Connection c,long attempt,long question,Set<Long> choices,LocalDateTime now)throws SQLException{
         update(c,"""
             INSERT INTO attempt_answers(attempt_question_id,last_saved_at,revision) VALUES(?,?,1) AS incoming
@@ -353,7 +359,7 @@ public final class AttemptDao extends QuestionCatalogDao {
         // Exam ownership is a verifiable duty even for an account with several roles.
         String scope=switch(role){case "ADMIN","TEACHER"->"e.created_by=?";case "STUDENT"->"a.student_id=?";default->throw new SecurityException();};
         String sql="""
-            WITH scored AS (SELECT a.id,a.exam_id,a.student_id,a.attempt_no,a.status,a.deadline_at,a.started_at,a.submitted_at,e.title,a.total_score,a.max_score,a.percentage,a.passed,
+            WITH scored AS (SELECT COALESCE(JSON_VALUE(e.policy_snapshot_json,'$.experience.review' RETURNING UNSIGNED),0) allow_review,a.id,a.exam_id,a.student_id,a.attempt_no,a.status,a.deadline_at,a.started_at,a.submitted_at,e.title,a.total_score,a.max_score,a.percentage,a.passed,
             (a.graded_at IS NOT NULL AND a.status IN ('SUBMITTED','AUTO_SUBMITTED','FORCED_SUBMITTED')) eligible,
             """+release+"""
              visible,ROW_NUMBER() OVER(PARTITION BY e.id,a.student_id ORDER BY (a.graded_at IS NOT NULL AND a.status IN ('SUBMITTED','AUTO_SUBMITTED','FORCED_SUBMITTED')) DESC,
@@ -361,7 +367,7 @@ public final class AttemptDao extends QuestionCatalogDao {
              CASE WHEN e.attempt_score_policy='LATEST' THEN a.attempt_no END DESC,a.attempt_no) ranking
              FROM exam_attempts a JOIN exams e ON e.id=a.exam_id WHERE
             """+scope+"""
-            ) SELECT scored.id,scored.exam_id,student_id,attempt_no,scored.status,deadline_at,started_at,submitted_at,title,
+            ) SELECT IF(eligible,allow_review,0) allow_review,scored.id,scored.exam_id,student_id,attempt_no,scored.status,deadline_at,started_at,submitted_at,title,
             u.full_name,u.user_code,u.email,
             (SELECT GROUP_CONCAT(CONCAT(k.class_code,' · ',k.class_name) ORDER BY k.class_code SEPARATOR ', ')
              FROM class_students cs JOIN classes k ON k.id=cs.class_id

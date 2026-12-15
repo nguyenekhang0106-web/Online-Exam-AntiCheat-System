@@ -37,6 +37,15 @@ public final class AttemptServlet extends HttpServlet {
             if(!post){
                 switch(action){
                     case "media" -> {s.setHeader("Referrer-Policy","no-referrer");QuestionMediaResponse.send(r,s,service.questionMedia(a,number(r,"id"),number(r,"attachment"),r.getParameter("view"),r.getParameter("play")));return;}
+                    case "review" -> {
+                        s.setHeader("Cache-Control","private, no-store");
+                        r.setAttribute("review",service.review(a,number(r,"id")));
+                    }
+                    case "review-media" -> {
+                        s.setHeader("Cache-Control","private, no-store");
+                        s.setHeader("Referrer-Policy","no-referrer");
+                        QuestionMediaResponse.send(r,s,service.reviewMedia(a,number(r,"id"),number(r,"attachment")));return;
+                    }
                     case "history" -> {
                         if("STUDENT".equals(a.role())){
                             var query=StudentExamList.Query.history(r.getParameter("q"),r.getParameter("status"),r.getParameter("page"));
@@ -92,10 +101,10 @@ public final class AttemptServlet extends HttpServlet {
                     location=takeLocation(r,id,focused);
                     if("application/json".equals(r.getHeader("Accept"))){startResult(s,location);return;}
                 }
-                case "save" -> {
+                case "save","advance" -> {
                     id=number(r,"id");long question=number(r,"question");var selected=new HashSet<Long>();
                     for(String value:Objects.requireNonNullElse(r.getParameterValues("option"),new String[0]))if(!selected.add(Long.valueOf(value)))throw new IllegalArgumentException();
-                    long version=service.save(a,id,question,number(r,"revision"),selected,r.getParameter("client"));
+                    long version=service.save(a,id,question,number(r,"revision"),selected,r.getParameter("client"),action.equals("advance"),"yes".equals(r.getParameter("skip")));
                     if("application/json".equals(r.getHeader("Accept"))){
                         s.setContentType("application/json");s.getWriter().print("{\"revision\":\""+version+"\"}");return;
                     }

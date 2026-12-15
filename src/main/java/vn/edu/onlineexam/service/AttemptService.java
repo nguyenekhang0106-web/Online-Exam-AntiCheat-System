@@ -18,7 +18,7 @@ public final class AttemptService {
     private final AttemptDao dao=new AttemptDao();
     private final AttemptAudioDao audio=new AttemptAudioDao();
     public AttemptService(JdbcUnitOfWork jdbc){this.jdbc=jdbc;}
-    public record Admission(String title,long previous,int used,Integer limit,long open,String message,String enforcement,String webcam,boolean photo,boolean live,boolean fullscreen,ExamExperience experience){}
+    public record Admission(String title,long previous,int used,Integer limit,long open,String message,String enforcement,String webcam,boolean photo,boolean live,boolean fullscreen,ExamExperience experience,String instructions){}
     public record Item(Map<String,Object> question,List<Map<String,Object>> options){}
     public record Paper(long id,String title,String state,long seconds,List<Item> items,boolean focus,boolean fullscreen,boolean paste,String webcam,int noFaceSeconds,int manyFaceSeconds,boolean photo,boolean live,Map<WarningRule,WarningRule.Mode> warningModes,ExamExperience experience){
         public boolean watched(WarningRule rule,boolean legacy){
@@ -64,7 +64,7 @@ public final class AttemptService {
         }
         int next=attempts.isEmpty()?1:Math.toIntExact(num(attempts.getFirst(),"attempt_no")+1);
         if(next>Short.MAX_VALUE && open==0)message="Đã hết số thứ tự lượt thi.";
-        return new Context(new Admission((String)e.get("title"),previous,attempts.size(),limit,open,message,enforcementNotice(e),webcam(e),policy(e,"photo"),policy(e,"live"),policy(e,"fullscreen_policy"),ExamExperience.from(e)),next,now,end,e,active.size()==1?active.getFirst():Map.of());
+        return new Context(new Admission((String)e.get("title"),previous,attempts.size(),limit,open,message,enforcementNotice(e),webcam(e),policy(e,"photo"),policy(e,"live"),policy(e,"fullscreen_policy"),ExamExperience.from(e),(String)e.get("instructions")),next,now,end,e,active.size()==1?active.getFirst():Map.of());
     }
     private static int faceThreshold(Map<String,Object> row,Map<WarningRule,WarningRule.Mode> modes,WarningRule rule,String flag,String seconds,int fallback){
         var mode=modes.get(rule);
@@ -153,8 +153,13 @@ public final class AttemptService {
                     seconds=(Duration.between(now,(LocalDateTime)attempt.get("deadline_at")).toMillis()+999)/1000;
                     if(client!=null || !WarningRule.protectedClient(attempt)){
                         ExamClientLease.require(attempt,a.sessionRef(),client,now);
+                        if(ExamExperience.from(attempt).sequential()){
+                            var current=currentQuestion(c,attempt);
+                            items.add(new Item(current,dao.options(c,id,num(current,"id"))));
+                        }else{
                         var optionsByQuestion=dao.allOptions(c,id);
                         for(var question:dao.questions(c,id))items.add(new Item(question,optionsByQuestion.getOrDefault(num(question,"id"),List.of())));
+                        }
                     }
                 }
             }
@@ -164,6 +169,28 @@ public final class AttemptService {
                 policy(attempt,"monitor_paste"),webcam(attempt),faceThreshold(attempt,modes,WarningRule.NO_FACE,"no_face","no_seconds",5),
                 faceThreshold(attempt,modes,WarningRule.MULTIPLE_FACES,"many_faces","many_seconds",3),policy(attempt,"photo"),policy(attempt,"live"),Map.copyOf(modes),ExamExperience.from(attempt));
         });
+    }
+    // Resolve group membership from the complete immutable order, never from a client ID.
+    private Map<String,Object> currentQuestion(Connection c,Map<String,Object> row)throws SQLException{
+        var list=dao.questions(c,num(row,"id"));
+        int position=Math.toIntExact(num(row,"current_position"));
+        var question=list.get(position-1);
+        if(num(question,"display_order")!=position)throw new IllegalStateException();
+        var groups=vn.edu.onlineexam.util.ListeningAudioGroups.forPaper(list.stream().map(q->new Item(q,List.of())).toList());
+        var group=groups.get(position);
+        if(group!=null){
+            question.put("audio_id",list.get(group.first()-1).get("audio_id"));
+            question.put("audio_group",group);
+        }
+        question.put("total",list.size());
+        return question;
+    }
+    private void checkPosition(Connection c,Map<String,Object> row,long attachment)throws SQLException{
+        if(!ExamExperience.from(row).sequential())return;
+        var current=currentQuestion(c,row);
+        for(String key:List.of("image_id","audio_id"))
+            if(current.get(key)!=null && num(current,key)==attachment)return;
+        throw new SecurityException();
     }
     public Map<String,Object> questionMedia(Access a,long attempt,long attachment)throws SQLException{
         return questionMedia(a,attempt,attachment,null);
@@ -181,6 +208,7 @@ public final class AttemptService {
             if(!"IN_PROGRESS".equals(row.get("status")) || expired(row,now))throw new SecurityException();
             ExamClientLease.requireView(row,a.sessionRef(),viewTicket,now);
             entitled(c,row,a.actor().id(),now,false);
+            checkPosition(c,row,attachment);
             var media = dao.questionMedia(c,attempt,attachment);
             if(ExamExperience.from(row).managedAudio() && String.valueOf(media.get("media_type")).startsWith("audio/")){
                 String key=audioKey(media);
@@ -220,6 +248,7 @@ public final class AttemptService {
             entitled(c,row,a.actor().id(),now);
             var experience=ExamExperience.from(row);
             if(!experience.managedAudio())throw new IllegalArgumentException();
+            checkPosition(c,row,attachment);
             String key=audioKey(dao.questionMedia(c,attempt,attachment));
             var latest=audio.latest(c,attempt,key);
             long used=audio.count(c,attempt,key);
@@ -279,6 +308,9 @@ public final class AttemptService {
         return save(a,id,question,revision,selected,null);
     }
     public long save(Access a,long id,long question,long revision,Set<Long> selected,String client)throws SQLException{
+        return save(a,id,question,revision,selected,client,false,false);
+    }
+    public long save(Access a,long id,long question,long revision,Set<Long> selected,String client,boolean advance,boolean skip)throws SQLException{
         return run(a,true,c->{
             var attempt=dao.lock(c,id,a.actor().id());var now=serverNow(c,attempt,dao);
             if("FORCED_SUBMITTED".equals(attempt.get("status")))throw new ForcedSubmission(id,(String)attempt.get("title"));
@@ -286,12 +318,18 @@ public final class AttemptService {
             ExamClientLease.require(attempt,a.sessionRef(),client,now);
             entitled(c,attempt,a.actor().id(),now);
             var item=dao.question(c,id,question);
+            boolean sequential=ExamExperience.from(attempt).sequential();
+            long position=num(item,"display_order");
+            if(advance && (!sequential || (selected.isEmpty() && !skip)))throw new IllegalArgumentException();
+            if(sequential && position!=num(attempt,"current_position"))
+                throw new IllegalStateException("Câu hỏi đã khóa. Hãy đồng bộ lại vị trí.");
             var options=dao.options(c,id,question);var allowed=new HashSet<Long>();var stored=new HashSet<Long>();
             for(var opt:options){long oid=num(opt,"id");allowed.add(oid);if(num(opt,"selected")!=0)stored.add(oid);}
             if(!allowed.containsAll(selected) || ("SINGLE_CHOICE".equals(item.get("question_type")) && selected.size()>1))throw new IllegalArgumentException();
-            if(stored.equals(selected))return num(item,"revision");
+            if(!advance && stored.equals(selected))return num(item,"revision");
             if(num(item,"revision")!=revision)throw new IllegalStateException("Câu này đã được lưu ở phiên khác. Hãy tải lại.");
-            long nextRevision=dao.save(c,id,question,selected,now);
+            long nextRevision=stored.equals(selected)?revision:dao.save(c,id,question,selected,now);
+            if(advance)dao.advance(c,id,position);
             jdbc.changed(c,Kind.ATTEMPT_PROGRESS_UPDATED,num(attempt,"exam_id"),id);
             return nextRevision;
         });
@@ -311,6 +349,68 @@ public final class AttemptService {
             boolean timeout=expired(attempt,now);if(timeoutOnly && !timeout)throw new IllegalStateException("Lượt thi vẫn còn thời gian.");if(!timeout)entitled(c,attempt,student,now);
             if(!timeout)ExamClientLease.require(attempt,a.sessionRef(),client,now);
             finish(c,attempt,student,now,timeout);return null;
+        });
+    }
+    public record Review(Map<String,Object> summary,List<Item> items,boolean released,String reason){}
+    private record Availability(boolean running,boolean closed,boolean exhausted){}
+    private Availability availability(Connection c,long exam,long student,long limit,LocalDateTime now)throws SQLException{
+        var grants=dao.windows(c,exam,student,true);
+        var attempts=dao.previous(c,exam,student);
+        boolean running=attempts.stream().anyMatch(t->"IN_PROGRESS".equals(t.get("status")));
+        long finished=attempts.stream().filter(t->Set.of("SUBMITTED","FORCED_SUBMITTED","AUTO_SUBMITTED").contains(t.get("status"))).count();
+        var remaining=grants.stream().filter(g->now.isBefore((LocalDateTime)g.get("closes_at"))).toList();
+        var applicable=remaining.isEmpty()?grants:remaining;
+        boolean exhausted=!applicable.isEmpty() && applicable.stream().allMatch(g->
+            finished>=((Number)Objects.requireNonNullElse(g.get("max_attempts_override"),limit)).longValue());
+        return new Availability(running,remaining.isEmpty(),exhausted);
+    }
+    private String releaseBlock(Connection c,Map<String,Object> row,long student)throws SQLException{
+        long exam=num(row,"exam_id");
+        var now=dao.now(c);
+        var own=availability(c,exam,student,num(row,"max_attempts"),now);
+        if(own.running)return "Bạn vẫn đang làm bài trong đề này.";
+        boolean closed=(!"PUBLISHED".equals(row.get("exam_status")) || own.closed());
+        boolean allowed=switch(String.valueOf(row.get("answer_release_mode"))){
+            case "AFTER_SUBMIT" -> true;
+            case "AFTER_CLOSE" -> closed;
+            case "AFTER_ATTEMPTS_EXHAUSTED" -> own.exhausted();
+            case "AFTER_ATTEMPTS_EXHAUSTED_OR_CLOSE" -> closed || own.exhausted();
+            case "MANUAL" -> reviews.published(c,exam);
+            default -> false;
+        };
+        if(!allowed)return "Đáp án chưa được công bố theo quy định của đề.";
+        for(var other:reviews.shared(c,num(row,"id"),exam)){
+            var access=availability(c,num(other,"id"),student,num(other,"max_attempts"),now);
+            if(access.running() || (!access.closed() && !access.exhausted()))
+                return "Tạm hoãn đáp án vì bạn còn có thể thi đề khác sử dụng chung câu hỏi.";
+        }
+        return "";
+    }
+    private final ReviewDao reviews=new ReviewDao();
+    private Map<String,Object> reviewable(Connection c,long id,long student)throws SQLException{
+        var row=dao.lock(c,id,student);
+        if(!ExamExperience.from(row).review() || row.get("graded_at")==null ||
+           !Set.of("SUBMITTED","FORCED_SUBMITTED","AUTO_SUBMITTED").contains(row.get("status")))throw new SecurityException();
+        return row;
+    }
+    public Review review(Access a,long id)throws SQLException{
+        return run(a,true,c->{
+            long student=a.actor().id();
+            var row=reviewable(c,id,student);
+            var reason=releaseBlock(c,row,student);
+            var summary=dao.history(c,"STUDENT",student).stream().filter(r->num(r,"id")==id).findFirst().orElseThrow();
+            var options=reviews.choices(c,id,reason.isEmpty(),ExamExperience.from(row).explanations());
+            var items=dao.questions(c,id).stream().map(q->new Item(q,options.get(num(q,"id")))).toList();
+            return new Review(summary,items,reason.isEmpty(),reason);
+        });
+    }
+    public Map<String,Object> reviewMedia(Access a,long id,long attachment)throws SQLException{
+        return run(a,true,c->{
+            var row=reviewable(c,id,a.actor().id());
+            var media=dao.questionMedia(c,id,attachment);
+            if(!String.valueOf(media.get("media_type")).startsWith("image/") &&
+                !releaseBlock(c,row,a.actor().id()).isEmpty())throw new SecurityException();
+            return media;
         });
     }
     public List<Map<String,Object>> history(Access a)throws SQLException{return run(a,false,c->dao.history(c,a.role(),a.actor().id()));}
