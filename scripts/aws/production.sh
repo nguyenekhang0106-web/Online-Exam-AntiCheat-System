@@ -53,6 +53,19 @@ schema_ok() {
     if [[ $has_audio != 0 ]]; then
         verify_audio_schema || return 1
         schema=V16
+        match=$(sql "SELECT
+          (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='exam_attempts' AND column_name='current_position' AND column_default='1' AND is_nullable='NO' AND column_type='int')+
+          (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='exams' AND column_name='answer_release_mode' AND character_maximum_length=48)+
+          (SELECT COUNT(*) FROM information_schema.table_constraints WHERE constraint_schema=DATABASE() AND table_name='exams' AND constraint_name='ck_exams_release_v17')+
+          (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('exam_answer_publications','exam_question_explanations') AND engine='InnoDB')+
+          (SELECT COUNT(*) FROM information_schema.key_column_usage WHERE table_schema=DATABASE() AND referenced_table_schema=DATABASE() AND referenced_column_name='id' AND
+          ((table_name='exam_answer_publications' AND ((column_name='exam_id' AND referenced_table_name='exams') OR (column_name='published_by' AND referenced_table_name='users'))) OR
+           (table_name='exam_question_explanations' AND column_name='exam_question_id' AND referenced_table_name='exam_questions')))") || return 1
+        case $match in
+            0) ;;
+            8) schema=V17 ;;
+            *) return 1 ;;
+        esac
     fi
 }
 
@@ -105,8 +118,34 @@ except (OSError, BadZipFile):
 PY
 }
 
+war_requires_v17() {
+    python3 - "$1" <<'PY'
+import sys, zipfile
+try:
+    with zipfile.ZipFile(sys.argv[1]) as war:
+        sys.exit(0 if "WEB-INF/classes/vn/edu/onlineexam/dao/ReviewDao.class" in war.namelist() else 1)
+except (OSError,zipfile.BadZipFile):
+    sys.exit(2)
+PY
+}
+
 release_schema_compatible() {
     local requirement
+    war_requires_v17 "$1" && requirement=0 || requirement=$?
+    case $requirement in
+        0) [[ $schema == V17 ]]; return ;;
+        1) ;;
+        *) return 1 ;;
+    esac
+    if [[ $schema == V17 ]]; then
+        # Older releases cannot enforce sequential navigation, even after a restart.
+        [[ $(sql "SELECT COUNT(*) FROM exams WHERE
+             COALESCE(JSON_VALUE(policy_snapshot_json,'$.experience.sequential' RETURNING UNSIGNED),0)=1 OR
+             COALESCE(JSON_VALUE(policy_snapshot_json,'$.experience.review' RETURNING UNSIGNED),0)=1 OR
+             answer_release_mode NOT IN ('NEVER','AFTER_CLOSE','MANUAL')") == 0 ]] || return 1
+        war_requires_v16 "$1"
+        return
+    fi
     war_requires_v16 "$1" && requirement=0 || requirement=$?
     case $requirement in
         0) [[ $schema == V16 ]]; return ;;
@@ -205,7 +244,7 @@ preflight() {
     systemctl is-active --quiet "$tomcat" && systemctl is-active --quiet caddy || fail 'Tomcat and Caddy must be active.'
     [[ -f $war && ! -L $war && -s $war && -r $env_file && -r $server_xml && -r $caddy_file ]] ||
         fail 'Expected WAR or Production config is missing.'
-    schema_ok || fail 'Could not verify the V15/V16 schema footprint over the local MySQL socket.'
+    schema_ok || fail 'Could not verify the V15/V16/V17 schema footprint over the local MySQL socket.'
     current_sha=$(sha "$war")
     printf 'schema_footprint=%s deployed_war_sha256=%s\n' "$schema" "$current_sha"
     read_attempts
@@ -279,8 +318,8 @@ validate_backup() {
         fail 'Backup has no verified manifest.'
     (cd "$rollback_path" && sha256sum -c --status VERIFIED.sha256) || fail 'Backup verification failed.'
     case $(cat "$rollback_path/schema") in
-        V15|V16) ;;
-        *) fail 'Backup is outside the supported V15/V16 schema range.' ;;
+        V15|V16|V17) ;;
+        *) fail 'Backup is outside the supported V15/V16/V17 schema range.' ;;
     esac
     schema_ok && release_schema_compatible "$rollback_path/online-exam.war" || fail 'Backup WAR is incompatible with the current schema or published policies.'
 }
@@ -324,6 +363,8 @@ try:
         assets = ["assets/css/app.css", "assets/js/webcam.js"]
         if "WEB-INF/classes/vn/edu/onlineexam/dao/AttemptAudioDao.class" in release.namelist():
             assets += ["assets/js/attempt-audio.js", "assets/js/attempt-navigator.js", "assets/js/exam-experience.js"]
+        if "WEB-INF/classes/vn/edu/onlineexam/dao/ReviewDao.class" in release.namelist():
+            assets += ["assets/js/attempt.js","assets/js/question-media.js"]
         for name in assets:
             expected = hashlib.sha256(release.read(name)).digest()
             for origin in (local, public):
@@ -440,6 +481,8 @@ begin_operation() {
 }
 
 switch_release() {
+    local before=V15 after=V16
+    if [[ $action == deploy-v17 ]]; then before=V16; after=V17; fi
     local candidate=$1 migration=${3:-} migration_sha=${4:-} baseline_sha=${5:-}
     requested_sha=$2
     preflight "$(stat -c '%s' "$candidate")"
@@ -455,9 +498,16 @@ switch_release() {
     python3 -m zipfile -t "$scratch/verified.war" >/dev/null 2>&1 || fail 'Staged WAR ZIP verification failed.'
     original_sha=$(sha "$war")
     if [[ -n $migration ]]; then
-        [[ $schema == V15 && $original_sha == "$baseline_sha" ]] ||
-            fail 'Migration requires the verified current V15 WAR and V15 schema.'
+        [[ $schema == "$before" && $original_sha == "$baseline_sha" ]] ||
+            fail 'Migration requires the verified baseline WAR and schema.'
         war_requires_v16 "$scratch/verified.war" || fail 'Migration requires a V16 WAR.'
+        if [[ $after == V17 ]]; then
+            war_requires_v17 "$scratch/verified.war" || fail 'Expected V17 WAR.'
+            [[ $migration_sha == edd83ce2348f435d32bc6f3b89d4c3e7895d255442f6a27182184a8913d227f5 ]] || fail 'Unexpected V17 migration.'
+        fi
+        if [[ $after == V16 ]]; then
+            [[ $migration_sha == b9597583a7ebc882380787926bf603497b14d67dfeef81b130248ceec1554590 ]] || fail 'Unexpected V16 migration.'
+        fi
         runuser -u "$stage_user" -- cat -- "$migration" >"$scratch/migration.sql"
         [[ $(sha "$scratch/migration.sql") == "$migration_sha" ]] || fail 'Migration SHA-256 mismatch.'
     else
@@ -474,13 +524,13 @@ switch_release() {
     gate_call held "$run" || fail 'Admission gate was lost.'
     assert_idle
     if [[ -n $migration ]]; then
-        [[ $schema == V15 ]] || fail 'Schema changed before migration.'
+        [[ $schema == "$before" ]] || fail 'Schema changed before migration.'
         outcome=recovery-required
         timeout 35 mysql "${mysql_options[@]}" --init-command='SET SESSION lock_wait_timeout=15' "$db" <"$scratch/migration.sql" ||
-            fail 'V16 DDL did not complete. Verify schema before recovering admission.'
-        schema_ok && [[ $schema == V16 ]] || fail 'Applied schema failed the V16 fingerprint.'
-        release_schema_compatible "$war" || fail 'The V15 baseline cannot safely serve the current published policies.'
-        printf 'migration=V16 verified=true\n'
+            fail 'Migration DDL did not complete. Verify schema before recovering admission.'
+        schema_ok && [[ $schema == "$after" ]] || fail 'Applied schema failed verification.'
+        release_schema_compatible "$war" || fail 'The baseline cannot safely serve the current published policies.'
+        printf 'migration=%s verified=true\n' "$after"
         outcome=failed
         gate_call held "$run" || fail 'Admission gate was lost after migration.'
         assert_idle
@@ -578,15 +628,17 @@ main() {
             preflight "$1"
             switch_precheck
             printf 'preflight=%s ready=true\n' "$action" ;;
-        deploy-v16-plan|deploy-v16-check)
+        deploy-v16-plan|deploy-v16-check|deploy-v17-plan|deploy-v17-check)
             [[ $# == 2 && $2 =~ ^[a-f0-9]{64}$ ]] && number "$1" || fail 'Invalid artifact size or baseline SHA-256.'
             preflight "$1"
             switch_precheck
-            [[ $schema == V15 && $(sha "$war") == "$2" ]] || fail 'Current deployment does not match the verified V15 baseline.'
+            local baseline=V15
+            if [[ $action == deploy-v17-* ]]; then baseline=V16; fi
+            [[ $schema == "$baseline" && $(sha "$war") == "$2" ]] || fail 'Current deployment does not match the verified migration baseline.'
             printf 'preflight=%s ready=true baseline_sha256=%s\n' "$action" "$2" ;;
-        deploy|deploy-v16)
+        deploy|deploy-v16|deploy-v17)
             local migration= migration_sha= baseline_sha=
-            if [[ $action == deploy-v16 ]]; then
+            if [[ $action == deploy-v16 || $action == deploy-v17 ]]; then
                 [[ $# == 5 && $4 =~ ^[a-f0-9]{64}$ && $5 =~ ^[a-f0-9]{64}$ ]] || fail 'Invalid migration or baseline SHA-256.'
                 migration=/tmp/online-exam-upload-$1/migration.sql
                 migration_sha=$4 baseline_sha=$5
