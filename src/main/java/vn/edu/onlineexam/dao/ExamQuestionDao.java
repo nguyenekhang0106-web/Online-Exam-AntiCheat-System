@@ -34,7 +34,7 @@ public final class ExamQuestionDao extends QuestionCatalogDao {
         return ((Number)one(c,"SELECT COALESCE(MAX(fixed_order),0)+1 AS position FROM exam_questions WHERE exam_id=?",exam).get("position")).longValue();
     }
     public List<Map<String,Object>> items(Connection c,long exam) throws SQLException {
-        return rows(c,"SELECT x.id,v.question_id,x.question_version_id,x.fixed_order,x.points,v.content,v.version_no FROM exam_questions x JOIN question_versions v ON v.id=x.question_version_id WHERE x.exam_id=? ORDER BY x.fixed_order",exam);
+        return rows(c,"SELECT x.id,v.question_id,x.question_version_id,x.fixed_order,x.points,v.content,v.version_no,(SELECT explanation FROM exam_question_explanations WHERE exam_question_id=x.id) supplement FROM exam_questions x JOIN question_versions v ON v.id=x.question_version_id WHERE x.exam_id=? ORDER BY x.fixed_order",exam);
     }
     public void save(Connection c,long exam,long version,int position,BigDecimal points,boolean existing) throws SQLException {
         if(existing) {

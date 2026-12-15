@@ -38,7 +38,7 @@ public final class ExamService {
             if(instructions==null || instructions.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>65535
                     || !Set.of("HIGHEST","LATEST","FIRST").contains(scorePolicy)
                     || !Set.of("MANUAL","IMMEDIATE","AFTER_CLOSE").contains(resultRelease)
-                    || !Set.of("NEVER","AFTER_CLOSE","MANUAL").contains(answerRelease))throw new IllegalArgumentException();
+                    || !Set.of("NEVER","AFTER_CLOSE","MANUAL","AFTER_SUBMIT","AFTER_ATTEMPTS_EXHAUSTED","AFTER_ATTEMPTS_EXHAUSTED_OR_CLOSE").contains(answerRelease))throw new IllegalArgumentException();
         }
     }
     public static final class SelectionError extends IllegalArgumentException {
@@ -167,6 +167,24 @@ public final class ExamService {
             jdbc.changed(c,Kind.EXAM_UPDATED,id,null);
             return nextStamp;
         });
+    }
+    public long publishAnswers(Access a,long id,long stamp,boolean confirmed)throws SQLException{
+        if(!confirmed)throw new IllegalArgumentException();
+        return session(a,TEACHER,c->{
+            var e=owned(c,a,id);
+            var reviews=new ReviewDao();
+            if(!Set.of("PUBLISHED","CLOSED").contains(e.get("status")) ||
+               !"MANUAL".equals(e.get("answer_release_mode")) || !ExamExperience.from(e).review())throw new SecurityException();
+            if(reviews.published(c,id))return number(e,"stamp");
+            if(number(e,"stamp")!=stamp)throw new IllegalStateException();
+            reviews.publish(c,id,a.actor().id());
+            exams.audit(c,a.actor().id(),id,"EXAM_ANSWERS_RELEASED");
+            return exams.bumpStamp(c,id);
+        });
+    }
+    public long explain(Access a,long id,long stamp,long version,String text)throws SQLException{
+        if(text.isBlank() || text.length()>8000)throw new IllegalArgumentException();
+        return change(a,id,stamp,"DRAFT","EXAM_EDIT",(c,e)->new ReviewDao().explain(c,id,version,text.strip()));
     }
     public long edit(Access a,long id,long stamp,Config cfg)throws SQLException{
         return change(a,id,stamp,"DRAFT","EXAM_EDIT",(c,e)->{

@@ -41,7 +41,8 @@ public final class ExamServlet extends HttpServlet {
             choiceValue(r,"audioPaging","GROUP","FIXED"),
             experienceCount(r,"listenLimit",Set.of("0","1","2","3")),
             choiceValue(r,"audioPause","ALLOW","DENY"),choiceValue(r,"audioSeek","ALLOW","DENY"),
-            choiceValue(r,"audioSpeed","ALLOW","DENY"));
+            choiceValue(r,"audioSpeed","ALLOW","DENY"),
+            "SEQUENTIAL".equals(p(r,"navigation")),"on".equals(p(r,"review")),"on".equals(p(r,"explanations")));
     }
     private static boolean choiceValue(HttpServletRequest r,String name,String yes,String no){
         String value=p(r,name);
@@ -87,7 +88,7 @@ public final class ExamServlet extends HttpServlet {
             errors.put("instructions","Hướng dẫn vượt giới hạn 65.535 byte. Hãy rút ngắn nội dung.");
         choice(r,errors,"scorePolicy","Hãy chọn cách tính điểm hợp lệ.","HIGHEST","LATEST","FIRST");
         choice(r,errors,"resultRelease","Hãy chọn cách công bố kết quả hợp lệ.","MANUAL","IMMEDIATE","AFTER_CLOSE");
-        choice(r,errors,"answerRelease","Hãy chọn cách công bố đáp án hợp lệ.","NEVER","AFTER_CLOSE","MANUAL");
+        choice(r,errors,"answerRelease","Hãy chọn cách công bố đáp án hợp lệ.","NEVER","AFTER_CLOSE","MANUAL","AFTER_SUBMIT","AFTER_ATTEMPTS_EXHAUSTED","AFTER_ATTEMPTS_EXHAUSTED_OR_CLOSE");
         for(String field:List.of("pageSize","listenLimit")){
             String value=r.getParameter(field);
             if("CUSTOM".equals(value))integerField(r,errors,field+"Custom",100,"Hãy nhập số nguyên từ 1 đến 100.");
@@ -141,6 +142,8 @@ public final class ExamServlet extends HttpServlet {
                 else {
                     id=number(r,"id");long stamp=number(r,"stamp");
                     switch(action){
+                        case "publishAnswers" -> nextStamp=service.publishAnswers(access,id,stamp,"yes".equals(p(r,"confirmRelease")));
+                        case "explain" -> nextStamp=service.explain(access,id,stamp,number(r,"version"),p(r,"explanation"));
                         case "webcam" -> nextStamp=service.webcam(access,id,stamp,p(r,"cameraMode"), "on".equals(p(r,"noFace")), Integer.parseInt(Objects.requireNonNullElse(r.getParameter("noFaceSeconds"),"5")), "on".equals(p(r,"manyFaces")), Integer.parseInt(Objects.requireNonNullElse(r.getParameter("manyFaceSeconds"),"3")), "on".equals(p(r,"photo")), "on".equals(p(r,"live")));
                         case "enforcement" -> {
                             boolean enabled="on".equals(p(r,"enforced"));
