@@ -1,3 +1,4 @@
+param([switch]$SessionOnly)
 $ErrorActionPreference='Stop'
 if(!$env:JAVA_HOME){throw 'Set JAVA_HOME to JDK 21+'}
 $env:V17_TEST_SECRET=[guid]::NewGuid().ToString('N')
@@ -81,14 +82,15 @@ INSERT INTO exam_public_assignments(exam_id,opens_at,closes_at,assigned_by) SELE
     'PASS MySQL V16 to V17 with existing data'
     $fingerprint=[regex]::Match((Get-Content scripts/aws/production.sh -Raw),'(?s)match=\$\(sql "(SELECT\s+\(SELECT COUNT\(\*\) FROM information_schema.columns WHERE table_schema=DATABASE\(\) AND table_name=''exam_attempts''.*?)"\)')
     if(!$fingerprint.Success -or (Sql $fingerprint.Groups[1].Value @($schema,'-BN')) -ne '8'){throw 'Bad schema fingerprint'}
-    foreach($phase in 'rollback','after'){
+    $phases=if($SessionOnly){'after'}else{@('rollback','after')}
+    foreach($phase in $phases){
         $tcBase=Join-Path $scratch $phase
         foreach($dir in 'conf','logs','temp','webapps','work'){New-Item -ItemType Directory -Path (Join-Path $tcBase $dir) -Force | Out-Null}
         foreach($f in 'web.xml','catalina.properties'){Copy-Item "$catalina/conf/$f" "$tcBase/conf/$f"}
         @'
 <Server port="-1"><Service name="Catalina"><Connector address="127.0.0.1" port="18718" protocol="HTTP/1.1"/><Engine name="Catalina" defaultHost="localhost"><Host name="localhost" appBase="webapps" unpackWARs="false" autoDeploy="false"/></Engine></Service></Server>
 '@ | Set-Content -Encoding utf8 "$tcBase/conf/server.xml"
-        $warDir=if($phase -eq 'rollback'){'target/v16-acceptance-war'}else{'target/v17-war'}
+        $warDir=if($phase -eq 'rollback'){'target/v16-acceptance-war'}elseif($SessionOnly){'target/v171-war'}else{'target/v17-war'}
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path "$warDir/online-exam.war").Path, "$tcBase/webapps/online-exam")
         if($phase -eq 'after') { $mediaSql=(node scripts/verify-v17.cjs media $tcBase) -join "`n"; Sql $mediaSql @($schema) }
@@ -104,7 +106,8 @@ INSERT INTO exam_public_assignments(exam_id,opens_at,closes_at,assigned_by) SELE
             Start-Sleep -Milliseconds 400
         }
         if(!$ready){throw "Fixture Tomcat unavailable: $tcBase"}
-        $env:V16_TEST_PHASE=$phase; node scripts/verify-v17.cjs
+        $env:V16_TEST_PHASE=$phase
+        if($SessionOnly){node scripts/verify-session.cjs}else{node scripts/verify-v17.cjs}
         if($LASTEXITCODE){throw "Edge browser checks failed: $phase"}
         Stop-Process -Id $tc.Id
         $tc.WaitForExit()
