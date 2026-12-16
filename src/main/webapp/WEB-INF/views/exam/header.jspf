@@ -9,6 +9,9 @@
   <title>Đề và lịch thi | DUT Online Exam</title>
   <link rel="icon" type="image/jpeg" href="${pageContext.request.contextPath}/assets/img/dut-logo.jpg">
   <%@ include file="../layout/theme-head.jspf" %>
+  <% if(request.getAttribute("review")!=null){ %>
+  <link rel="stylesheet" href="<%=examAsset(application,"css/attempt-review.css")%>">
+  <% } %>
   <% if(Boolean.TRUE.equals(request.getAttribute("focusedExam")) || request.getAttribute("paper")!=null){ %>
   <link rel="stylesheet" href="<%=examAsset(application,"css/attempt-focus.css")%>">
   <% } %>

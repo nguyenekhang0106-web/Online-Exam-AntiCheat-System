@@ -13,7 +13,7 @@ public final class ExamAssets {
     private static final List<String> FILES = List.of(
             "css/app.css", "css/subjects.css", "css/attempt-focus.css", "css/proctoring-dashboard.css",
             "js/theme.js", "js/ui.js", "img/ui-icons.svg", "img/academic-art.svg",
-            "js/exam-window.js", "js/attempt.js",
+            "js/exam-window.js", "js/attempt.js", "css/attempt-review.css", "js/attempt-review.js",
             "js/attempt-contact.js", "js/attempt-navigator.js", "js/attempt-warnings.js",
             "js/browser-proctoring.js", "js/webcam.js", "js/webcam-preview.js",
             "js/face-monitor.js", "js/face-worker.js", "js/live-camera.js", "js/question-media.js", "js/proctoring-dashboard.js",
