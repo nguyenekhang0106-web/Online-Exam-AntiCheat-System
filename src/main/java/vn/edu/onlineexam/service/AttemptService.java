@@ -352,7 +352,7 @@ public final class AttemptService {
         });
     }
     public record Review(Map<String,Object> summary,List<Item> items,boolean released,String reason){}
-    private record Availability(boolean running,boolean closed,boolean exhausted){}
+    private record Availability(boolean running,boolean closed,boolean exhausted,List<Map<String,Object>> grants){}
     private Availability availability(Connection c,long exam,long student,long limit,LocalDateTime now)throws SQLException{
         var grants=dao.windows(c,exam,student,true);
         var attempts=dao.previous(c,exam,student);
@@ -362,15 +362,14 @@ public final class AttemptService {
         var applicable=remaining.isEmpty()?grants:remaining;
         boolean exhausted=!applicable.isEmpty() && applicable.stream().allMatch(g->
             finished>=((Number)Objects.requireNonNullElse(g.get("max_attempts_override"),limit)).longValue());
-        return new Availability(running,remaining.isEmpty(),exhausted);
+        return new Availability(running,remaining.isEmpty(),exhausted,grants);
     }
-    private String releaseBlock(Connection c,Map<String,Object> row,long student)throws SQLException{
+    private String releaseBlock(Connection c,Map<String,Object> row,long student,Availability own,LocalDateTime now)throws SQLException{
         long exam=num(row,"exam_id");
-        var now=dao.now(c);
-        var own=availability(c,exam,student,num(row,"max_attempts"),now);
         if(own.running)return "Bạn vẫn đang làm bài trong đề này.";
         boolean closed=(!"PUBLISHED".equals(row.get("exam_status")) || own.closed());
-        boolean allowed=switch(String.valueOf(row.get("answer_release_mode"))){
+        String mode=String.valueOf(row.get("answer_release_mode"));
+        boolean allowed=switch(mode){
             case "AFTER_SUBMIT" -> true;
             case "AFTER_CLOSE" -> closed;
             case "AFTER_ATTEMPTS_EXHAUSTED" -> own.exhausted();
@@ -378,7 +377,18 @@ public final class AttemptService {
             case "MANUAL" -> reviews.published(c,exam);
             default -> false;
         };
-        if(!allowed)return "Đáp án chưa được công bố theo quy định của đề.";
+        if(!allowed)return switch(mode){
+            case "AFTER_CLOSE", "AFTER_ATTEMPTS_EXHAUSTED_OR_CLOSE" -> {
+                var end=own.grants().stream().map(g->(LocalDateTime)g.get("closes_at")).max(Comparator.naturalOrder()).orElseThrow();
+                String condition=mode.equals("AFTER_CLOSE")?"Kỳ thi chưa kết thúc.":
+                    "Bạn chưa dùng hết lượt thi và kỳ thi chưa kết thúc. Hệ thống sẽ kiểm tra lại khi một trong hai điều kiện được đáp ứng.";
+                yield condition+" Lịch thi của bạn đóng lúc "+vn.edu.onlineexam.util.VietnamTime.display(end)+"."
+                    +(reviews.shared(c,num(row,"id"),exam).isEmpty()?"":" Việc mở đáp án còn phụ thuộc vào quyền thi các đề dùng chung câu hỏi.");
+            }
+            case "AFTER_ATTEMPTS_EXHAUSTED" -> "Bạn chưa sử dụng hết số lượt thi được phép.";
+            case "MANUAL" -> "Giảng viên chưa công bố đáp án.";
+            default -> "Đề thi này không cho phép xem đáp án.";
+        };
         for(var other:reviews.shared(c,num(row,"id"),exam)){
             var access=availability(c,num(other,"id"),student,num(other,"max_attempts"),now);
             if(access.running() || (!access.closed() && !access.exhausted()))
@@ -397,8 +407,20 @@ public final class AttemptService {
         return run(a,true,c->{
             long student=a.actor().id();
             var row=reviewable(c,id,student);
-            var reason=releaseBlock(c,row,student);
-            var summary=dao.history(c,"STUDENT",student).stream().filter(r->num(r,"id")==id).findFirst().orElseThrow();
+            var now=dao.now(c);
+            var own=availability(c,num(row,"exam_id"),student,num(row,"max_attempts"),now);
+            var reason=releaseBlock(c,row,student,own,now);
+            var summary=new LinkedHashMap<>(dao.history(c,"STUDENT",student).stream().filter(r->num(r,"id")==id).findFirst().orElseThrow());
+            for(var grant:own.grants()){
+                if(dao.matchesOriginalGrant(c,row,grant)){
+                    summary.put("limit",Objects.requireNonNullElse(grant.get("max_attempts_override"),row.get("max_attempts")));
+                    break;
+                }
+            }
+            summary.put("warnings",new ProctoringWarningDao().total(c,id));
+            var submitted=(LocalDateTime)row.get("submitted_at");
+            var deadline=(LocalDateTime)row.get("deadline_at");
+            summary.put("seconds",Duration.between((LocalDateTime)row.get("started_at"),submitted.isAfter(deadline)?deadline:submitted).toSeconds());
             var options=reviews.choices(c,id,reason.isEmpty(),ExamExperience.from(row).explanations());
             var items=dao.questions(c,id).stream().map(q->new Item(q,options.get(num(q,"id")))).toList();
             return new Review(summary,items,reason.isEmpty(),reason);
@@ -408,8 +430,11 @@ public final class AttemptService {
         return run(a,true,c->{
             var row=reviewable(c,id,a.actor().id());
             var media=dao.questionMedia(c,id,attachment);
-            if(!String.valueOf(media.get("media_type")).startsWith("image/") &&
-                !releaseBlock(c,row,a.actor().id()).isEmpty())throw new SecurityException();
+            if(!String.valueOf(media.get("media_type")).startsWith("image/")){
+                var now=dao.now(c);
+                var own=availability(c,num(row,"exam_id"),a.actor().id(),num(row,"max_attempts"),now);
+                if(!releaseBlock(c,row,a.actor().id(),own,now).isEmpty())throw new SecurityException();
+            }
             return media;
         });
     }
