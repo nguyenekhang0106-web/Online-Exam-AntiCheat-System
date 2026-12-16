@@ -13,7 +13,7 @@
 </head>
 <body class="exam-workspace">
   <section id="exam-frame-recovery" hidden>
-    <p role="status">Chưa mở được trang thi. Kiểm tra kết nối hoặc đăng nhập lại rồi thử mở lượt đang có.</p>
+    <p role="alert">Chưa mở được trang thi. Kiểm tra kết nối hoặc đăng nhập lại rồi thử mở lượt đang có.</p>
     <button type="button" class="btn" id="exam-frame-retry">Tải lại trang chuẩn bị</button>
   </section>
   <iframe id="exam-frame" title="Cửa sổ làm bài thi" allow="fullscreen; camera"
