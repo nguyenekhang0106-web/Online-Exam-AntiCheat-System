@@ -25,6 +25,14 @@ Mọi chế độ đều phải qua kiểm tra lượt đang thi và đề khác
 
 Mỗi đề chỉ ghi một lần công bố thủ công trong `exam_answer_publications`, kèm người thao tác, thời điểm và nhật ký. Quyền được tính lại khi mở bài. Cấp thêm lượt hoặc mở lịch mới có thể làm thay đổi quyền xem tiếp theo. Sinh viên có thể đã ghi nhớ đáp án từng xem. Khi cần giữ bí mật cho lần thi sau, dùng bộ câu hỏi khác.
 
+### Xem lại từng câu từ V17.3
+
+Liên kết xem lại mở ở cấp trên cùng của cửa sổ, kể cả khi lịch sử đang ở trong khung thi. Trang chỉ đọc hiển thị từng câu theo thứ tự đã làm. Chọn số câu hoặc dùng **Câu trước** và **Câu tiếp theo** trong danh sách đã lọc. Trên điện thoại, mở **Danh sách câu hỏi** để chuyển trực tiếp đến câu cần xem.
+
+Thời gian làm bài được tính từ lúc bắt đầu đến lúc nộp, tối đa đến hạn của lượt. Số cảnh báo lấy từ các cảnh báo chính thức. Khi đáp án được công bố, tỷ lệ chính xác bằng số câu đúng chia cho số câu đã trả lời. Câu bỏ trống được thống kê riêng. Điểm từng câu chỉ hiện khi cả điểm và đáp án đều được phép xem. Giờ đóng lịch hiển thị khi đáp án còn khóa không bảo đảm thời điểm mở đáp án nếu còn đề dùng chung.
+
+Trong phần nghe, mỗi nhóm ba câu dùng chung một trình phát khi đã đủ quyền. Đổi câu trong nhóm giữ vị trí phát. Đổi đoạn hoặc rời trang giải phóng trình phát. Trang chỉ hiển thị phần giải thích được phép truy xuất từ dữ liệu của đề hoặc phiên bản câu hỏi.
+
 ## Đề luyện nghe số 23
 
 Đề PUBLIC mở 22:46 ngày 15/12 đến 22:46 ngày 29/12/2026 (UTC+7). Đề sử dụng lại 100 phiên bản theo đúng thứ tự và trọng số của đề 17 và 18. 54 WAV và 6 PNG dùng chung. 100 lời giải tiếng Việt riêng nằm trong `exam_question_explanations` theo dòng câu hỏi của đề. Không đưa khóa đáp án hoặc nội dung lời giải vào tài nguyên tĩnh.
