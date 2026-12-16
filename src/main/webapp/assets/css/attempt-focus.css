@@ -346,6 +346,19 @@ body:has([data-exam-header]) .topbar {
     gap: clamp(1rem, 1.8vw, 1.5rem);
 }
 
+/* Without the navigator, only a floating camera needs the desktop rail. */
+.exam-paper[data-sequential="true"]:not(.exam-camera ~ .exam-paper) {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 80rem;
+}
+.exam-paper[data-sequential="true"] .exam-questions {
+    grid-column: -2 / -1;
+    scroll-margin-top: calc(var(--exam-header-height, 4.25rem) + .85rem);
+}
+.exam-paper[data-sequential="true"] .exam-audio-shelf:not(:has(.exam-audio)) {
+    display: none;
+}
+
 /* ---------- Sidebar Question Navigator ---------- */
 .exam-navigator {
     position: sticky;
