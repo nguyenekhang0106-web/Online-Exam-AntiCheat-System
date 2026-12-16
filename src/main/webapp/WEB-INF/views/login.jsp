@@ -33,6 +33,9 @@
         <p class="page-subtitle">Đăng nhập bằng email tài khoản DUT Online Exam của bạn.</p>
       </div>
 
+      <% if ("1".equals(request.getParameter("expired")) && request.getAttribute("invalid")==null) { %>
+      <p role="alert">Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để tiếp tục sử dụng hệ thống.</p>
+      <% } %>
       <p role="alert">${invalid ? 'Không thể đăng nhập với thông tin đã cung cấp.' : ''}</p>
       <% if (Boolean.TRUE.equals(session.getAttribute("passwordRecovered"))) {
            session.removeAttribute("passwordRecovered"); %>

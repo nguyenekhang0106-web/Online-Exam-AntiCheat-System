@@ -1,3 +1,10 @@
 <%@ page pageEncoding="UTF-8" %>
   <script src="<%=vn.edu.onlineexam.util.ExamAssets.examAsset(application,"js/theme.js")%>"></script>
   <link rel="stylesheet" href="<%=vn.edu.onlineexam.util.ExamAssets.examAsset(application,"css/app.css")%>">
+
+<% if(request.getAttribute("authenticatedUser")!=null){ %>
+  <script src="<%=vn.edu.onlineexam.util.ExamAssets.examAsset(application,"js/session-watch.js")%>"
+          data-view="<%=session.getAttribute("loginView")%>" data-root="${pageContext.request.contextPath}/"></script>
+<% } else if ("/login".equals(request.getAttribute("jakarta.servlet.forward.servlet_path"))) { %>
+  <script src="<%=vn.edu.onlineexam.util.ExamAssets.examAsset(application,"js/session-watch.js")%>" data-root="${pageContext.request.contextPath}/"></script>
+<% } %>
