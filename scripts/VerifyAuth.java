@@ -29,6 +29,7 @@ class VerifyAuth {
     }
     static class Controller extends AuthServlet {
         Controller(AuthenticationService service) { super(service); }
+        @Override public ServletContext getServletContext() { return stub(ServletContext.class,(p,m,a)->null); }
         void post(HttpServletRequest req,HttpServletResponse res) throws Exception { doPost(req,res); }
     }
     static class Guard extends AuthenticationFilter { Guard(AuthenticationService s) { super(s); } }
@@ -49,6 +50,7 @@ class VerifyAuth {
         check(auth.login(email,password.toCharArray(),"unused")==null && db.live==null);
         Map<String,Object> attrs=new HashMap<>();
         var session=stub(HttpSession.class,(p,m,a)->switch(m.getName()) {
+            case "getMaxInactiveInterval" -> 1800;
             case "getAttribute" -> attrs.get(a[0]);
             case "setAttribute" -> attrs.put((String)a[0],a[1]);
             case "invalidate" -> {attrs.clear(); yield null;}
@@ -58,6 +60,7 @@ class VerifyAuth {
         int[] rotations={0};
         var params=new HashMap<>(Map.of("email",email,"password",password));
         var req=stub(HttpServletRequest.class,(p,m,a)->switch(m.getName()) {
+            case "isSecure" -> false;
             case "getServletPath" -> path[0];
             case "getMethod" -> method[0];
             case "getRemoteAddr" -> "127.0.0.1";
@@ -78,7 +81,7 @@ class VerifyAuth {
             params.put("csrf","before"); controller.post(req,res);
             String landing="/"+role.toLowerCase(Locale.ROOT)+"/account";
             check(result[0].equals("/exam"+landing) && attrs.get("sessionRef").equals(db.live));
-            check(attrs.keySet().equals(Set.of("csrf","sessionRef","landing")) && !attrs.containsValue(db.user.getPasswordHash()));
+            check(attrs.keySet().equals(Set.of("csrf","sessionRef","landing","loginView","activityAt")) && !attrs.containsValue(db.user.getPasswordHash()));
             check(!attrs.get("csrf").equals("before"));
             path[0]=landing; method[0]="GET";
             guard.doFilter(req,res,(r,s)->result[0]="allowed"); check(result[0].equals("allowed"));
@@ -88,7 +91,7 @@ class VerifyAuth {
             controller.post(req,res); check(db.live==null && attrs.isEmpty());
             attrs.put("sessionRef","expired"); path[0]=landing; method[0]="GET";
             guard.doFilter(req,res,(r,s)->{throw new AssertionError();});
-            check(attrs.isEmpty() && result[0].equals("/exam/login"));
+            check(attrs.isEmpty() && result[0].equals("/exam/login?expired=1"));
         }
         check(rotations[0]==3);
         var limit=new AuthenticationService.LoginLimit();
