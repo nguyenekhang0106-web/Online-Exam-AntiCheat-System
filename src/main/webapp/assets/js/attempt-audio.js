@@ -21,6 +21,7 @@
         const progress = container.querySelector("[data-audio-progress]");
         const timer = container.querySelector("[data-audio-time]");
         const status = container.querySelector("[data-audio-status]");
+        const count = container.closest(".exam-audio").querySelector("[data-audio-count]");
         const speed = container.querySelector("[data-audio-speed]");
         const attachment = container.dataset.managedAudio;
         const pauseAllowed = container.dataset.pause === "true";
@@ -43,18 +44,21 @@
             const interrupted = !token && ["RESUMABLE","INTERRUPTED"].includes(receipt?.state);
             const exhausted = !token && receipt?.state === "EXHAUSTED";
             play.textContent = needsFinish ? "Xác nhận kết thúc"
-                : !audio.paused ? "Tạm dừng" : token || receipt?.state === "RESUMABLE" ? "Tiếp tục nghe" : "Phát";
+                : exhausted ? "Hết lượt" : !audio.paused ? (pauseAllowed ? "Tạm dừng" : "Đang phát") : token || receipt?.state === "RESUMABLE" ? "Tiếp tục nghe" : "Phát";
             play.disabled = ended || pending || exhausted || receipt?.state === "INTERRUPTED" && !token
                 || (!audio.paused && !pauseAllowed);
             abandon.hidden = ended || !(interrupted || token && audio.error);
             abandon.disabled = Boolean(pending);
-            const count = !limit ? "Không giới hạn số lần nghe."
-                : used === undefined ? `Tối đa ${limit} lần nghe.`
-                : `Đã nghe ${used}/${limit} lần — Còn ${Math.max(0,limit-used)} lần.`;
-            const detail = exhausted ? "Bạn đã sử dụng hết số lần nghe được phép."
-                : receipt?.state === "INTERRUPTED" && !token ? "Đã hết quyền khôi phục phiên nghe này."
-                : pending ? "Đang kiểm tra quyền phát…" : "";
-            status.textContent = message || [count,detail].filter(Boolean).join(" ");
+            count.textContent = !limit ? "Không giới hạn"
+                : used === undefined ? "Tối đa " + limit + " lượt"
+                : "Còn " + Math.max(0,limit-used) + "/" + limit + " lượt";
+            const detail = pending ? (needsFinish ? "Đang xác nhận…" : "Đang kiểm tra quyền phát…")
+                : exhausted ? "Đã dùng hết lượt nghe"
+                : interrupted ? (receipt.state === "RESUMABLE" ? "Có thể nghe tiếp" : "Đã hết quyền khôi phục phiên nghe này.")
+                : !audio.paused ? "Đang phát" : token ? "Đã tạm dừng"
+                : used === undefined ? "Đang kiểm tra…" : used ? "Đã nghe " + used + " lần" : "Chưa nghe";
+            status.dataset.state = message ? "error" : !audio.paused ? "playing" : "idle";
+            status.textContent = message || detail;
             if (seekAllowed) progress.disabled = ended || !token || !Number.isFinite(audio.duration);
         }
 
@@ -89,7 +93,7 @@
         }
 
         async function startPlayback() {
-            if (ended) return;
+            if (ended || !container.isConnected) return;
             try {
                 await audio.play();
                 render();
@@ -122,7 +126,7 @@
                 request ??= {operation:receipt?.state === "RESUMABLE" ? "recover" : "open",
                     request:requestId(),reference:receipt?.reference || ""};
                 const result = await post(request.operation,{request:request.request,reference:request.reference});
-                if (ended) return;
+                if (ended || !container.isConnected) return;
                 receipt = result;
                 initialized = true;
                 request = null;
@@ -216,6 +220,7 @@
             if (!token || !changingSource) return;
             if (replayPoint && Number.isFinite(audio.duration)) audio.currentTime = Math.min(replayPoint,audio.duration);
             changingSource = false;
+            if (Number.isFinite(audio.duration)) timer.textContent = format(audio.currentTime) + " / " + format(audio.duration);
             render();
         });
         audio.addEventListener("ratechange",() => {
@@ -250,6 +255,8 @@
                 if (savedToken === token) lastSaved = Math.max(0,lastTime-5);
             });
         });
+        audio.addEventListener("waiting",() => { if (token && !audio.paused) status.textContent = "Đang tải đoạn nghe…"; });
+        audio.addEventListener("playing",() => render());
         audio.addEventListener("play",() => {
             if (!token || ended) { audio.pause(); return; }
             for (const other of players) if (other.audio !== audio) other.stopIfUnpausable();
