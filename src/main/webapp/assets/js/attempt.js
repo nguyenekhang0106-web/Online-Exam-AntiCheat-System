@@ -129,14 +129,36 @@ async function save(form) {
     pending.set(form, work);
     try { await work; } finally { pending.delete(form); }
 }
-function bindAnswer(form) {
+function initQuestion(form) {
     form.querySelector("[data-advance]")?.addEventListener("click",()=>advance(form));
     restoreDraft(form);
     syncNav(form);
-    form.addEventListener("change", () => { syncNav(form,"pending"); dirty.add(form); remember(form); save(form); });
+}
+
+function bindAnswer(form) {
+    initQuestion(form);
+    form.addEventListener("change", event => {
+        if (!event.target.matches("input[name=option]")) return;
+        syncNav(form,"pending");
+        dirty.add(form);
+        remember(form);
+        save(form);
+    });
     form.addEventListener("submit", event => { event.preventDefault(); save(form); });
 }
 forms.forEach(bindAnswer);
+
+// Native players have no listening quota. Reflect playback without loading media on navigation.
+const nativeStates = {playing:"Đang phát", waiting:"Đang tải…", pause:"Đã tạm dừng",
+    ended:"Đã nghe hết", error:"Không tải được đoạn nghe. Kiểm tra kết nối và thử lại."};
+for (const [event, text] of Object.entries(nativeStates)) {
+    document.addEventListener(event, e => {
+        if (!e.target.matches?.(".exam-audio audio[controls]")) return;
+        const label = e.target.parentElement.querySelector("[data-native-state]");
+        label.dataset.state = event;
+        label.textContent = text;
+    }, true);
+}
 let advancing=false;
 async function advance(form){
     if(advancing)return;
@@ -176,13 +198,11 @@ async function advance(form){
             location.replace(response.url);
             return;
         }
-        const next=doc.querySelector("form.answer");
+        let next=doc.querySelector("form.answer");
         if(!next || +next.dataset.questionOrder<=+form.dataset.questionOrder){
             output.textContent=accepted?"Chưa chuyển câu. Hãy đồng bộ lại.":"Chưa lưu được. Kiểm tra kết nối hoặc tải lại để đồng bộ.";
             return;
         }
-        const shelf=document.querySelector(".exam-audio-shelf");
-        const replacement=doc.querySelector(".exam-audio-shelf");
         if(client){
             next.append(form.querySelector("[name=client]").cloneNode());
             for(const el of doc.querySelectorAll("[data-question-media][data-src]")){
@@ -191,18 +211,31 @@ async function advance(form){
                 el.src=url.href;
             }
         }
-        if(shelf.querySelector(".exam-audio")?.dataset.audioFirst!==replacement.querySelector(".exam-audio")?.dataset.audioFirst){
-            shelf.querySelector("audio")?.pause();
-            shelf.replaceChildren(...replacement.childNodes);
-            window.dispatchEvent(new Event("attempt:audio-changed"));
-        }
         dirty.delete(form);
         serverAnswers.delete(form);
         try{localStorage.removeItem(draftKey(form));}catch{}
-        forms[0]=next;
-        form.replaceWith(next);
+        const clip = form.querySelector(".exam-audio");
+        const incoming = next.querySelector(".exam-audio");
+        if (clip && clip.dataset.audioFirst === incoming?.dataset.audioFirst) {
+            // Even transiently detaching a playing <audio> can pause it on mobile.
+            // Keep its ancestors connected and refresh only the question-specific nodes.
+            for (const selector of ["legend", ".question-prompt", ".option-list", ".answer-foot"]) {
+                form.querySelector(selector).replaceWith(next.querySelector(selector));
+            }
+            for (const input of form.querySelectorAll(":scope > input")) input.remove();
+            form.prepend(...next.querySelectorAll(":scope > input"));
+            form.setAttribute("id", next.getAttribute("id"));
+            form.dataset.questionOrder = next.dataset.questionOrder;
+            next = form;
+        } else {
+            clip?.querySelector("audio").pause();
+            form.replaceWith(next);
+            forms[0] = next;
+            if (clip || incoming) window.dispatchEvent(new Event("attempt:audio-changed"));
+        }
         serverAnswers.set(next,JSON.stringify(selectedOptions(next)));
-        bindAnswer(next);
+        if (next === form) initQuestion(next);
+        else bindAnswer(next);
         HTMLElement.prototype.focus.call(next,{preventScroll:true});
         document.querySelector(".exam-questions").scrollIntoView({block:"start"});
     }catch{

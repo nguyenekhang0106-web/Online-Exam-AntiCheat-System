@@ -146,7 +146,7 @@
   </div>
 </details><% } %>
 <div class="exam-questions">
-<% if(p.experience().pageSize()>0){ %>
+<% if(!sequential && p.experience().pageSize()>0){ %>
 <nav class="exam-page-nav" aria-label="Phân trang câu hỏi" data-exam-page-nav hidden>
   <button type="button" class="btn" data-prev-page>Trang trước</button>
   <p data-exam-page-status aria-live="polite"></p>
@@ -157,7 +157,7 @@
       var audioQuestion=item.question();
       if(audioQuestion.get("audio_id")==null)continue;
       var audioGroup=listeningGroups.get(Integer.parseInt(String.valueOf(audioQuestion.get("display_order"))));
-      if(!sequential && !ListeningAudioGroups.crossesPages(audioGroup,p.experience().pageSize(),p.experience().keepAudioGroups()))continue; %>
+      if(!ListeningAudioGroups.crossesPages(audioGroup,p.experience().pageSize(),p.experience().keepAudioGroups()))continue; %>
       <%@ include file="audio-player.jspf" %>
   <% } %>
 </section>
@@ -166,9 +166,11 @@
 <% for(var item:p.items()){
    var q=item.question();
    var listening=listeningGroups.get(Integer.parseInt(String.valueOf(q.get("display_order"))));
-   boolean sharedAcrossPages=sequential || ListeningAudioGroups.crossesPages(listening,p.experience().pageSize(),p.experience().keepAudioGroups());
+   boolean sharedAcrossPages=!sequential && ListeningAudioGroups.crossesPages(listening,p.experience().pageSize(),p.experience().keepAudioGroups());
    String stem=String.valueOf(q.get("content"));
    if(listening!=null) stem=stem.substring(listening.prefixLength());
+   String part=stem.matches("(?s)^Part [1-4] · .+")?stem.substring(0,6):"";
+   if(!part.isEmpty())stem=stem.substring(9);
    boolean answered=item.options().stream().anyMatch(o->"1".equals(o.get("selected").toString())); %>
 <form class="answer" id="q<%=q.get("id")%>" method="post" action="attempts" tabindex="-1"
       data-total="<%=q.get("total")%>" data-question-order="<%=q.get("display_order")%>" <%=listening==null?"":"data-group-end='"+listening.last()+"'"%>>
@@ -179,25 +181,29 @@
   <input type="hidden" name="revision" value="<%=q.get("revision")%>">
   <% if(focused){ %><input type="hidden" name="focus" value="1"><% } %>
   <fieldset>
-    <legend><span class="question-badge">Câu <%=q.get("display_order")%></span><span class="question-sep" aria-hidden="true"> · </span><span class="question-points"><%=q.get("points_snapshot")%> điểm</span></legend>
-    <% if(listening!=null){ %>
+    <legend><span class="question-badge">Câu <%=q.get("display_order")%></span>
+      <span class="question-points"><%=q.get("points_snapshot")%> điểm</span>
+      <% if(!part.isEmpty()){ %><span class="question-part">· <%=escape(part)%></span><% } %>
+      <% if(sequential){ %><progress class="question-position" aria-label="Vị trí câu hỏi" value="<%=q.get("display_order")%>" max="<%=q.get("total")%>"></progress><% } %>
+    </legend>
+    <div class="question-prompt">
+    <% if(listening!=null && !sharedAcrossPages && q.get("audio_id")==null){ %>
     <p class="small exam-listening-note">
-      <% if(q.get("audio_id")!=null || sharedAcrossPages){ %>
-      Đoạn nghe cho câu <%=listening.first()%>–<%=listening.last()%><%=sharedAcrossPages?" ở đầu trang.":""%>
-      <% } else { %>
       <a href="#q<%=escape(listening.firstQuestionId())%>" data-listening-audio-link>Về đoạn nghe câu <%=listening.first()%>–<%=listening.last()%></a>
-      <% } %>
     </p>
     <% } %>
     <p class="question-stem"><%=escape(stem)%></p>
     <% if(q.get("image_id")!=null){ %>
     <div class="question-media-box"><img data-question-media referrerpolicy="no-referrer" alt="Ảnh minh họa câu hỏi" <%=p.guarded()?"data-src":"src"%>="?action=media&amp;id=<%=p.id()%>&amp;attachment=<%=q.get("image_id")%>"></div>
-    <% } if(q.get("audio_id")!=null && !sharedAcrossPages){
+    <% } %>
+    </div>
+    <% if(q.get("audio_id")!=null && !sharedAcrossPages){
       var audioQuestion=q;
       var audioGroup=listening; %>
     <%@ include file="audio-player.jspf" %>
     <% } %>
-    <div class="option-list">
+    <% boolean lettersOnly=!part.isEmpty() && item.options().stream().allMatch(o->String.valueOf(o.get("option_content")).matches("[A-D]")); %>
+    <div class="option-list<%=lettersOnly?" option-letters":""%>">
     <% for(var o:item.options()){ %>
       <div class="option-item">
         <label class="option-card">
