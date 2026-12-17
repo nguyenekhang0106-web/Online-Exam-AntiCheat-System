@@ -9,6 +9,7 @@
     const layout = paper.querySelector(".exam-paper");
     const size = Number(layout.dataset.pageSize);
     const paging = paper.querySelector("[data-exam-page-nav]");
+    const shelf = paper.querySelector(".exam-audio-shelf");
     const clips = [...paper.querySelectorAll(".exam-audio-shelf .exam-audio")];
     const pages = [];
     const pageByQuestion = new Map();
@@ -80,7 +81,14 @@
         const last = Number(pages[page].at(-1).dataset.questionOrder);
         for (const clip of clips) {
             const audio = clip.querySelector("audio");
-            clip.hidden = (Number(clip.dataset.audioFirst) > last || Number(clip.dataset.audioLast) < first) && audio.paused;
+            const inPage = Number(clip.dataset.audioFirst) <= last && Number(clip.dataset.audioLast) >= first;
+            clip.hidden = !inPage && audio.paused;
+            // Atomic moves preserve playback. Older engines keep the shared player on the shelf.
+            if (clip.hidden || !shelf.moveBefore) continue;
+            const order = Math.max(first, Number(clip.dataset.audioFirst));
+            const options = inPage ? pages[page][order-first].querySelector(".option-list") : null;
+            const parent = options?.parentElement || shelf;
+            if (clip.parentElement !== parent) parent.moveBefore(clip, options);
         }
     }
     function showPage(index) {
