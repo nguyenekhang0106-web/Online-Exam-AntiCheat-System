@@ -137,10 +137,21 @@ async function main(){
  for(let i=2;i<=7;i++){
    if(i===3)await page.route('**/student/attempts',loseResponse)
    await paper.locator('[name=option]').first().check()
+   if(i>=5){
+     const clip=paper.locator('.exam-audio')
+     assert.equal(await clip.count(),1)
+     assert(await clip.evaluate(node=>{
+       const form=node.closest('form.answer')
+       return form.querySelector('.question-stem').getBoundingClientRect().bottom<=node.getBoundingClientRect().top &&
+           node.getBoundingClientRect().bottom<=form.querySelector('.option-list').getBoundingClientRect().top
+     }))
+   }
    if(i===5){
+     assert(await paper.locator('audio').evaluate(a=>a.paused && !a.hasAttribute('src')))
      await buttons(page).click()
      await page.waitForFunction(()=>document.querySelector('audio').currentTime>0.2)
-     await page.evaluate(()=>window.clip=document.querySelector('audio'))
+     await page.evaluate(()=>{window.clip=document.querySelector('audio');window.clipStart=clip.currentTime})
+     assert.equal(await paper.locator('[data-audio-count]').innerText(),'Còn 0/1 lượt')
    }
    await page.locator('[data-advance]').click()
    await page.locator('[data-question-order="'+(i+1)+'"]').waitFor()
@@ -149,9 +160,10 @@ async function main(){
       assert.equal(dropped,1)
       console.log('PASS lost advance response, cursor synchronized without replay')
    }
-   if(i===5||i===6)assert(await page.evaluate(()=>window.clip===document.querySelector('audio')&&!window.clip.paused))
+   if(i===5||i===6)assert(await page.evaluate(()=>window.clip===document.querySelector('audio')&&!window.clip.paused&&clip.currentTime>=clipStart))
  }
- console.log('PASS sequential audio across group')
+ assert(await page.evaluate(()=>clip.paused && !clip.isConnected && document.querySelector('audio').paused))
+ console.log('PASS sequential inline audio, continuity, no autoplay on next group')
  await submit(page)
  await page.locator('a[href*="action=review"]').first().click()
  assert.equal(await page.locator('[data-response]').count(),23)
